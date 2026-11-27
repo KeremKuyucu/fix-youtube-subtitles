@@ -1,8 +1,23 @@
-**Idioma:** [🇬🇧 English](../../README.md) · [🇹🇷 Türkçe](README.tr.md) · [🇪🇸 Español](README.es.md) · [🇩🇪 Deutsch](README.de.md) · [🇫🇷 Français](README.fr.md) · 🇧🇷 **Português** · [🇷🇺 Русский](README.ru.md) · [🇯🇵 日本語](README.ja.md)
+[🇬🇧 English](../../README.md) · [🇹🇷 Türkçe](README.tr.md) · [🇪🇸 Español](README.es.md) · [🇩🇪 Deutsch](README.de.md) · [🇫🇷 Français](README.fr.md) · **🇧🇷 Português** · [🇮🇹 Italiano](README.it.md) · [🇳🇱 Nederlands](README.nl.md) · [🇷🇺 Русский](README.ru.md) · [🇸🇦 العربية](README.ar.md) · [🇯🇵 日本語](README.ja.md) · [🇰🇷 한국어](README.ko.md) · [🇨🇳 简体中文](README.zh.md) · [🇮🇳 हिन्दी](README.hi.md) · [🇵🇱 Polski](README.pl.md) · [🇺🇦 Українська](README.uk.md) · [🇸🇪 Svenska](README.sv.md) · [🇮🇩 Indonesia](README.id.md)
 
 # Fix YouTube Subtitles
 
 Transforma as legendas traduzidas e fragmentadas do YouTube em frases limpas e legíveis diretamente no seu navegador.
+
+<p align="left">
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
+    <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
+  </a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest">
+    <img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Vers%C3%A3o&color=10b981" alt="Versão" />
+  </a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers">
+    <img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Estrelas&color=f59e0b" alt="Estrelas" />
+  </a>
+  <a href="../../LICENSE">
+    <img src="https://img.shields.io/github/license/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Licen%C3%A7a&color=3b82f6" alt="Licença" />
+  </a>
+</p>
 
 <table>
   <tr>
@@ -10,19 +25,13 @@ Transforma as legendas traduzidas e fragmentadas do YouTube em frases limpas e l
     <th width="50%">Fix YouTube Subtitles (<code>• CC</code> verde)</th>
   </tr>
   <tr>
-    <td><img src="../screenshots/pt/02-youtube-original.png" alt="Legendas originais do YouTube" /></td>
-    <td><img src="../screenshots/pt/01-fixed-subtitles.png" alt="Fix YouTube Subtitles ativo" /></td>
+    <td><img src="../screenshots/pt/02-youtube-original.png" alt="YouTube Original Subtitles" /></td>
+    <td><img src="../screenshots/pt/01-fixed-subtitles.png" alt="Fix YouTube Subtitles Active" /></td>
   </tr>
 </table>
 
-- **18 idiomas** com segmentação por regras gramaticais (`PT, EN, TR, ES, DE, FR, IT, NL, RU, AR, JA, KO, ZH, HI, PL, UK, SV, ID`)
-- Modos **Karaokê e Normal**, tamanho (`14px–56px`), posição vertical arrastável
-- Exportação **`.SRT`** · **100% no navegador** (sem chaves de API nem servidores)
-
 ## Instalação (Chrome / Edge / Brave)
 
-1. Baixe ou clone este repositório.
-2. Abra `chrome://extensions` → ative o **Modo do desenvolvedor**.
-3. **Carregar sem compactação** → selecione `fix-youtube-subtitles`.
-
-Licenciado sob [GPL-3.0](../../LICENSE).
+1. Baixe `Fix-YouTube-Subtitles-v1.0.0.zip` em **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** e extraia os arquivos.
+2. Abra `chrome://extensions` e ative o **Modo do desenvolvedor**.
+3. Clique em **Carregar sem compactação** e selecione a pasta.

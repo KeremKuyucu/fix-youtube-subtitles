@@ -1,8 +1,23 @@
-**Язык:** [🇬🇧 English](../../README.md) · [🇹🇷 Türkçe](README.tr.md) · [🇪🇸 Español](README.es.md) · [🇩🇪 Deutsch](README.de.md) · [🇫🇷 Français](README.fr.md) · [🇧🇷 Português](README.pt.md) · 🇷🇺 **Русский** · [🇯🇵 日本語](README.ja.md)
+[🇬🇧 English](../../README.md) · [🇹🇷 Türkçe](README.tr.md) · [🇪🇸 Español](README.es.md) · [🇩🇪 Deutsch](README.de.md) · [🇫🇷 Français](README.fr.md) · [🇧🇷 Português](README.pt.md) · [🇮🇹 Italiano](README.it.md) · [🇳🇱 Nederlands](README.nl.md) · **🇷🇺 Русский** · [🇸🇦 العربية](README.ar.md) · [🇯🇵 日本語](README.ja.md) · [🇰🇷 한국어](README.ko.md) · [🇨🇳 简体中文](README.zh.md) · [🇮🇳 हिन्दी](README.hi.md) · [🇵🇱 Polski](README.pl.md) · [🇺🇦 Українська](README.uk.md) · [🇸🇪 Svenska](README.sv.md) · [🇮🇩 Indonesia](README.id.md)
 
 # Fix YouTube Subtitles
 
 Собирает разорванные автопереведённые субтитры YouTube в цельные и читаемые предложения прямо в браузере.
+
+<p align="left">
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
+    <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&color=7c3aed" alt="Загрузки" />
+  </a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest">
+    <img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=10b981" alt="Версия" />
+  </a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers">
+    <img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=%D0%97%D0%B2%D1%91%D0%B7%D0%B4%D1%8B&color=f59e0b" alt="Звёзды" />
+  </a>
+  <a href="../../LICENSE">
+    <img src="https://img.shields.io/github/license/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=%D0%9B%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F&color=3b82f6" alt="Лицензия" />
+  </a>
+</p>
 
 <table>
   <tr>
@@ -10,19 +25,13 @@
     <th width="50%">Fix YouTube Subtitles (<code>• CC</code> зелёный)</th>
   </tr>
   <tr>
-    <td><img src="../screenshots/ru/02-youtube-original.png" alt="Оригинальные субтитры YouTube" /></td>
-    <td><img src="../screenshots/ru/01-fixed-subtitles.png" alt="Fix YouTube Subtitles активен" /></td>
+    <td><img src="../screenshots/ru/02-youtube-original.png" alt="YouTube Original Subtitles" /></td>
+    <td><img src="../screenshots/ru/01-fixed-subtitles.png" alt="Fix YouTube Subtitles Active" /></td>
   </tr>
 </table>
 
-- **18 языков** с учётом правил разбивки текста (`RU, EN, TR, ES, DE, FR, PT, IT, NL, AR, JA, KO, ZH, HI, PL, UK, SV, ID`)
-- Режимы **Караоке и Обычный**, размер шрифта (`14px–56px`), вертикальное перетаскивание
-- Экспорт **`.SRT`** · **100% локально** (без API-ключей и серверов)
-
 ## Установка (Chrome / Edge / Brave)
 
-1. Скачайте или клонируйте репозиторий.
-2. Откройте `chrome://extensions` → включите **Режим разработчика**.
-3. **Загрузить распакованное расширение** → выберите папку `fix-youtube-subtitles`.
-
-Лицензия [GPL-3.0](../../LICENSE).
+1. Скачайте `Fix-YouTube-Subtitles-v1.0.0.zip` со страницы **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** и распакуйте архив.
+2. Откройте `chrome://extensions` и включите **Режим разработчика**.
+3. Нажмите **Загрузить распакованное расширение** и выберите папку.
