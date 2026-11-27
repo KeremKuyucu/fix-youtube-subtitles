@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Fix YouTube Subtitles</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <div class="app-shell">
+        <header class="top-bar">
+            <div class="brand-left">
+                <div class="brand-badge">CC</div>
+                <div class="brand-name">Fix YouTube Subtitles</div>
+            </div>
+            <div class="top-right-chips">
+                <span class="lang-chip" id="topLangChip"></span>
+                <span class="status-chip" id="topStatusChip"></span>
+            </div>
+        </header>
+
+        <main class="main-panel">
+            <section class="panel-card">
+                <div class="card-head-row">
+                    <span class="section-title" id="langSectionTitle"></span>
+                </div>
+                <p class="section-desc" id="langSectionDesc"></p>
+                <div class="lang-grid" id="langGrid"></div>
+            </section>
+
+            <section class="panel-card compact-row-card">
+                <div class="split-col">
+                    <div class="section-title" id="styleSectionTitle"></div>
+                    <div class="segmented-bar">
+                        <button type="button" class="seg-btn" data-mode="karaoke" id="popModeKaraoke"></button>
+                        <button type="button" class="seg-btn" data-mode="plain" id="popModePlain"></button>
+                    </div>
+                </div>
+                <div class="size-col">
+                    <div class="section-title" id="sizeSectionTitle"></div>
+                    <div class="size-stepper">
+                        <button type="button" class="step-btn" id="popFontMinus">−</button>
+                        <span class="font-val" id="popFontVal">24px</span>
+                        <button type="button" class="step-btn" id="popFontPlus">+</button>
+                        <button type="button" class="step-btn reset-btn" id="popFontReset" title="24px">↺</button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="bottom-bar" id="popBottomBar">
+            <button type="button" class="primary-cta" id="popApplyBtn"></button>
+        </footer>
+    </div>
+
+    <script src="../src/languages.js"></script>
+    <script src="popup.js"></script>
+</body>
+</html>

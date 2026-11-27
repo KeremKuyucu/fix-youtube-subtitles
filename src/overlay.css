@@ -1,0 +1,405 @@
+/* Fix YouTube Subtitles — Warm Cream & Amber-Gold In-Player UI */
+
+.fys-karaoke-word {
+    color: #ffffff;
+    transition: color 0.08s ease, text-shadow 0.08s ease;
+    display: inline;
+    text-shadow: none;
+}
+
+.fys-karaoke-word.active {
+    color: #fff6dc;
+    text-shadow: 0 0 8px rgba(251, 191, 36, 0.95), 0 0 16px rgba(255, 255, 255, 0.75);
+}
+
+.fys-karaoke-word.spoken {
+    color: rgba(255, 255, 255, 0.52);
+}
+
+/* === SUBTITLE OVERLAY (Non-blocking sides, interactive text box below popup card) === */
+#fysOverlay {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    pointer-events: none;
+    z-index: 999900;
+}
+
+#fysText {
+    display: inline-block;
+    max-width: 88%;
+    background: transparent;
+    color: #ffffff;
+    font-family: "YouTube Noto", "Segoe UI", Roboto, Arial, sans-serif;
+    line-height: 1.38;
+    padding: 4px 12px;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+    cursor: grab;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+#fysText:active {
+    cursor: grabbing;
+}
+
+/* === PLAYER CONTROL BAR GROUP (Exact spot beside CC button) === */
+#fysGroup {
+    display: inline-flex !important;
+    align-items: center !important;
+    height: 100% !important;
+    margin-right: 4px !important;
+    vertical-align: top !important;
+    position: relative !important;
+    user-select: none !important;
+    z-index: 100 !important;
+    gap: 4px !important;
+}
+
+#fysMainBtn,
+#fysMenuBtn {
+    background: rgba(251, 246, 236, 0.94) !important;
+    border: 1px solid #d4b98c !important;
+    color: #7c4a08 !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    letter-spacing: 0.4px !important;
+    border-radius: 11px !important;
+    padding: 2px 8px !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    cursor: pointer !important;
+    outline: none !important;
+    height: 22px !important;
+    line-height: 1 !important;
+    box-sizing: border-box !important;
+    box-shadow: 0 1px 3px rgba(44, 32, 19, 0.35) !important;
+    transition: all 0.15s ease !important;
+}
+
+#fysMainBtn:hover,
+#fysMenuBtn:hover {
+    background: #fffdf8 !important;
+    border-color: #b87314 !important;
+    transform: scale(1.04) !important;
+}
+
+#fysMainBtn.active {
+    border-color: #16a34a !important;
+    background: #f4fbf6 !important;
+    color: #15803d !important;
+    box-shadow: 0 0 0 1px rgba(22, 163, 74, 0.25), 0 1px 3px rgba(44, 32, 19, 0.35) !important;
+}
+
+#fysMainBtn.loading {
+    border-color: #d97706 !important;
+}
+
+.fys-cc-dot {
+    width: 6px !important;
+    height: 6px !important;
+    border-radius: 50% !important;
+    background: #c7b08a !important;
+    display: inline-block !important;
+    flex-shrink: 0 !important;
+}
+
+#fysMainBtn.active .fys-cc-dot {
+    background: #16a34a !important;
+    box-shadow: 0 0 5px rgba(22, 163, 74, 0.75) !important;
+}
+
+#fysMainBtn.loading .fys-cc-dot {
+    background: #d97706 !important;
+}
+
+@keyframes fysSpin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+.fys-spin {
+    animation: fysSpin 1s linear infinite;
+    transform-origin: center center;
+}
+
+/* === COMPACT WARM CREAM & AMBER-GOLD SETTINGS CARD === */
+#fysCard {
+    position: absolute;
+    bottom: 58px;
+    right: 12px;
+    width: 262px;
+    max-height: calc(100% - 74px);
+    overflow-y: auto;
+    background: #fbf6ec;
+    border: 1.5px solid #e2d1b3;
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(44, 32, 19, 0.38), 0 2px 0 rgba(181, 118, 20, 0.18);
+    z-index: 1000010;
+    color: #2b2013;
+    font-family: "Segoe UI", "Roboto", -apple-system, sans-serif;
+    padding: 11px 12px;
+    box-sizing: border-box;
+    user-select: none;
+    line-height: 1.3;
+    text-align: left;
+}
+
+.fys-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 8px;
+    margin-bottom: 9px;
+    border-bottom: 1px solid #e7dac0;
+}
+
+.fys-card-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.fys-logo-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    background: linear-gradient(180deg, #c9831c 0%, #9f5f09 100%);
+    color: #fffdf8;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 1px 0 #7a4704;
+}
+
+.fys-card-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #2b2013;
+}
+
+.fys-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.fys-status-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 99px;
+    background: #f2e7d2;
+    color: #7c5620;
+    border: 1px solid #dfcca8;
+}
+
+.fys-status-pill.loaded {
+    background: #dcfce7;
+    color: #15803d;
+    border-color: #86efac;
+}
+
+.fys-close-btn {
+    background: #fffdf8;
+    border: 1px solid #e2d1b3;
+    color: #6e5940;
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+.fys-close-btn:hover {
+    border-color: #b87314;
+    color: #2b2013;
+}
+
+.fys-section {
+    margin-bottom: 9px;
+}
+
+.fys-section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: #7a6348;
+    margin-bottom: 5px;
+}
+
+.fys-segmented {
+    display: flex;
+    gap: 4px;
+    background: #f2e8d5;
+    border: 1px solid #e2d1b3;
+    border-radius: 10px;
+    padding: 3px;
+}
+
+.fys-seg-btn {
+    flex: 1;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #665239;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 4px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    font-family: inherit;
+}
+
+.fys-seg-btn:hover {
+    color: #2b2013;
+}
+
+.fys-seg-btn.active {
+    background: #fffdf8;
+    color: #8c5006;
+    border-color: #c88622;
+    box-shadow: 0 1px 0 rgba(168, 118, 42, 0.2);
+}
+
+.fys-size-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.fys-size-row .fys-section-label {
+    margin-bottom: 0;
+}
+
+.fys-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #fffdf8;
+    border: 1px solid #e2d1b3;
+    border-radius: 10px;
+    padding: 3px 4px;
+}
+
+.fys-step-btn {
+    width: 24px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid #dfd0b5;
+    background: #fbf6ec;
+    color: #2b2013;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.fys-step-btn:hover {
+    border-color: #b87314;
+    background: #fff7e6;
+}
+
+.fys-font-val {
+    min-width: 34px;
+    text-align: center;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #2b2013;
+    font-variant-numeric: tabular-nums;
+}
+
+.fys-reset-icon-btn {
+    width: 24px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid #dfd0b5;
+    background: #f5ebd8;
+    color: #7c4a08;
+    cursor: pointer;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.fys-reset-icon-btn:hover {
+    border-color: #b87314;
+    background: #fff4df;
+}
+
+.fys-footer {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.fys-primary-btn {
+    flex: 1;
+    border: 1px solid #8a4f04;
+    background: linear-gradient(180deg, #c6811b 0%, #a56309 100%);
+    color: #fffdf8;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 7px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    box-shadow: 0 2px 0 #7b4602;
+    font-family: inherit;
+    transition: transform 0.1s ease, filter 0.15s ease;
+}
+
+.fys-primary-btn:hover {
+    filter: brightness(1.06);
+}
+
+.fys-primary-btn:active {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 #7b4602;
+}
+
+.fys-dl-btn {
+    flex: 1;
+    border: 1.5px solid #d4b98c;
+    background: #fffdf8;
+    color: #7c4a08;
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 7px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    box-shadow: 0 2px 0 rgba(168, 127, 62, 0.18);
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+
+.fys-dl-btn:hover {
+    border-color: #b87314;
+    background: #fff7e6;
+}
+
+.fys-dl-btn:active {
+    transform: translateY(1px);
+}

@@ -1,0 +1,881 @@
+(function () {
+    'use strict';
+
+    const { detectBrowserLanguageCode, getLanguageMeta, getLangProfile, getBrowserUiStrings } = globalThis.FixYtSubLanguages;
+    const {
+        restructureJson3Subtitles,
+        buildSrtFromCues,
+        computeWordTimings
+    } = globalThis.FixYtSubSegmenter;
+
+    const STORAGE_DEFAULTS = {
+        targetLang: detectBrowserLanguageCode(),
+        subtitleMode: 'karaoke', // 'karaoke' | 'plain'
+        fontSize: 24,
+        subtitlesVisible: true,
+        posTop: null,
+        posBottom: '70px'
+    };
+
+    const settings = { ...STORAGE_DEFAULTS };
+
+    let activeCues = [];
+    let activeSegments = [];
+    let lastSrtCache = '';
+    let lastKaraokeKey = '';
+    let isGenerating = false;
+    let currentVideoId = '';
+    let loadedLang = '';
+    let lastTimedTextUrl = '';
+    let lastTimedTextVideoId = '';
+    let statusTimer = null;
+    let isStatusLock = false;
+
+    const hasChromeStorage = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+
+    function loadSettings(callback) {
+        if (!hasChromeStorage) {
+            if (callback) callback();
+            return;
+        }
+        try {
+            chrome.storage.local.get(STORAGE_DEFAULTS, (stored) => {
+                if (stored) {
+                    Object.assign(settings, stored);
+                    settings.fontSize = Math.min(56, Math.max(14, Number(settings.fontSize) || 24));
+                    if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
+                        settings.subtitleMode = 'karaoke';
+                    }
+                }
+                if (callback) callback();
+            });
+        } catch (e) {
+            if (callback) callback();
+        }
+    }
+
+    function saveSettings(patch) {
+        Object.assign(settings, patch);
+        if (!hasChromeStorage) return;
+        try {
+            chrome.storage.local.set(patch);
+        } catch (e) { }
+    }
+
+    //----------------------------------------
+    // SAFE DOM / SVG CREATION HELPERS (CSP-Safe)
+    //----------------------------------------
+    function el(tag, attrs = {}, children = []) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === 'className') node.className = v;
+            else if (k === 'textContent') node.textContent = v;
+            else if (k === 'title') node.title = v;
+            else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+            else if (k.startsWith('data-') || k === 'id' || k === 'type' || k === 'dir') {
+                node.setAttribute(k, String(v));
+            }
+        }
+        for (const child of children) {
+            if (child !== null && child !== undefined) {
+                node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+            }
+        }
+        return node;
+    }
+
+    function svgEl(tag, attrs = {}, children = []) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            node.setAttribute(k, String(v));
+        }
+        for (const child of children) {
+            if (child) node.appendChild(child);
+        }
+        return node;
+    }
+
+    function buildSpinnerIcon() {
+        return svgEl('svg', { width: '11', height: '11', viewBox: '0 0 24 24', fill: 'none', class: 'fys-spin' }, [
+            svgEl('circle', { cx: '12', cy: '12', r: '9.5', stroke: 'rgba(181, 115, 20, 0.28)', 'stroke-width': '3' }),
+            svgEl('path', { d: 'M12 2.5C6.753 2.5 2.5 6.753 2.5 12', stroke: '#b87314', 'stroke-width': '3', 'stroke-linecap': 'round' })
+        ]);
+    }
+
+    function buildCaretDownSvg() {
+        return svgEl('svg', { width: '8', height: '5', viewBox: '0 0 10 6', fill: '#7c4a08' }, [
+            svgEl('path', { d: 'M0 0l5 6 5-6z' })
+        ]);
+    }
+
+    function buildResetSvg() {
+        return svgEl('svg', { width: '13', height: '13', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, [
+            svgEl('path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }),
+            svgEl('path', { d: 'M3 3v5h5' })
+        ]);
+    }
+
+    function buildDownloadSvg() {
+        return svgEl('svg', { width: '14', height: '14', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, [
+            svgEl('path', { d: 'M12 3v12' }),
+            svgEl('path', { d: 'M7 10l5 5 5-5' }),
+            svgEl('path', { d: 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2' })
+        ]);
+    }
+
+    //----------------------------------------
+    // VIDEO & TEXT STATE HELPERS
+    //----------------------------------------
+    function getCurrentVideoId() {
+        const params = new URLSearchParams(window.location.search);
+        const v = params.get('v');
+        if (v) return v;
+        const m = window.location.pathname.match(/\/shorts\/([^/?]+)/);
+        return m ? m[1] : '';
+    }
+
+    function showText(elNode, content) {
+        if (!elNode) return;
+        const profile = getLangProfile(settings.targetLang);
+        elNode.dir = profile.dir;
+        elNode.textContent = content;
+        elNode.style.background = 'rgba(10, 10, 10, 0.80)';
+        elNode.style.visibility = 'visible';
+        elNode.style.pointerEvents = 'auto';
+    }
+
+    function showTextEl(elNode) {
+        if (!elNode) return;
+        const profile = getLangProfile(settings.targetLang);
+        elNode.dir = profile.dir;
+        elNode.style.background = 'rgba(10, 10, 10, 0.80)';
+        elNode.style.visibility = 'visible';
+        elNode.style.pointerEvents = 'auto';
+    }
+
+    function hideText(elNode) {
+        if (!elNode) return;
+        elNode.style.visibility = 'hidden';
+        elNode.style.pointerEvents = 'none';
+        elNode.style.background = 'transparent';
+        elNode.textContent = '';
+    }
+
+    function showStatusBanner(msg, autoHideMs = 0) {
+        const textEl = document.getElementById('fysText');
+        if (!textEl) return;
+        if (statusTimer) {
+            clearTimeout(statusTimer);
+            statusTimer = null;
+        }
+        isStatusLock = true;
+        textEl.style.fontSize = `${settings.fontSize}px`;
+        showText(textEl, msg);
+        if (autoHideMs > 0) {
+            statusTimer = setTimeout(() => {
+                statusTimer = null;
+                isStatusLock = false;
+                if (!isGenerating && activeCues.length === 0) {
+                    hideText(textEl);
+                }
+            }, autoHideMs);
+        }
+    }
+
+    function resetSubtitlesForNewVideo(newVid) {
+        currentVideoId = newVid;
+        activeCues = [];
+        activeSegments = [];
+        lastSrtCache = '';
+        lastKaraokeKey = '';
+        loadedLang = '';
+        lastTimedTextUrl = '';
+        lastTimedTextVideoId = '';
+        isStatusLock = false;
+        const textEl = document.getElementById('fysText');
+        if (textEl) hideText(textEl);
+        updateUI();
+    }
+
+    //----------------------------------------
+    // PLAYER BAR CONTROLS & COMPACT CARD
+    //----------------------------------------
+    function createButtons() {
+        const rightControls = document.querySelector('.ytp-right-controls');
+        if (!rightControls || document.getElementById('fysGroup')) return;
+
+        const mainBtn = el('button', { id: 'fysMainBtn', type: 'button' }, [
+            el('span', { className: 'fys-cc-dot' }),
+            el('span', { textContent: 'CC' })
+        ]);
+        mainBtn.addEventListener('click', handleMainButtonClick);
+
+        const langMeta = getLanguageMeta(settings.targetLang);
+        const menuBtn = el('button', { id: 'fysMenuBtn', type: 'button' }, [
+            el('span', { id: 'fysPillLang', textContent: langMeta.short }),
+            buildCaretDownSvg()
+        ]);
+        menuBtn.addEventListener('click', toggleCard);
+
+        const group = el('div', { id: 'fysGroup' }, [mainBtn, menuBtn]);
+
+        const ytSubBtn = rightControls.querySelector('.ytp-subtitles-button');
+        if (ytSubBtn && ytSubBtn.parentNode) {
+            ytSubBtn.parentNode.insertBefore(group, ytSubBtn);
+        } else {
+            const leftSub = rightControls.querySelector('.ytp-right-controls-left');
+            if (leftSub) leftSub.insertBefore(group, leftSub.firstChild);
+            else rightControls.insertBefore(group, rightControls.firstChild);
+        }
+
+        createControlCard();
+        updateUI();
+    }
+
+    function createControlCard() {
+        if (document.getElementById('fysCard')) return;
+        const player = document.querySelector('.html5-video-player') || document.body;
+        if (!player) return;
+
+        const closeBtn = el('button', { id: 'fysCardClose', className: 'fys-close-btn', type: 'button', textContent: '✕' });
+        closeBtn.addEventListener('click', toggleCard);
+
+        const header = el('div', { className: 'fys-card-header' }, [
+            el('div', { className: 'fys-card-title-wrap' }, [
+                el('span', { className: 'fys-logo-badge', textContent: 'CC' }),
+                el('span', { id: 'fysCardBrand', className: 'fys-card-title', textContent: 'Fix YouTube Subtitles' })
+            ]),
+            el('div', { className: 'fys-header-actions' }, [
+                el('span', { id: 'fysCardStatusPill', className: 'fys-status-pill' }),
+                closeBtn
+            ])
+        ]);
+
+        // Style segmented switcher (KARAOKE | NORMAL)
+        const modeKaraokeBtn = el('button', { id: 'fysModeKaraokeBtn', className: 'fys-seg-btn', type: 'button' });
+        const modePlainBtn = el('button', { id: 'fysModePlainBtn', className: 'fys-seg-btn', type: 'button' });
+
+        modeKaraokeBtn.addEventListener('click', () => setSubtitleMode('karaoke'));
+        modePlainBtn.addEventListener('click', () => setSubtitleMode('plain'));
+
+        const styleSection = el('div', { className: 'fys-section' }, [
+            el('div', { className: 'fys-section-label' }, [
+                el('span', { id: 'fysLabelStyle' })
+            ]),
+            el('div', { className: 'fys-segmented' }, [
+                modeKaraokeBtn,
+                modePlainBtn
+            ])
+        ]);
+
+        // Compact inline size stepper [−] 36px [+] [↺] + drag hint
+        const minusBtn = el('button', { id: 'fysFontMinus', className: 'fys-step-btn', type: 'button', textContent: '−' });
+        const fontValEl = el('span', { id: 'fysFontVal', className: 'fys-font-val', textContent: `${settings.fontSize}px` });
+        const plusBtn = el('button', { id: 'fysFontPlus', className: 'fys-step-btn', type: 'button', textContent: '+' });
+        const resetBtn = el('button', { id: 'fysFontReset', className: 'fys-reset-icon-btn', type: 'button' }, [
+            buildResetSvg()
+        ]);
+
+        minusBtn.addEventListener('click', () => updateFontSize(settings.fontSize - 2));
+        plusBtn.addEventListener('click', () => updateFontSize(settings.fontSize + 2));
+        resetBtn.addEventListener('click', () => updateFontSize(24));
+
+        const sizeSection = el('div', { className: 'fys-section' }, [
+            el('div', { className: 'fys-size-row' }, [
+                el('span', { id: 'fysLabelSize', className: 'fys-section-label' }),
+                el('div', { className: 'fys-stepper' }, [minusBtn, fontValEl, plusBtn, resetBtn])
+            ])
+        ]);
+
+        // Compact footer buttons (Generate when empty; Download .SRT when loaded)
+        const genBtn = el('button', { id: 'fysGenBtn', className: 'fys-primary-btn', type: 'button' });
+        genBtn.addEventListener('click', () => {
+            toggleCard();
+            generateNativeSubtitles(true);
+        });
+
+        const exportSrtBtn = el('button', { id: 'fysExportSrtBtn', className: 'fys-dl-btn', type: 'button' }, [
+            buildDownloadSvg(),
+            el('span', { id: 'fysExportSrtLabel', textContent: '.SRT' })
+        ]);
+        exportSrtBtn.addEventListener('click', downloadCurrentSRT);
+
+        const footer = el('div', { className: 'fys-footer' }, [genBtn, exportSrtBtn]);
+
+        const card = el('div', { id: 'fysCard', style: { display: 'none' } }, [
+            header,
+            styleSection,
+            sizeSection,
+            footer
+        ]);
+
+        player.appendChild(card);
+    }
+
+    function toggleCard() {
+        const card = document.getElementById('fysCard');
+        if (!card) return;
+        const isOpening = card.style.display === 'none' || card.style.display === '';
+        card.style.display = isOpening ? 'block' : 'none';
+        if (isOpening) updateUI();
+    }
+
+    function updateUI() {
+        const ui = getBrowserUiStrings();
+        const langMeta = getLanguageMeta(settings.targetLang);
+        const hasSubs = activeCues.length > 0;
+
+        const mainBtn = document.getElementById('fysMainBtn');
+        if (mainBtn) {
+            mainBtn.textContent = '';
+            mainBtn.classList.toggle('loading', isGenerating);
+            mainBtn.classList.toggle('active', !isGenerating && hasSubs && settings.subtitlesVisible);
+            mainBtn.appendChild(isGenerating ? buildSpinnerIcon() : el('span', { className: 'fys-cc-dot' }));
+            mainBtn.appendChild(el('span', { textContent: 'CC' }));
+            mainBtn.title = isGenerating ? ui.statusFetching : ui.tipMain;
+        }
+
+        const menuBtn = document.getElementById('fysMenuBtn');
+        const pillLang = document.getElementById('fysPillLang');
+        if (menuBtn) menuBtn.title = ui.tipMenu;
+        if (pillLang) pillLang.textContent = langMeta.short;
+
+        const statusPill = document.getElementById('fysCardStatusPill');
+        if (statusPill) {
+            statusPill.textContent = hasSubs ? ui.activeChip : ui.readyChip;
+            statusPill.classList.toggle('loaded', hasSubs);
+        }
+
+        const labelStyle = document.getElementById('fysLabelStyle');
+        if (labelStyle) labelStyle.textContent = ui.styleTitle;
+
+        const btnK = document.getElementById('fysModeKaraokeBtn');
+        const btnP = document.getElementById('fysModePlainBtn');
+        if (btnK && btnP) {
+            btnK.textContent = ui.modeKaraoke;
+            btnP.textContent = ui.modePlain;
+            btnK.classList.toggle('active', settings.subtitleMode === 'karaoke');
+            btnP.classList.toggle('active', settings.subtitleMode === 'plain');
+        }
+
+        const labelSize = document.getElementById('fysLabelSize');
+        const fontVal = document.getElementById('fysFontVal');
+        const fontReset = document.getElementById('fysFontReset');
+        if (labelSize) labelSize.textContent = ui.sizeTitle;
+        if (fontVal) fontVal.textContent = `${settings.fontSize}px`;
+        if (fontReset) fontReset.title = ui.resetTitle;
+
+        const genBtn = document.getElementById('fysGenBtn');
+        const exportBtn = document.getElementById('fysExportSrtBtn');
+        const exportLabel = document.getElementById('fysExportSrtLabel');
+        if (genBtn) {
+            genBtn.textContent = `⚡ ${ui.btnGenerate}`;
+            genBtn.style.display = hasSubs ? 'none' : 'block';
+        }
+        if (exportBtn) {
+            if (exportLabel) exportLabel.textContent = ui.btnExportSrt;
+            exportBtn.style.display = hasSubs ? 'inline-flex' : 'none';
+        }
+    }
+
+    function setSubtitleMode(mode) {
+        if (!['karaoke', 'plain'].includes(mode)) return;
+        saveSettings({ subtitleMode: mode });
+        lastKaraokeKey = '';
+        updateUI();
+    }
+
+    function updateFontSize(nextVal) {
+        const clamped = Math.min(56, Math.max(14, Math.round(nextVal)));
+        saveSettings({ fontSize: clamped });
+        const textEl = document.getElementById('fysText');
+        if (textEl) textEl.style.fontSize = `${clamped}px`;
+        updateUI();
+    }
+
+    function handleMainButtonClick() {
+        if (activeCues.length === 0) {
+            generateNativeSubtitles(false);
+            return;
+        }
+        const nextVisible = !settings.subtitlesVisible;
+        saveSettings({ subtitlesVisible: nextVisible });
+        const textEl = document.getElementById('fysText');
+        if (!nextVisible && textEl) {
+            hideText(textEl);
+        }
+        updateUI();
+    }
+
+    function downloadCurrentSRT() {
+        const srtText = lastSrtCache || buildSrtFromCues(activeCues);
+        if (!srtText) return;
+        const blob = new Blob(['\uFEFF' + srtText], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const titleEl = document.querySelector('h1.ytd-watch-metadata, h1.style-scope.ytd-watch-metadata');
+        const safeTitle = titleEl
+            ? titleEl.textContent.trim().replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_').slice(0, 80)
+            : (currentVideoId || 'youtube_subtitles');
+        const langMeta = getLanguageMeta(settings.targetLang);
+        a.download = `${safeTitle}_${langMeta.short}.srt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    //----------------------------------------
+    // OVERLAY & DRAGGABLE SYSTEM (Non-blocking sides)
+    //----------------------------------------
+    function createOverlay() {
+        if (document.getElementById('fysOverlay')) return;
+        const player = document.querySelector('.html5-video-player');
+        if (!player) return;
+
+        const overlay = el('div', { id: 'fysOverlay' });
+        if (settings.posTop) {
+            overlay.style.top = settings.posTop;
+            overlay.style.bottom = 'auto';
+        } else {
+            overlay.style.bottom = settings.posBottom || '70px';
+            overlay.style.top = 'auto';
+        }
+
+        const textEl = el('div', { id: 'fysText' });
+        textEl.style.fontSize = `${settings.fontSize}px`;
+        overlay.appendChild(textEl);
+        player.appendChild(overlay);
+
+        let isDragging = false;
+        let startY = 0;
+        let startTop = 0;
+        let startBottom = 0;
+        let mode = 'bottom';
+
+        textEl.addEventListener('mousedown', (e) => {
+            if (e.button !== 0 || textEl.style.visibility === 'hidden') return;
+            isDragging = true;
+            startY = e.clientY;
+            if (overlay.style.top !== 'auto' && overlay.style.top !== '') {
+                mode = 'top';
+                startTop = parseFloat(overlay.style.top) || 20;
+            } else {
+                mode = 'bottom';
+                startBottom = parseFloat(overlay.style.bottom) || 70;
+            }
+            e.preventDefault();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            const deltaY = e.clientY - startY;
+            const playerHeight = player.clientHeight || 480;
+
+            if (mode === 'top') {
+                let newTop = Math.min(playerHeight - 80, Math.max(10, startTop + deltaY));
+                if (newTop < playerHeight / 2) {
+                    overlay.style.top = `${newTop}px`;
+                    overlay.style.bottom = 'auto';
+                    saveSettings({ posTop: `${newTop}px`, posBottom: null });
+                } else {
+                    mode = 'bottom';
+                    const newBottom = Math.max(10, playerHeight - (newTop + overlay.offsetHeight));
+                    overlay.style.bottom = `${newBottom}px`;
+                    overlay.style.top = 'auto';
+                    saveSettings({ posBottom: `${newBottom}px`, posTop: null });
+                    startY = e.clientY;
+                    startBottom = newBottom;
+                }
+            } else {
+                let newBottom = Math.min(playerHeight - 80, Math.max(10, startBottom - deltaY));
+                if (newBottom < playerHeight / 2) {
+                    overlay.style.bottom = `${newBottom}px`;
+                    overlay.style.top = 'auto';
+                    saveSettings({ posBottom: `${newBottom}px`, posTop: null });
+                } else {
+                    mode = 'top';
+                    const newTop = Math.max(10, playerHeight - (newBottom + overlay.offsetHeight));
+                    overlay.style.top = `${newTop}px`;
+                    overlay.style.bottom = 'auto';
+                    saveSettings({ posTop: `${newTop}px`, posBottom: null });
+                    startY = e.clientY;
+                    startTop = newTop;
+                }
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+    }
+
+    //----------------------------------------
+    // IN-MEMORY YOUTUBE TIMEDTEXT CAPTURE & TRANSLATE
+    //----------------------------------------
+    function getMatchingTimedTextUrl(entries, videoId) {
+        for (let i = entries.length - 1; i >= 0; i--) {
+            const name = entries[i].name;
+            if (!name || !name.includes('/api/timedtext')) continue;
+            if (videoId) {
+                try {
+                    const parsed = new URL(name);
+                    const entryVid = parsed.searchParams.get('v');
+                    if (entryVid && entryVid !== videoId) continue;
+                } catch (e) {
+                    continue;
+                }
+            }
+            return name;
+        }
+        return null;
+    }
+
+    async function captureTimedTextUrl(videoId, forceCapture) {
+        if (!forceCapture && lastTimedTextUrl && lastTimedTextVideoId === videoId) {
+            return lastTimedTextUrl;
+        }
+
+        const ccBtn = document.querySelector('#movie_player .ytp-subtitles-button') || document.querySelector('.ytp-subtitles-button');
+        if (!ccBtn) return { error: 'no_button' };
+        if (ccBtn.disabled || ccBtn.getAttribute('aria-disabled') === 'true') {
+            return { error: 'no_captions' };
+        }
+
+        const cachedResourceUrl = getMatchingTimedTextUrl(performance.getEntriesByType('resource'), videoId);
+        performance.clearResourceTimings();
+
+        const wasActive = ccBtn.getAttribute('aria-pressed') === 'true';
+        if (wasActive) {
+            ccBtn.click();
+            await new Promise(r => setTimeout(r, 300));
+        }
+        ccBtn.click();
+
+        let captured = null;
+        for (let i = 0; i < 30; i++) {
+            await new Promise(r => setTimeout(r, 100));
+            if (videoId && getCurrentVideoId() !== videoId) return { error: 'navigated' };
+            const match = getMatchingTimedTextUrl(performance.getEntriesByType('resource'), videoId);
+            if (match) {
+                captured = match;
+                break;
+            }
+        }
+
+        if (!captured && cachedResourceUrl) {
+            captured = cachedResourceUrl;
+        }
+        if (!captured) return { error: 'no_network' };
+
+        lastTimedTextUrl = captured;
+        lastTimedTextVideoId = videoId;
+        return captured;
+    }
+
+    function buildTargetTimedTextUrl(rawUrl, targetLang) {
+        const url = new URL(rawUrl);
+        const origLang = (url.searchParams.get('lang') || '').toLowerCase();
+        const targetLower = targetLang.toLowerCase();
+
+        const isSameLang = origLang === targetLower ||
+            (!targetLower.startsWith('zh') && origLang.startsWith(`${targetLower.split('-')[0]}-`));
+
+        if (isSameLang) {
+            url.searchParams.delete('tlang');
+        } else {
+            url.searchParams.set('tlang', targetLang);
+        }
+        url.searchParams.set('fmt', 'json3');
+        return url.toString();
+    }
+
+    async function generateNativeSubtitles(forceReload = false) {
+        if (isGenerating) return;
+        const ui = getBrowserUiStrings();
+        const langMeta = getLanguageMeta(settings.targetLang);
+        const startVideoId = getCurrentVideoId();
+        currentVideoId = startVideoId;
+
+        isGenerating = true;
+        saveSettings({ subtitlesVisible: true });
+        showStatusBanner(`⏳ ${ui.statusFetching}`);
+        updateUI();
+
+        try {
+            let timedTextResult = await captureTimedTextUrl(startVideoId, forceReload && !lastTimedTextUrl);
+            if (typeof timedTextResult !== 'string') {
+                const errKey = timedTextResult && timedTextResult.error;
+                if (errKey === 'navigated') return;
+                const msg = errKey === 'no_button'
+                    ? ui.statusNoButton
+                    : (errKey === 'no_captions' ? ui.statusNoCaptions : ui.statusNoNetwork);
+                showStatusBanner(`❌ ${msg}`, 4500);
+                return;
+            }
+
+            let res = await fetch(buildTargetTimedTextUrl(timedTextResult, settings.targetLang));
+            if (!res.ok) {
+                // Retry fresh capture once in case cached PO token expired
+                timedTextResult = await captureTimedTextUrl(startVideoId, true);
+                if (typeof timedTextResult !== 'string') {
+                    showStatusBanner(`❌ ${ui.statusNoNetwork}`, 4500);
+                    return;
+                }
+                res = await fetch(buildTargetTimedTextUrl(timedTextResult, settings.targetLang));
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            }
+
+            const textBody = await res.text();
+            if (!textBody) {
+                showStatusBanner(`❌ ${ui.statusEmpty}`, 4500);
+                return;
+            }
+            if (startVideoId && getCurrentVideoId() !== startVideoId) return;
+
+            const json3Data = JSON.parse(textBody);
+            const profile = getLangProfile(settings.targetLang);
+            const { cues, segments, srt } = restructureJson3Subtitles(json3Data, profile);
+
+            if (!cues || cues.length === 0) {
+                showStatusBanner(`❌ ${ui.statusEmpty}`, 4000);
+                return;
+            }
+
+            activeCues = cues;
+            activeSegments = segments;
+            lastSrtCache = srt;
+            loadedLang = settings.targetLang;
+            lastKaraokeKey = '';
+
+            // Turn off YouTube's built-in CC text display so it doesn't overlap our overlay
+            const ccBtn = document.querySelector('#movie_player .ytp-subtitles-button') || document.querySelector('.ytp-subtitles-button');
+            if (ccBtn && ccBtn.getAttribute('aria-pressed') === 'true') {
+                ccBtn.click();
+            }
+
+            const loadedMsg = ui.statusLoaded
+                .replace('{lang}', langMeta.short)
+                .replace('{count}', String(cues.length));
+            showStatusBanner(`✅ ${loadedMsg}`, 2500);
+        } catch (err) {
+            console.error('[Fix YouTube Subtitles]', err);
+            showStatusBanner(`❌ ${err.message}`, 4500);
+        } finally {
+            isGenerating = false;
+            updateUI();
+        }
+    }
+
+    //----------------------------------------
+    // RENDERING LOOP (KARAOKE / ADDITIVE / PLAIN)
+    //----------------------------------------
+    function findActiveSegment(currentTime) {
+        for (let i = 0; i < activeSegments.length; i++) {
+            const seg = activeSegments[i];
+            if (currentTime >= seg.start && currentTime <= seg.end) return seg;
+        }
+        return null;
+    }
+
+    function getVisibleWordWindow(words, currentTime) {
+        if (!words || words.length === 0) return [];
+        let activeIdx = -1;
+        for (let i = 0; i < words.length; i++) {
+            if (currentTime >= words[i].start && currentTime <= words[i].end) {
+                activeIdx = i;
+                break;
+            }
+            if (currentTime < words[i].start) {
+                activeIdx = Math.max(0, i - 1);
+                break;
+            }
+        }
+        if (activeIdx === -1 && currentTime >= words[words.length - 1].end) {
+            activeIdx = words.length - 1;
+        }
+        const WINDOW = 24;
+        let startIdx = Math.max(0, activeIdx - Math.floor(WINDOW / 2));
+        let endIdx = Math.min(words.length, startIdx + WINDOW);
+        if (endIdx - startIdx < WINDOW) startIdx = Math.max(0, endIdx - WINDOW);
+        return words.slice(startIdx, endIdx);
+    }
+
+    function renderKaraokeDom(textEl, visibleWords, currentTime) {
+        const keyParts = [];
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < visibleWords.length; i++) {
+            const w = visibleWords[i];
+            if (w.spaceBefore) {
+                frag.appendChild(document.createTextNode(' '));
+            }
+            const span = document.createElement('span');
+            span.className = 'fys-karaoke-word';
+            span.textContent = w.word;
+            let state = '0';
+            if (currentTime >= w.start && currentTime <= w.end) {
+                span.classList.add('active');
+                state = '1';
+            } else if (currentTime > w.end) {
+                span.classList.add('spoken');
+                state = '2';
+            }
+            keyParts.push(w.word + ':' + state);
+            frag.appendChild(span);
+        }
+        const key = keyParts.join('|');
+        if (key !== lastKaraokeKey) {
+            lastKaraokeKey = key;
+            textEl.textContent = '';
+            textEl.appendChild(frag);
+        }
+    }
+
+    function subtitleLoop() {
+        const vid = getCurrentVideoId();
+        if (vid && vid !== currentVideoId) {
+            resetSubtitlesForNewVideo(vid);
+        }
+
+        const video = document.querySelector('video');
+        const textEl = document.getElementById('fysText');
+
+        if (video && textEl && !isStatusLock && !isGenerating) {
+            textEl.style.fontSize = `${settings.fontSize}px`;
+            const profile = getLangProfile(settings.targetLang);
+
+            if (!settings.subtitlesVisible || activeCues.length === 0) {
+                hideText(textEl);
+            } else {
+                const t = video.currentTime;
+                if (settings.subtitleMode === 'karaoke') {
+                    textEl.style.textAlign = 'center';
+                    const seg = findActiveSegment(t);
+                    if (seg) {
+                        const words = computeWordTimings(seg.text, seg.start, seg.end, profile);
+                        if (words.length > 0) {
+                            const windowWords = getVisibleWordWindow(words, t);
+                            renderKaraokeDom(textEl, windowWords, t);
+                            showTextEl(textEl);
+                        } else {
+                            showText(textEl, seg.text);
+                        }
+                    } else {
+                        hideText(textEl);
+                        lastKaraokeKey = '';
+                    }
+                } else {
+                    // Normal clean segmented subtitles
+                    textEl.style.textAlign = 'center';
+                    let currentLine = '';
+                    for (let i = 0; i < activeCues.length; i++) {
+                        if (t >= activeCues[i].start && t <= activeCues[i].end) {
+                            currentLine = activeCues[i].text;
+                            break;
+                        }
+                    }
+                    if (currentLine) showText(textEl, currentLine);
+                    else hideText(textEl);
+                    lastKaraokeKey = '';
+                }
+            }
+        }
+
+        requestAnimationFrame(subtitleLoop);
+    }
+
+    //----------------------------------------
+    // SYNC WITH TOOLBAR POPUP & YOUTUBE SPA EVENTS
+    //----------------------------------------
+    if (hasChromeStorage && chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'local') return;
+            let langChanged = false;
+            for (const [k, ch] of Object.entries(changes)) {
+                settings[k] = ch.newValue;
+                if (k === 'targetLang') langChanged = true;
+            }
+            if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
+                settings.subtitleMode = 'karaoke';
+            }
+            const textEl = document.getElementById('fysText');
+            if (textEl) textEl.style.fontSize = `${settings.fontSize}px`;
+            lastKaraokeKey = '';
+            updateUI();
+
+            // Automatically reload subtitles in the newly selected language if captions are active
+            if (langChanged && activeCues.length > 0 && loadedLang !== settings.targetLang && !isGenerating) {
+                generateNativeSubtitles(false);
+            }
+        });
+    }
+
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+        chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+            if (!msg || typeof msg.type !== 'string') return;
+            if (msg.type === 'GET_STATUS') {
+                sendResponse({
+                    onWatchPage: Boolean(getCurrentVideoId()),
+                    videoId: getCurrentVideoId(),
+                    targetLang: settings.targetLang,
+                    subtitleMode: settings.subtitleMode,
+                    fontSize: settings.fontSize,
+                    hasSubs: activeCues.length > 0,
+                    lineCount: activeCues.length,
+                    visible: settings.subtitlesVisible,
+                    isGenerating
+                });
+                return true;
+            }
+            if (msg.type === 'RUN_GENERATE') {
+                generateNativeSubtitles(true);
+                sendResponse({ ok: true });
+                return true;
+            }
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        const card = document.getElementById('fysCard');
+        const menuBtn = document.getElementById('fysMenuBtn');
+        if (card && card.style.display === 'block') {
+            if (!card.contains(e.target) && (!menuBtn || !menuBtn.contains(e.target))) {
+                card.style.display = 'none';
+            }
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const card = document.getElementById('fysCard');
+            if (card && card.style.display === 'block') {
+                card.style.display = 'none';
+            }
+        }
+    });
+
+    document.addEventListener('yt-navigate-finish', () => {
+        const vid = getCurrentVideoId();
+        if (vid !== currentVideoId) {
+            resetSubtitlesForNewVideo(vid);
+        }
+        createButtons();
+        createOverlay();
+    });
+
+    function initDom() {
+        createButtons();
+        createOverlay();
+    }
+
+    loadSettings(() => {
+        currentVideoId = getCurrentVideoId();
+        initDom();
+        const obs = new MutationObserver(initDom);
+        if (document.body) {
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
+        requestAnimationFrame(subtitleLoop);
+    });
+})();
