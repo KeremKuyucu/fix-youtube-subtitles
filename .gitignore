@@ -7,3 +7,4 @@ Thumbs.db
 *.key
 *.pem
 __pycache__/
+cws-upload/

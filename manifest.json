@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Fix YouTube Subtitles",
   "version": "1.0.0",
-  "description": "Restructures YouTube's built-in auto-translated subtitles into readable, language-aware Netflix-style overlays purely inside your browser.",
+  "description": "Restructures YouTube's auto-translated captions into clean, readable, language-aware subtitles purely inside your browser.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

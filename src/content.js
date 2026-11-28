@@ -296,7 +296,7 @@
 
         const exportSrtBtn = el('button', { id: 'fysExportSrtBtn', className: 'fys-dl-btn', type: 'button' }, [
             buildDownloadSvg(),
-            el('span', { id: 'fysExportSrtLabel', textContent: '.SRT' })
+            el('span', { id: 'fysExportSrtLabel', textContent: 'SRT' })
         ]);
         exportSrtBtn.addEventListener('click', downloadCurrentSRT);
 

@@ -9,11 +9,33 @@
     const OPEN_QUOTE_CHAR_RE = /^["「『«(\[]$/;
     const LOWERCASE_CONT_RE = /^[a-zğüşöçıà-öø-ÿа-яёіїєґ]/;
 
-    function normalizeSubtitleText(str) {
-        return (str || '')
+    const PAREN_NON_SPEECH_KW_RE =
+        /(?:music|müzi[kğ]|música|musik|musique|musica|muziek|музык|музик|موسيق|音楽|음악|音乐|संगीत|muzyka|laugh|kahkaha|gülüş|risas|lach|rire|risat|смех|сміх|ضحك|笑|웃음|हंसी|śmiech|skratt|tawa|applau|alkış|aplaus|beifall|аплодис|تصفيق|拍手|박수|掌声|तालिय|brawa|sigh|iç\s*çek|cough|öksür|scream|çığlık|singing|şarkı|cheering|tezahürat|groan|inle|gasp|nefes|snort|burun\s*çek|throat|boğaz|bell|zil|silence|inaudible|crosstalk)/i;
+
+    function stripNonSpeechAnnotations(str) {
+        if (!str) return '';
+        let out = str
             .replace(/[\u200B-\u200D\uFEFF]/g, '')
+            // Remove YouTube ASR / CC sound, censors ([ __ ]), and bracketed cues across all languages
+            .replace(/\[\s*([^\]\r\n]{1,64}?)\s*\]/g, (full, inner) => (/^\d+(?:[.,]\d+)?$/.test(inner.trim()) ? full : ' '))
+            .replace(/［\s*([^］\r\n]{1,64}?)\s*］/g, (full, inner) => (/^\d+(?:[.,]\d+)?$/.test(inner.trim()) ? full : ' '))
+            .replace(/【\s*([^】\r\n]{1,64}?)\s*】/g, (full, inner) => (/^\d+(?:[.,]\d+)?$/.test(inner.trim()) ? full : ' '))
+            // Remove parenthetical non-speech sound tags when matching known 18-language audio markers
+            .replace(/[（(]\s*([^()（）\r\n]{1,48}?)\s*[）)]/g, (full, inner) => (PAREN_NON_SPEECH_KW_RE.test(inner) ? ' ' : full))
+            // Remove YouTube ASR speaker transition markers (>> / <<) and musical note symbols
+            .replace(/(?:^|\s)(?:>>|<<)(?=\s|$)/g, ' ')
+            .replace(/[♪♫♬🎵🎶]+/g, ' ');
+
+        out = out
             .replace(/\s+/g, ' ')
+            .replace(/\s+([,.;:!?…。，、；：？！،؛؟])/g, '$1')
             .trim();
+
+        return out;
+    }
+
+    function normalizeSubtitleText(str) {
+        return stripNonSpeechAnnotations(str);
     }
 
     function cleanTokenForBreakEval(word) {
@@ -664,6 +686,7 @@
         tokenizeWordsForLanguage,
         formatTwoLinesBalanced,
         repairChunkBoundaries,
+        stripNonSpeechAnnotations,
         formatSrtTime
     };
 

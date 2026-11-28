@@ -99,6 +99,27 @@ body {
     color: #15803d;
 }
 
+.github-link-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    border: 1px solid #dccaa6;
+    background: #faf3e4;
+    color: #7c4a08;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+    flex-shrink: 0;
+}
+
+.github-link-btn:hover {
+    border-color: #b57314;
+    background: #fff6e5;
+    transform: translateY(-1px);
+}
+
 /* Main Cards */
 .main-panel {
     display: flex;
