@@ -11,9 +11,6 @@ Restructures YouTube's fragmented auto-translated captions into clean, readable 
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
   </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest">
-    <img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Release&color=10b981" alt="Release" />
-  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers">
     <img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Stars&color=f59e0b" alt="Stars" />
   </a>
