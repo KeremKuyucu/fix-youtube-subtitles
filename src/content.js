@@ -23,6 +23,8 @@
     let activeCues = [];
     let activeSegments = [];
     let lastRawJson3 = null;
+    let lastSourceJson3 = null;
+    let lastSourceLang = '';
     let lastSrtCache = '';
     let lastKaraokeKey = '';
     let isGenerating = false;
@@ -190,6 +192,8 @@
         activeCues = [];
         activeSegments = [];
         lastRawJson3 = null;
+        lastSourceJson3 = null;
+        lastSourceLang = '';
         lastSrtCache = '';
         lastKaraokeKey = '';
         loadedLang = '';
@@ -437,8 +441,11 @@
     function rebuildActiveSubtitlesFromCache() {
         if (!lastRawJson3 || loadedLang !== settings.targetLang) return;
         const profile = getLangProfile(settings.targetLang);
+        const sourceProfile = lastSourceLang ? getLangProfile(detectBrowserLanguageCode(lastSourceLang)) : profile;
         const { cues, segments, srt } = restructureJson3Subtitles(lastRawJson3, profile, {
-            stripSoundTags: settings.stripSoundTags !== false
+            stripSoundTags: settings.stripSoundTags !== false,
+            sourceJson3: lastSourceJson3,
+            sourceProfile
         });
         activeCues = cues || [];
         activeSegments = segments || [];
@@ -652,7 +659,49 @@
             url.searchParams.set('tlang', targetLang);
         }
         url.searchParams.set('fmt', 'json3');
+        return { url: url.toString(), isTranslated: !isSameLang, origLang };
+    }
+
+    function buildSourceTimedTextUrl(rawUrl) {
+        const url = new URL(rawUrl);
+        url.searchParams.delete('tlang');
+        url.searchParams.set('fmt', 'json3');
         return url.toString();
+    }
+
+    async function fetchCaptionPair(timedTextUrl, targetLang) {
+        const targetInfo = buildTargetTimedTextUrl(timedTextUrl, targetLang);
+        const targetRes = await fetch(targetInfo.url);
+        if (!targetInfo.isTranslated || !targetRes.ok) {
+            return { targetRes, sourceJson3: null, origLang: targetInfo.origLang, isTranslated: targetInfo.isTranslated };
+        }
+
+        // Fetch original-language timing track sequentially after targetRes to avoid
+        // concurrent PO-token collisions on YouTube's timedtext endpoint.
+        const sourceUrl = buildSourceTimedTextUrl(timedTextUrl);
+        let sourceJson3 = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const srcRes = await fetch(sourceUrl);
+                if (srcRes && srcRes.ok) {
+                    const srcBody = await srcRes.text();
+                    if (srcBody) {
+                        sourceJson3 = JSON.parse(srcBody);
+                        break;
+                    }
+                }
+            } catch (e) {
+                sourceJson3 = null;
+            }
+            if (attempt === 0) await new Promise(r => setTimeout(r, 150));
+        }
+
+        return {
+            targetRes,
+            sourceJson3,
+            origLang: targetInfo.origLang,
+            isTranslated: true
+        };
     }
 
     async function generateNativeSubtitles(forceReload = false) {
@@ -679,19 +728,19 @@
                 return;
             }
 
-            let res = await fetch(buildTargetTimedTextUrl(timedTextResult, settings.targetLang));
-            if (!res.ok) {
+            let fetched = await fetchCaptionPair(timedTextResult, settings.targetLang);
+            if (!fetched.targetRes.ok) {
                 // Retry fresh capture once in case cached PO token expired
                 timedTextResult = await captureTimedTextUrl(startVideoId, true);
                 if (typeof timedTextResult !== 'string') {
                     showStatusBanner(`❌ ${ui.statusNoNetwork}`, 4500);
                     return;
                 }
-                res = await fetch(buildTargetTimedTextUrl(timedTextResult, settings.targetLang));
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                fetched = await fetchCaptionPair(timedTextResult, settings.targetLang);
+                if (!fetched.targetRes.ok) throw new Error(`HTTP ${fetched.targetRes.status}`);
             }
 
-            const textBody = await res.text();
+            const textBody = await fetched.targetRes.text();
             if (!textBody) {
                 showStatusBanner(`❌ ${ui.statusEmpty}`, 4500);
                 return;
@@ -700,10 +749,29 @@
 
             const json3Data = JSON.parse(textBody);
             lastRawJson3 = json3Data;
+            lastSourceJson3 = fetched.sourceJson3;
+            lastSourceLang = fetched.origLang || '';
             loadedLang = settings.targetLang;
+
             const profile = getLangProfile(settings.targetLang);
+            const sourceProfile = fetched.origLang
+                ? getLangProfile(detectBrowserLanguageCode(fetched.origLang))
+                : profile;
             const { cues, segments, srt } = restructureJson3Subtitles(json3Data, profile, {
-                stripSoundTags: settings.stripSoundTags !== false
+                stripSoundTags: settings.stripSoundTags !== false,
+                sourceJson3: fetched.sourceJson3,
+                sourceProfile,
+                isTranslated: fetched.isTranslated
+            });
+
+            console.info('[Fix YouTube Subtitles]', {
+                origLang: fetched.origLang,
+                targetLang: settings.targetLang,
+                isTranslated: fetched.isTranslated,
+                hasSourceTimeline: Boolean(fetched.sourceJson3),
+                targetEvents: (json3Data && json3Data.events && json3Data.events.length) || 0,
+                sourceEvents: (fetched.sourceJson3 && fetched.sourceJson3.events && fetched.sourceJson3.events.length) || 0,
+                cues: (cues && cues.length) || 0
             });
 
             if (!cues || cues.length === 0) {

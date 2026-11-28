@@ -334,6 +334,18 @@
         return chunks;
     }
 
+    /**
+     * Returns true only when a piece represents a true single spoken word/token
+     * rather than a multi-word translated line carrying a single line-break tOffsetMs.
+     */
+    function isSingleWordPiece(text, profile) {
+        if (!text) return false;
+        if (profile && profile.wordMode === 'cjk') {
+            return text.length <= 5 && !/\s/.test(text);
+        }
+        return !/\s/.test(text) && text.length <= 24;
+    }
+
     function maxPlausibleSpeechDurationMs(textLen, profile, isSingleWordOffset) {
         const isCjk = profile && profile.wordMode === 'cjk';
         if (isSingleWordOffset) {
@@ -342,7 +354,8 @@
         return Math.max(1350, Math.round(textLen * (isCjk ? 200 : 68) + 520));
     }
 
-    function buildTimedTokens(chunks, profile) {
+    function buildTimedTokens(chunks, profile, opts = {}) {
+        const hasSourceTimeline = Boolean(opts && opts.hasSourceTimeline);
         const tokens = [];
         for (let i = 0; i < chunks.length; i++) {
             const c = chunks[i];
@@ -362,12 +375,18 @@
                 spokenEndMs = Math.max(c.startMs + 200, c.endMs);
             }
 
-            // Clamp YouTube's phantom trailing dDurationMs inflation before silence pauses
-            // and on completed sentences whose hold stretches across silent gaps.
+            const isTrueSingleWord = Boolean(c.fromWordOffset && isSingleWordPiece(c.text, profile));
             const endsSentence = SENTENCE_END_PUNCT_RE.test(c.text);
-            const canClampTail = c.fromWordOffset || !next || next.startMs > spokenEndMs || endsSentence;
+            const rawGapAfter = next ? (next.startMs - spokenEndMs) : Infinity;
+
+            // Clamp YouTube's phantom trailing dDurationMs inflation only when:
+            // - true single-word tOffsetMs token (never cap multi-word translated lines at 1.05s!), OR
+            // - single-track mode (when source timeline is present, alignTranslatedChunksWithSource
+            //   already trims tails strictly against confirmed source silence).
+            const canClampTail = isTrueSingleWord
+                || (!hasSourceTimeline && (!next || rawGapAfter >= 450 || endsSentence));
             if (canClampTail) {
-                const ceiling = maxPlausibleSpeechDurationMs(c.text.length, profile, c.fromWordOffset);
+                const ceiling = maxPlausibleSpeechDurationMs(c.text.length, profile, isTrueSingleWord);
                 if (spokenEndMs - c.startMs > ceiling) {
                     spokenEndMs = c.startMs + ceiling;
                 }
@@ -394,12 +413,337 @@
                     startMs: wStart,
                     endMs: Math.max(wStart + 20, wEnd),
                     gapAfterMs: wIdx === words.length - 1 ? gapAfterMs : 0,
-                    fromWordOffset: c.fromWordOffset && words.length === 1
+                    fromWordOffset: isTrueSingleWord && words.length === 1
                 });
                 cursor += dur;
             }
         }
         return tokens;
+    }
+
+    /**
+     * Extracts timestamps of genuinely empty / newline-only YouTube placeholder events
+     * (excluding sound-effect tags like [Music]) emitted when YouTube's tlang= server
+     * defers an SOV-translated sentence onto a later event.
+     */
+    function extractDeferredPlaceholderStarts(json3Data) {
+        const starts = [];
+        for (const ev of (json3Data && json3Data.events) || []) {
+            if (!ev.segs || ev.segs.length === 0) continue;
+            if (ev.aAppend === 1) continue;
+            const rawJoined = decodeHtmlEntities(ev.segs.map(s => s.utf8 || '').join(''));
+            const trimmed = rawJoined.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+            const dur = typeof ev.dDurationMs === 'number' ? ev.dDurationMs : 0;
+            if (!trimmed && typeof ev.tStartMs === 'number' && dur >= 250) {
+                starts.push(ev.tStartMs);
+            }
+        }
+        starts.sort((a, b) => a - b);
+        return starts;
+    }
+
+    /**
+     * Builds ground-truth spoken utterance and continuous speech-span intervals
+     * from the original-language YouTube json3 track so auto-translated tracks
+     * (e.g. EN -> TR/JA/KO/DE) can recover from YouTube's SOV-deferred late starts
+     * and phantom mid-sentence gaps without pulling captions into real silence or [Music].
+     */
+    function buildSourceSpeechTimeline(sourceJson3, sourceProfile, stripSoundTags) {
+        if (!sourceJson3 || !Array.isArray(sourceJson3.events) || sourceJson3.events.length === 0) {
+            return null;
+        }
+        const raw = extractRawEventsFromJson3(sourceJson3, stripSoundTags);
+        const srcChunks = repairChunkBoundaries(raw);
+        const srcTokens = buildTimedTokens(srcChunks, sourceProfile, { hasSourceTimeline: false });
+        if (srcTokens.length === 0) return null;
+
+        const utterances = [];
+        let uStart = srcTokens[0].startMs;
+        let inQuotes = false;
+        for (let i = 0; i < srcTokens.length; i++) {
+            const tok = srcTokens[i];
+            const nextTok = srcTokens[i + 1];
+            const qc = (tok.word.match(/"/g) || []).length;
+            if (qc % 2 === 1) inQuotes = !inQuotes;
+            const isLast = i === srcTokens.length - 1;
+            const sentEnd = isSentenceBoundary(srcTokens, i, inQuotes, sourceProfile);
+            // Respect YouTube speaker-change markers (">>") and real silences, but never
+            // split a single English sentence mid-clause on a 450-900ms ASR breath gap.
+            const nextSpeakerChange = !isLast && /^>>/.test(nextTok.word) && (tok.gapAfterMs >= 250 || i > 0);
+            const clausePause = tok.gapAfterMs >= 850 && CLAUSE_PUNCT_END_RE.test(tok.word);
+            const realPause = tok.gapAfterMs >= 1300;
+            if (isLast || realPause || clausePause || sentEnd || nextSpeakerChange) {
+                utterances.push({ startMs: uStart, endMs: Math.max(uStart + 100, tok.endMs) });
+                if (!isLast) {
+                    uStart = nextTok.startMs;
+                    if (realPause || nextSpeakerChange) inQuotes = false;
+                }
+            }
+        }
+
+        const spans = [];
+        for (const u of utterances) {
+            const prev = spans[spans.length - 1];
+            if (prev && u.startMs - prev.endMs < 750) {
+                prev.endMs = Math.max(prev.endMs, u.endMs);
+            } else {
+                spans.push({ startMs: u.startMs, endMs: u.endMs });
+            }
+        }
+        return { utterances, spans };
+    }
+
+    function measureCoveredSpeechMs(spans, rangeStart, rangeEnd) {
+        if (!spans || rangeEnd <= rangeStart) return 0;
+        let covered = 0;
+        for (let i = 0; i < spans.length; i++) {
+            const s = spans[i];
+            if (s.endMs <= rangeStart) continue;
+            if (s.startMs >= rangeEnd) break;
+            covered += Math.min(rangeEnd, s.endMs) - Math.max(rangeStart, s.startMs);
+        }
+        return covered;
+    }
+
+    function findUtteranceIndexAt(utterances, tMs) {
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        for (let i = 0; i < utterances.length; i++) {
+            const u = utterances[i];
+            if (tMs >= u.startMs - 150 && tMs <= u.endMs + 260) {
+                // Prefer exact containment over margin hit
+                const dist = (tMs >= u.startMs && tMs <= u.endMs)
+                    ? 0
+                    : Math.min(Math.abs(tMs - u.startMs), Math.abs(tMs - u.endMs)) + 1;
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestIdx = i;
+                }
+            }
+        }
+        return bestIdx;
+    }
+
+    /**
+     * Aligns translated chunks onto the original-language speech timeline:
+     * 0. Normalizes YouTube's overlapping 4-6s rolling dDurationMs windows first so
+     *    bloated earlier chunks never mask late-starting SOV-deferred chunks.
+     * 1. Pulls back late-starting SOV-deferred chunks to the exact unclaimed onset
+     *    of their covering source utterance (respecting real silences).
+     * 2. Closes phantom mid-sentence gaps where source speech is continuous.
+     * 3. Trims bloated translated tails that linger into confirmed source silence.
+     */
+    function alignTranslatedChunksWithSource(chunks, timeline, targetProfile) {
+        if (!timeline || !timeline.utterances.length || !chunks || chunks.length === 0) {
+            return chunks;
+        }
+        const { utterances, spans } = timeline;
+        const isCjk = targetProfile && targetProfile.wordMode === 'cjk';
+        const targetMsPerChar = isCjk ? 140 : 52;
+        const aligned = chunks.map(c => ({ ...c }));
+
+        // Pass 0: Trim raw YouTube rolling overlaps (dDurationMs = 4-6s) and clip
+        // sentence-ending chunks whose rolling hold bleeds past their own source utterance.
+        for (let i = 0; i < aligned.length; i++) {
+            const cur = aligned[i];
+            const next = i < aligned.length - 1 ? aligned[i + 1] : null;
+            if (next && cur.endMs > next.startMs - 20) {
+                cur.endMs = Math.max(cur.startMs + 80, next.startMs - 20);
+            }
+
+            const startUIdx = findUtteranceIndexAt(utterances, cur.startMs);
+            if (startUIdx !== -1 && SENTENCE_END_PUNCT_RE.test(cur.text)) {
+                const startU = utterances[startUIdx];
+                const plausibleDur = Math.max(1200, Math.round(cur.text.length * (isCjk ? 175 : 62) + 420));
+                if (cur.endMs > startU.endMs + 400 && (cur.endMs - cur.startMs) > plausibleDur) {
+                    const nextU = startUIdx + 1 < utterances.length ? utterances[startUIdx + 1] : null;
+                    // Only clip when a later distinct utterance starts inside cur's bloated tail
+                    // or real silence follows startU.
+                    const bleedsIntoNextUtt = nextU && nextU.startMs > cur.startMs + 500 && cur.endMs > nextU.startMs + 250;
+                    const silentAfterStartU = nextU ? (nextU.startMs - startU.endMs >= 350) : true;
+                    if (bleedsIntoNextUtt || silentAfterStartU) {
+                        const targetEnd = Math.max(cur.startMs + 950, startU.endMs + 300);
+                        if (targetEnd < cur.endMs) {
+                            cur.endMs = targetEnd;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pass 1-3: Align chunk starts & ends cleanly to source utterances and spans
+        for (let i = 0; i < aligned.length; i++) {
+            const cur = aligned[i];
+            const prev = i > 0 ? aligned[i - 1] : null;
+            const next = i < aligned.length - 1 ? aligned[i + 1] : null;
+            let minAllowedStart = prev ? (prev.endMs + 20) : 0;
+            let gapBefore = prev ? (cur.startMs - prev.endMs) : cur.startMs;
+
+            // Step 1: Check covering source utterance for cur.startMs — even if prev's
+            // untrimmed tail still bled up to cur.startMs!
+            const uIdx = findUtteranceIndexAt(utterances, cur.startMs);
+            if (uIdx !== -1) {
+                const u = utterances[uIdx];
+                // If prev's tail bled into u.startMs while cur sits later inside u (e.g. SOV deferral),
+                // reclaim the overlap from prev if prev still keeps comfortable duration before u.startMs.
+                if (prev && u.startMs < cur.startMs - 250 && prev.endMs > u.startMs - 20 && u.startMs > prev.startMs + 600) {
+                    const prevDurIfClipped = (u.startMs - 20) - prev.startMs;
+                    const prevNeeded = Math.max(950, prev.text.length * (isCjk ? 125 : 44));
+                    const curDurNow = cur.endMs - cur.startMs;
+                    const curNeeded = Math.max(1100, cur.text.length * targetMsPerChar);
+                    if (prevDurIfClipped >= prevNeeded && (curDurNow < curNeeded || SENTENCE_END_PUNCT_RE.test(prev.text))) {
+                        prev.endMs = u.startMs - 20;
+                        minAllowedStart = prev.endMs + 20;
+                        gapBefore = cur.startMs - prev.endMs;
+                    }
+                }
+
+                if (gapBefore >= 200) {
+                    let targetStart = Math.max(minAllowedStart, u.startMs);
+
+                    // If chunk was dumped at the tail of an utterance and is still severely
+                    // compressed while an immediately preceding continuous utterance is unclaimed,
+                    // reclaim that preceding utterance too.
+                    const durAfterSnap = cur.endMs - targetStart;
+                    const neededMs = cur.text.length * targetMsPerChar;
+                    if (durAfterSnap < neededMs * 0.72 && uIdx > 0) {
+                        const prevU = utterances[uIdx - 1];
+                        const isContinuous = (u.startMs - prevU.endMs) < 750;
+                        if (isContinuous && prevU.startMs >= minAllowedStart && prevU.endMs <= cur.startMs) {
+                            targetStart = Math.max(minAllowedStart, prevU.startMs);
+                        }
+                    }
+
+                    if (targetStart < cur.startMs) {
+                        // Ensure we don't jump backward across a real silence gap (> 500ms silent)
+                        const spanLen = cur.startMs - targetStart;
+                        const activeMs = measureCoveredSpeechMs(spans, targetStart, cur.startMs);
+                        if (spanLen <= 450 || activeMs >= spanLen * 0.55) {
+                            cur.startMs = targetStart;
+                        }
+                    }
+                }
+            } else if (prev && gapBefore >= 200) {
+                // Chunk sits inside continuous source speech even if right past an utterance boundary
+                const activeMs = measureCoveredSpeechMs(spans, prev.endMs, cur.startMs);
+                if (activeMs >= gapBefore * 0.75) {
+                    cur.startMs = minAllowedStart;
+                }
+            }
+
+            // Step 2: Close remaining phantom mid-speech gap only when continuing the same sentence
+            // OR when cur is still severely compressed — never drag a comfortable new sentence
+            // backward across a completed previous sentence boundary.
+            if (prev) {
+                const remGap = cur.startMs - prev.endMs;
+                const prevEndedSent = SENTENCE_END_PUNCT_RE.test(prev.text);
+                const curDur = cur.endMs - cur.startMs;
+                const neededMs = cur.text.length * targetMsPerChar;
+                const stillCompressed = curDur < neededMs * 0.75;
+                if (remGap >= 180 && (!prevEndedSent || stillCompressed)) {
+                    const activeMs = measureCoveredSpeechMs(spans, prev.endMs, cur.startMs);
+                    const realSilenceMs = remGap - activeMs;
+                    if (realSilenceMs < 320 && activeMs >= remGap * 0.65) {
+                        cur.startMs = prev.endMs + 20;
+                    }
+                }
+            }
+
+            // Step 3: Clamp endMs against confirmed source silence, or gently extend
+            // a truncated tail to the end of its covering utterance if space allows.
+            const nextLimit = next ? (next.startMs - 20) : Infinity;
+            const endUIdx = findUtteranceIndexAt(utterances, Math.max(cur.startMs, cur.endMs - 80));
+            if (endUIdx !== -1) {
+                const endU = utterances[endUIdx];
+                // Find covering continuous speech span anchored to cur.startMs
+                let covSpan = null;
+                for (let s = 0; s < spans.length; s++) {
+                    if (cur.startMs <= spans[s].endMs + 150 && cur.startMs >= spans[s].startMs - 150) {
+                        covSpan = spans[s];
+                        break;
+                    }
+                }
+                if (!covSpan) {
+                    for (let s = 0; s < spans.length; s++) {
+                        if (cur.startMs <= spans[s].endMs + 150 && cur.endMs >= spans[s].startMs - 150) {
+                            covSpan = spans[s];
+                        }
+                    }
+                }
+                if (covSpan && cur.endMs > covSpan.endMs + 550) {
+                    const silentTail = cur.endMs - covSpan.endMs;
+                    const activeInTail = measureCoveredSpeechMs(spans, covSpan.endMs, cur.endMs);
+                    if (silentTail > 550 && activeInTail < 120) {
+                        cur.endMs = Math.max(cur.startMs + 850, covSpan.endMs + 350);
+                    }
+                } else if (endU.endMs > cur.endMs + 180 && endU.endMs <= nextLimit) {
+                    const curDur = cur.endMs - cur.startMs;
+                    const idealMax = Math.max(1600, cur.text.length * (isCjk ? 185 : 65) + 450);
+                    if (curDur < idealMax) {
+                        cur.endMs = Math.min(endU.endMs, nextLimit, cur.startMs + idealMax);
+                    }
+                }
+            }
+
+            if (cur.endMs <= cur.startMs + 80) {
+                cur.endMs = Math.min(nextLimit, cur.startMs + 350);
+                if (cur.endMs <= cur.startMs + 40) cur.endMs = cur.startMs + 80;
+            }
+        }
+
+        return aligned;
+    }
+
+    /**
+     * Fallback recovery when sourceJson3 is unavailable on a translated track:
+     * trims rolling overlaps and pulls severely compressed chunks back onto unclaimed
+     * empty/newline placeholder timestamps emitted by YouTube's tlang server.
+     */
+    function recoverDeferredChunksFromPlaceholders(chunks, placeholderStarts, targetProfile) {
+        if (!chunks || chunks.length === 0 || !placeholderStarts || placeholderStarts.length === 0) {
+            return chunks;
+        }
+        const isCjk = targetProfile && targetProfile.wordMode === 'cjk';
+        const targetMsPerChar = isCjk ? 140 : 52;
+        const aligned = chunks.map(c => ({ ...c }));
+
+        for (let i = 0; i < aligned.length; i++) {
+            const cur = aligned[i];
+            const prev = i > 0 ? aligned[i - 1] : null;
+            const next = i < aligned.length - 1 ? aligned[i + 1] : null;
+
+            if (next && cur.endMs > next.startMs - 20) {
+                cur.endMs = Math.max(cur.startMs + 80, next.startMs - 20);
+            }
+
+            const curDur = cur.endMs - cur.startMs;
+            const neededMs = Math.max(1200, cur.text.length * targetMsPerChar);
+            if (curDur >= neededMs * 0.85) continue;
+
+            // Find the earliest unclaimed placeholder within [prevSafeEnd, cur.startMs - 300] (max 4.5s back)
+            let prevSafeEnd = 0;
+            if (prev) {
+                const prevMinComfortEnd = prev.startMs + Math.max(950, Math.round(prev.text.length * (isCjk ? 120 : 42)));
+                prevSafeEnd = Math.min(prev.endMs, prevMinComfortEnd) + 20;
+            }
+            const windowMin = Math.max(prevSafeEnd, cur.startMs - 4500);
+            const windowMax = cur.startMs - 300;
+            let bestPh = -1;
+            for (let p = 0; p < placeholderStarts.length; p++) {
+                const ts = placeholderStarts[p];
+                if (ts >= windowMin && ts <= windowMax) {
+                    bestPh = ts;
+                    break;
+                }
+            }
+            if (bestPh !== -1) {
+                if (prev && prev.endMs > bestPh - 20) {
+                    prev.endMs = Math.max(prev.startMs + 850, bestPh - 20);
+                }
+                cur.startMs = prev ? Math.max(prev.endMs + 20, bestPh) : bestPh;
+            }
+        }
+        return aligned;
     }
 
     function isSentenceBoundary(tokens, idx, inQuotesAfterTok, profile) {
@@ -678,15 +1022,18 @@
         return ranges;
     }
 
-    function rebalanceContinuousCueTimings(cuesInGroup) {
+    function rebalanceContinuousCueTimings(cuesInGroup, isTranslated) {
         if (cuesInGroup.length <= 1) return cuesInGroup;
 
-        const hasSkew = cuesInGroup.some(c => {
+        let maxCps = 0;
+        let minDur = Infinity;
+        for (const c of cuesInGroup) {
             const dur = c.spokenEndMs - c.startMs;
             const cps = c.plainText.length / Math.max(0.1, dur / 1000);
-            return dur < 950 || cps > 28;
-        });
-        if (!hasSkew) return cuesInGroup;
+            if (cps > maxCps) maxCps = cps;
+            if (dur < minDur) minDur = dur;
+        }
+        if (minDur >= 950 && maxCps <= 28) return cuesInGroup;
 
         // Preserve true word-level ASR timings when all tokens carry real tOffsetMs
         const allExact = cuesInGroup.every(c => c.hasExactWords);
@@ -696,14 +1043,15 @@
         const groupEnd = cuesInGroup[cuesInGroup.length - 1].spokenEndMs;
         const totalSpan = groupEnd - groupStart;
         const totalGap = cuesInGroup.slice(0, -1).reduce((s, c, idx) => s + Math.max(0, cuesInGroup[idx + 1].startMs - c.spokenEndMs), 0);
-        if (totalGap > 200) return cuesInGroup;
+        if (totalGap > (isTranslated ? 450 : 200)) return cuesInGroup;
 
         const totalChars = cuesInGroup.reduce((s, c) => s + Math.max(1, c.plainText.length), 0);
+        const propWeight = (isTranslated || maxCps > 34) ? 0.88 : 0.75;
         let cursor = groupStart;
         return cuesInGroup.map((c, idx) => {
             const propDur = totalSpan * (Math.max(1, c.plainText.length) / totalChars);
             const rawDur = c.spokenEndMs - c.startMs;
-            const blendedDur = propDur * 0.75 + rawDur * 0.25;
+            const blendedDur = propDur * propWeight + rawDur * (1 - propWeight);
             const start = Math.round(cursor);
             const end = idx === cuesInGroup.length - 1 ? groupEnd : Math.round(cursor + blendedDur);
             cursor += blendedDur;
@@ -713,6 +1061,53 @@
                 spokenEndMs: Math.max(start + 250, end)
             };
         });
+    }
+
+    /**
+     * Smooths severe CPS spikes between back-to-back translated cues inside continuous
+     * speech (e.g. a 12 cps cue immediately followed by a 48 cps SOV-compressed cue).
+     */
+    function rebalanceSkewedTranslatedNeighbors(mergedCues, profile) {
+        if (!mergedCues || mergedCues.length < 2) return mergedCues;
+        const isCjk = profile && profile.wordMode === 'cjk';
+        const fastCpsThreshold = isCjk ? 11 : 30;
+        const comfortMsPerChar = isCjk ? 145 : 46; // ~21.7 cps Latin
+        const cues = mergedCues.map(c => ({ ...c }));
+
+        for (let i = 0; i < cues.length - 1; i++) {
+            const a = cues[i];
+            const b = cues[i + 1];
+            const gap = b.startMs - a.spokenEndMs;
+            if (gap > 160) continue;
+
+            const durA = Math.max(100, a.spokenEndMs - a.startMs);
+            const durB = Math.max(100, b.spokenEndMs - b.startMs);
+            const cpsA = a.plainText.length / (durA / 1000);
+            const cpsB = b.plainText.length / (durB / 1000);
+            const minComfortA = Math.max(1150, a.plainText.length * comfortMsPerChar);
+            const minComfortB = Math.max(1150, b.plainText.length * comfortMsPerChar);
+
+            if ((cpsB > fastCpsThreshold || durB < 900) && durA > minComfortA + 250) {
+                const needB = Math.max(0, minComfortB - durB);
+                const slackA = durA - minComfortA;
+                const shift = Math.min(needB, slackA, 1400);
+                if (shift >= 120) {
+                    const boundary = Math.round(a.spokenEndMs - shift);
+                    a.spokenEndMs = boundary;
+                    b.startMs = boundary + 20;
+                }
+            } else if ((cpsA > fastCpsThreshold || durA < 900) && durB > minComfortB + 250) {
+                const needA = Math.max(0, minComfortA - durA);
+                const slackB = durB - minComfortB;
+                const shift = Math.min(needA, slackB, 1400);
+                if (shift >= 120) {
+                    const boundary = Math.round(a.spokenEndMs + shift);
+                    a.spokenEndMs = boundary;
+                    b.startMs = boundary + 20;
+                }
+            }
+        }
+        return cues;
     }
 
     function mergeOrphanAndMicroCues(rawCues, profile) {
@@ -821,9 +1216,22 @@
 
     function restructureJson3Subtitles(json3Data, profile, options = {}) {
         const stripSoundTags = options && typeof options.stripSoundTags === 'boolean' ? options.stripSoundTags : true;
+        const sourceJson3 = options && options.sourceJson3 ? options.sourceJson3 : null;
+        const sourceProfile = (options && options.sourceProfile) || profile;
+        const sourceTimeline = sourceJson3
+            ? buildSourceSpeechTimeline(sourceJson3, sourceProfile, stripSoundTags)
+            : null;
+        const isTranslated = Boolean(sourceTimeline || (options && options.isTranslated));
+
         const rawEvents = extractRawEventsFromJson3(json3Data, stripSoundTags);
-        const chunks = repairChunkBoundaries(rawEvents);
-        const tokens = buildTimedTokens(chunks, profile);
+        let chunks = repairChunkBoundaries(rawEvents);
+        if (sourceTimeline) {
+            chunks = alignTranslatedChunksWithSource(chunks, sourceTimeline, profile);
+        } else if (isTranslated) {
+            const placeholderStarts = extractDeferredPlaceholderStarts(json3Data);
+            chunks = recoverDeferredChunksFromPlaceholders(chunks, placeholderStarts, profile);
+        }
+        const tokens = buildTimedTokens(chunks, profile, { hasSourceTimeline: Boolean(sourceTimeline) });
         if (tokens.length === 0) return { cues: [], segments: [], srt: '' };
 
         // Step 1: Group tokens into natural sentences or genuine silence-delimited clauses
@@ -838,10 +1246,19 @@
 
             const isLast = (i === tokens.length - 1);
             const dangling = isNoBreakAfterWord(tok.word, profile);
-            const hardPause = tok.gapAfterMs >= (dangling ? 2200 : 1450);
+            // When source timeline is present, verify that any apparent pause is real silence
+            // rather than a YouTube tlang deferral gap inside continuous speech.
+            let effectiveGapMs = tok.gapAfterMs;
+            if (sourceTimeline && effectiveGapMs >= 500 && !isLast) {
+                const nextStart = tokens[i + 1].startMs;
+                const activeSpeechMs = measureCoveredSpeechMs(sourceTimeline.spans, tok.endMs, nextStart);
+                effectiveGapMs = Math.max(0, effectiveGapMs - activeSpeechMs);
+            }
+
+            const hardPause = effectiveGapMs >= (dangling ? 2200 : 1450);
             const softPause = !dangling && (
-                (tok.gapAfterMs >= 850 && CLAUSE_PUNCT_END_RE.test(tok.word) && (i - groupStart >= 3)) ||
-                (tok.gapAfterMs >= 1150 && (i - groupStart >= 4))
+                (effectiveGapMs >= 850 && CLAUSE_PUNCT_END_RE.test(tok.word) && (i - groupStart >= 3)) ||
+                (effectiveGapMs >= 1150 && (i - groupStart >= 4))
             );
             const sentenceEnd = isSentenceBoundary(tokens, i, inQuotes, profile);
 
@@ -871,11 +1288,14 @@
                     gapAfterMs: sliceToks[sliceToks.length - 1].gapAfterMs || 0
                 };
             });
-            rawCues = rawCues.concat(rebalanceContinuousCueTimings(groupCues));
+            rawCues = rawCues.concat(rebalanceContinuousCueTimings(groupCues, isTranslated));
         }
 
         // Step 3: Absorb residual same-sentence orphans & ultra-short micro-reactions
-        const mergedCues = mergeOrphanAndMicroCues(rawCues, profile);
+        let mergedCues = mergeOrphanAndMicroCues(rawCues, profile);
+        if (isTranslated) {
+            mergedCues = rebalanceSkewedTranslatedNeighbors(mergedCues, profile);
+        }
 
         // Step 4: Final balanced two-line layout + clean reading window & silence clamping
         const cues = [];
@@ -892,13 +1312,20 @@
             const dur = displayEndMs - cue.startMs;
 
             // Clamp bloated silent tails when followed by silence or after completed sentences
-            // (Skip when exact word-level tOffsetMs already established precise spoken end.)
+            // (Skip when exact word-level tOffsetMs already established precise spoken end, or when
+            //  source timeline confirms active speech is still ongoing through displayEndMs.)
             const hasSilenceAfter = !nextCue || (nextCue.startMs - cue.spokenEndMs > 200);
             const endsSentence = SENTENCE_END_PUNCT_RE.test(cue.plainText);
             if (!cue.hasExactWords && (hasSilenceAfter || endsSentence)) {
                 const maxHoldMs = Math.max(1450, Math.round(cue.plainText.length * (isCjk ? 205 : 70) + 550));
                 if (dur > maxHoldMs) {
-                    displayEndMs = cue.startMs + maxHoldMs;
+                    const clampedEnd = cue.startMs + maxHoldMs;
+                    const activeInTail = sourceTimeline
+                        ? measureCoveredSpeechMs(sourceTimeline.spans, clampedEnd, displayEndMs)
+                        : 0;
+                    if (!sourceTimeline || activeInTail < (displayEndMs - clampedEnd) * 0.5) {
+                        displayEndMs = clampedEnd;
+                    }
                 }
             }
 
