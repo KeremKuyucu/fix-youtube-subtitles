@@ -32,6 +32,6 @@ Reestructura los subtítulos traducidos y fragmentados de YouTube en oraciones l
 
 ## Instalación (Chrome / Edge / Brave)
 
-1. Descarga `Fix-YouTube-Subtitles-v1.0.2.zip` desde **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** y descomprímelo.
+1. Descarga `Fix-YouTube-Subtitles-v1.0.3.zip` desde **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** y descomprímelo.
 2. Abre `chrome://extensions` y activa el **Modo de desarrollador**.
 3. Haz clic en **Cargar descomprimida** y selecciona la carpeta.

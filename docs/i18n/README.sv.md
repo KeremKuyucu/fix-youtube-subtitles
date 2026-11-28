@@ -32,6 +32,6 @@ Gör om YouTubes upphackade automatöversatta undertexter till rena, lättlästa
 
 ## Installation (Chrome / Edge / Brave)
 
-1. Ladda ner `Fix-YouTube-Subtitles-v1.0.2.zip` från **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** och packa upp mappen.
+1. Ladda ner `Fix-YouTube-Subtitles-v1.0.3.zip` från **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** och packa upp mappen.
 2. Öppna `chrome://extensions` och aktivera **Utvecklarläge**.
 3. Klicka på **Läs in okomprimerat tillägg** och välj mappen.

@@ -32,6 +32,6 @@ Zet gefragmenteerde automatische YouTube-ondertiteling direct in je browser om i
 
 ## Installatie (Chrome / Edge / Brave)
 
-1. Download `Fix-YouTube-Subtitles-v1.0.2.zip` via **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** en pak het bestand uit.
+1. Download `Fix-YouTube-Subtitles-v1.0.3.zip` via **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** en pak het bestand uit.
 2. Open `chrome://extensions` en schakel **Ontwikkelaarsmodus** in.
 3. Klik op **Uitgepakte extensie laden** en selecteer de map.

@@ -32,6 +32,6 @@
 
 ## इंस्टॉलेशन (Chrome / Edge / Brave)
 
-1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** से `Fix-YouTube-Subtitles-v1.0.2.zip` डाउनलोड करके अनज़िप करें।
+1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** से `Fix-YouTube-Subtitles-v1.0.3.zip` डाउनलोड करके अनज़िप करें।
 2. `chrome://extensions` खोलें और **Developer mode** चालू करें।
 3. **Load unpacked** पर क्लिक करें और फ़ोल्डर चुनें।

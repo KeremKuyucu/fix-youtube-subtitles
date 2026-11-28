@@ -32,6 +32,6 @@ Menata ulang subtitle terjemahan otomatis YouTube yang terpotong menjadi kalimat
 
 ## Instalasi (Chrome / Edge / Brave)
 
-1. Unduh `Fix-YouTube-Subtitles-v1.0.2.zip` dari **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** lalu ekstrak foldernya.
+1. Unduh `Fix-YouTube-Subtitles-v1.0.3.zip` dari **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** lalu ekstrak foldernya.
 2. Buka `chrome://extensions` dan aktifkan **Developer mode**.
 3. Klik **Load unpacked** lalu pilih folder hasil ekstrak.

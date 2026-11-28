@@ -32,6 +32,6 @@
 
 ## 安装方法 (Chrome / Edge / Brave)
 
-1. 从 **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** 下载 `Fix-YouTube-Subtitles-v1.0.2.zip` 并解压。
+1. 从 **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** 下载 `Fix-YouTube-Subtitles-v1.0.3.zip` 并解压。
 2. 打开 `chrome://extensions` 并开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序** 并选择解压后的文件夹。
