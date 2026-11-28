@@ -11,7 +11,7 @@
 
     const DEFAULTS = {
         targetLang: detectBrowserLanguageCode(),
-        subtitleMode: 'karaoke',
+        subtitleMode: 'plain',
         fontSize: 24,
         stripSoundTags: true,
         subtitlesVisible: true
@@ -189,7 +189,7 @@
 
         chrome.storage.local.get(DEFAULTS, (stored) => {
             if (stored) Object.assign(state, stored);
-            if (!['karaoke', 'plain'].includes(state.subtitleMode)) state.subtitleMode = 'karaoke';
+            if (!['karaoke', 'plain'].includes(state.subtitleMode)) state.subtitleMode = 'plain';
             state.stripSoundTags = state.stripSoundTags !== false;
             render();
             queryActiveYouTubeTab();

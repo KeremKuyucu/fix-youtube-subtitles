@@ -10,7 +10,7 @@
 
     const STORAGE_DEFAULTS = {
         targetLang: detectBrowserLanguageCode(),
-        subtitleMode: 'karaoke', // 'karaoke' | 'plain'
+        subtitleMode: 'plain', // 'karaoke' | 'plain'
         fontSize: 24,
         stripSoundTags: true,
         subtitlesVisible: true,
@@ -873,7 +873,7 @@
                 if (k === 'stripSoundTags') filterChanged = true;
             }
             if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
-                settings.subtitleMode = 'karaoke';
+                settings.subtitleMode = 'plain';
             }
             settings.stripSoundTags = settings.stripSoundTags !== false;
             const textEl = document.getElementById('fysText');
