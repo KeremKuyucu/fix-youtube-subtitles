@@ -32,6 +32,6 @@ Ristruttura i sottotitoli tradotti e frammentati di YouTube in frasi pulite e le
 
 ## Installazione (Chrome / Edge / Brave)
 
-1. Scarica `Fix-YouTube-Subtitles-v1.0.1.zip` da **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** ed estrai la cartella.
+1. Scarica `Fix-YouTube-Subtitles-v1.0.2.zip` da **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** ed estrai la cartella.
 2. Apri `chrome://extensions` e attiva la **Modalità sviluppatore**.
 3. Clicca su **Carica estensione non pacchettizzata** e seleziona la cartella.

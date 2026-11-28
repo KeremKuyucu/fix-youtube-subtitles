@@ -7,32 +7,60 @@
 </head>
 <body>
     <div class="app-shell">
-        <header class="top-bar">
-            <div class="brand-left">
-                <div class="brand-badge">CC</div>
-                <div class="brand-name">Fix YouTube Subtitles</div>
-            </div>
-            <div class="top-right-chips">
-                <span class="lang-chip" id="topLangChip"></span>
-                <span class="status-chip" id="topStatusChip"></span>
-                <a class="github-link-btn" id="popGithubBtn" href="https://github.com/gitcodeci19/fix-youtube-subtitles" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.69-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
-                    </svg>
-                </a>
-            </div>
-        </header>
+        <section class="cinema-stage">
+            <header class="top-bar">
+                <div class="brand-left">
+                    <span class="brand-mark" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 128 128">
+                            <rect x="2" y="2" width="124" height="124" rx="28" fill="#1E2129" stroke="#3D4250" stroke-width="4"/>
+                            <rect x="21" y="29" width="49" height="16" rx="8" fill="#FF3B4E"/>
+                            <rect x="76" y="29" width="31" height="16" rx="8" fill="#7D8394"/>
+                            <path d="M54 55 L64 65 L74 55" fill="none" stroke="#FF3B4E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+                            <rect x="19" y="76" width="90" height="23" rx="11.5" fill="#FAF7F0"/>
+                        </svg>
+                    </span>
+                    <div class="brand-title-wrap">
+                        <div class="brand-name">Fix YouTube Subtitles</div>
+                    </div>
+                </div>
+                <div class="top-right-chips">
+                    <span class="lang-chip" id="topLangChip"></span>
+                    <span class="status-chip" id="topStatusChip"></span>
+                    <a class="github-link-btn" id="popGithubBtn" href="https://github.com/gitcodeci19/fix-youtube-subtitles" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.69-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+                        </svg>
+                    </a>
+                </div>
+            </header>
 
-        <main class="main-panel">
-            <section class="panel-card">
-                <div class="card-head-row">
+            <div class="preview-monitor">
+                <div class="preview-hud">
+                    <span class="preview-tag" id="previewLabel">PREVIEW</span>
+                    <span class="preview-meta" id="previewMeta">KARAOKE · 24px</span>
+                </div>
+                <div class="preview-caption-slot">
+                    <div class="preview-sub-line" id="previewSubLine"></div>
+                </div>
+                <div class="cinema-scrub-bar" aria-hidden="true">
+                    <span class="cinema-scrub-fill"></span>
+                </div>
+            </div>
+        </section>
+
+        <main class="editor-deck">
+            <section class="deck-section">
+                <div class="section-head">
                     <span class="section-title" id="langSectionTitle"></span>
+                    <span class="selected-lang-readout" id="topLangActiveName"></span>
                 </div>
                 <p class="section-desc" id="langSectionDesc"></p>
                 <div class="lang-grid" id="langGrid"></div>
             </section>
 
-            <section class="panel-card compact-row-card">
+            <div class="hairline-divider"></div>
+
+            <section class="deck-section compact-row">
                 <div class="split-col">
                     <div class="section-title" id="styleSectionTitle"></div>
                     <div class="segmented-bar">
@@ -50,11 +78,11 @@
                     </div>
                 </div>
             </section>
-        </main>
 
-        <footer class="bottom-bar" id="popBottomBar">
-            <button type="button" class="primary-cta" id="popApplyBtn"></button>
-        </footer>
+            <footer class="bottom-bar" id="popBottomBar">
+                <button type="button" class="primary-cta" id="popApplyBtn" disabled></button>
+            </footer>
+        </main>
     </div>
 
     <script src="../src/languages.js"></script>

@@ -1,7 +1,13 @@
 (function () {
     'use strict';
 
-    const { POPULAR_LANGUAGES, detectBrowserLanguageCode, getLanguageMeta, getBrowserUiStrings } = globalThis.FixYtSubLanguages;
+    const {
+        POPULAR_LANGUAGES,
+        detectBrowserLanguageCode,
+        getLanguageMeta,
+        getBrowserUiStrings,
+        getPreviewData
+    } = globalThis.FixYtSubLanguages;
 
     const DEFAULTS = {
         targetLang: detectBrowserLanguageCode(),
@@ -20,6 +26,43 @@
         render();
     }
 
+    /**
+     * Maps overlay subtitle font size (14px..56px) proportionally into
+     * the compact preview monitor (11.5px..19.5px) so size steps stay readable.
+     */
+    function computePreviewFontPx(fontSize) {
+        const clamped = Math.min(56, Math.max(14, Number(fontSize) || 24));
+        return (11 + ((clamped - 14) / 42) * 9.5).toFixed(1);
+    }
+
+    function renderPreview(ui, meta) {
+        const preview = getPreviewData(state.targetLang);
+        const styleName = state.subtitleMode === 'karaoke' ? ui.modeKaraoke : ui.modePlain;
+
+        document.getElementById('previewLabel').textContent = preview.label;
+        document.getElementById('previewMeta').textContent = `${meta.short} · ${styleName} · ${state.fontSize}px`;
+
+        const subLine = document.getElementById('previewSubLine');
+        subLine.dir = preview.dir || 'ltr';
+        subLine.style.fontSize = `${computePreviewFontPx(state.fontSize)}px`;
+        subLine.textContent = '';
+
+        const isKaraoke = state.subtitleMode === 'karaoke';
+        preview.words.forEach((word, index) => {
+            const span = document.createElement('span');
+            span.className = 'preview-word';
+            if (isKaraoke) {
+                if (index < preview.highlight) span.classList.add('spoken');
+                else if (index === preview.highlight) span.classList.add('active');
+            }
+            span.textContent = word;
+            subLine.appendChild(span);
+            if (preview.join && index < preview.words.length - 1) {
+                subLine.appendChild(document.createTextNode(preview.join));
+            }
+        });
+    }
+
     function render() {
         const ui = getBrowserUiStrings();
         const browserMeta = getLanguageMeta(detectBrowserLanguageCode());
@@ -28,6 +71,7 @@
         document.documentElement.lang = browserMeta.code;
         document.documentElement.dir = browserMeta.dir || 'ltr';
         document.getElementById('topLangChip').textContent = meta.short;
+        document.getElementById('topLangActiveName').textContent = meta.name;
         document.getElementById('langSectionTitle').textContent = ui.nativeLangTitle;
         document.getElementById('langSectionDesc').textContent = ui.nativeLangHint;
         document.getElementById('styleSectionTitle').textContent = ui.styleTitle;
@@ -62,6 +106,8 @@
         for (const btn of document.querySelectorAll('.seg-btn')) {
             btn.classList.toggle('active', btn.dataset.mode === state.subtitleMode);
         }
+
+        renderPreview(ui, meta);
 
         const statusChip = document.getElementById('topStatusChip');
         const bottomBar = document.getElementById('popBottomBar');

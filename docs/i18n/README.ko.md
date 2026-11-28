@@ -32,6 +32,6 @@
 
 ## 설치 방법 (Chrome / Edge / Brave)
 
-1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)**에서 `Fix-YouTube-Subtitles-v1.0.1.zip` 파일을 다운로드해 압축을 풉니다.
+1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)**에서 `Fix-YouTube-Subtitles-v1.0.2.zip` 파일을 다운로드해 압축을 풉니다.
 2. `chrome://extensions`를 열고 **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다**를 눌러 폴더를 선택합니다.

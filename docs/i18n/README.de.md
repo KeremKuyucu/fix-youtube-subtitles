@@ -32,6 +32,6 @@ Wandelt YouTubes zerstückelte automatisch übersetzte Untertitel direkt im Brow
 
 ## Installation (Chrome / Edge / Brave)
 
-1. Lade `Fix-YouTube-Subtitles-v1.0.1.zip` unter **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** herunter und entpacke das Archiv.
+1. Lade `Fix-YouTube-Subtitles-v1.0.2.zip` unter **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** herunter und entpacke das Archiv.
 2. Öffne `chrome://extensions` und aktiviere den **Entwicklermodus**.
 3. Klicke auf **Entpackte Erweiterung laden** und wähle den Ordner aus.

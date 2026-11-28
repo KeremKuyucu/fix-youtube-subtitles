@@ -674,6 +674,27 @@
         }
     };
 
+    const PREVIEW_DATA = {
+        tr: { label: 'ÖNİZLEME', words: ['Dağınık', 'altyazılar', 'tek', 'cümlede', 'birleşir.'], join: ' ', highlight: 2 },
+        en: { label: 'PREVIEW', words: ['Clean,', 'readable', 'subtitles', 'as', 'you', 'watch.'], join: ' ', highlight: 2 },
+        es: { label: 'VISTA PREVIA', words: ['Subtítulos', 'claros', 'en', 'cada', 'escena.'], join: ' ', highlight: 1 },
+        de: { label: 'VORSCHAU', words: ['Klare', 'Untertitel', 'beim', 'Ansehen.'], join: ' ', highlight: 1 },
+        fr: { label: 'APERÇU', words: ['Sous-titres', 'nets', 'pour', 'chaque', 'vidéo.'], join: ' ', highlight: 1 },
+        pt: { label: 'PRÉVIA', words: ['Legendas', 'limpas', 'em', 'cada', 'cena.'], join: ' ', highlight: 1 },
+        it: { label: 'ANTEPRIMA', words: ['Sottotitoli', 'chiari', 'mentre', 'guardi.'], join: ' ', highlight: 1 },
+        nl: { label: 'VOORBEELD', words: ['Heldere', 'ondertitels', 'tijdens', 'het', 'kijken.'], join: ' ', highlight: 1 },
+        ru: { label: 'ПРЕВЬЮ', words: ['Чёткие', 'субтитры', 'для', 'каждой', 'сцены.'], join: ' ', highlight: 1 },
+        ar: { label: 'معاينة', words: ['ترجمة', 'واضحة', 'ومنظمة', 'للفيديو.'], join: ' ', highlight: 1 },
+        ja: { label: 'プレビュー', words: ['読みやすい', '字幕を', 'ひとつに。'], join: '', highlight: 1 },
+        ko: { label: '미리보기', words: ['영상에', '맞춘', '깔끔한', '자막', '정리.'], join: ' ', highlight: 2 },
+        'zh-Hans': { label: '预览', words: ['清晰', '流畅的', '单句', '字幕', '排版。'], join: '', highlight: 1 },
+        hi: { label: 'पूर्वावलोकन', words: ['साफ़', 'और', 'सुंदर', 'सबटाइटल', 'पढ़ें।'], join: ' ', highlight: 2 },
+        pl: { label: 'PODGLĄD', words: ['Czytelne', 'napisy', 'podczas', 'oglądania.'], join: ' ', highlight: 1 },
+        uk: { label: 'ПЕРЕГЛЯД', words: ['Чіткі', 'субтитри', 'під', 'час', 'перегляду.'], join: ' ', highlight: 1 },
+        sv: { label: 'EXEMPEL', words: ['Tydliga', 'undertexter', 'medan', 'du', 'tittar.'], join: ' ', highlight: 1 },
+        id: { label: 'PRATINJAU', words: ['Subtitle', 'rapi', 'saat', 'menonton', 'video.'], join: ' ', highlight: 1 }
+    };
+
     function detectBrowserLanguageCode(rawLocale) {
         let locale = rawLocale;
         if (!locale) {
@@ -727,13 +748,28 @@
         return getUiStrings(detectBrowserLanguageCode());
     }
 
+    function getPreviewData(targetLangCode) {
+        const browserCode = detectBrowserLanguageCode();
+        const targetMeta = getLanguageMeta(targetLangCode);
+        const uiPreview = PREVIEW_DATA[browserCode] || PREVIEW_DATA.en;
+        const sample = PREVIEW_DATA[targetMeta.code] || PREVIEW_DATA.en;
+        return {
+            label: uiPreview.label,
+            words: sample.words,
+            join: sample.join,
+            highlight: sample.highlight,
+            dir: targetMeta.dir || 'ltr'
+        };
+    }
+
     const api = {
         POPULAR_LANGUAGES,
         detectBrowserLanguageCode,
         getLanguageMeta,
         getLangProfile,
         getUiStrings,
-        getBrowserUiStrings
+        getBrowserUiStrings,
+        getPreviewData
     };
 
     root.FixYtSubLanguages = api;
