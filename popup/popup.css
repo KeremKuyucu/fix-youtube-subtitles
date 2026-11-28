@@ -511,6 +511,87 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+/* Sound-tag filter toggle row */
+.filter-toggle-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid #DFD9CC;
+    background: #EFECE3;
+    color: #16181D;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.filter-toggle-row:hover {
+    background: #E8E3D7;
+    border-color: #B8B2A5;
+}
+
+.filter-toggle-copy {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.filter-toggle-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: #16181D;
+}
+
+.filter-toggle-example {
+    font-size: 10px;
+    font-weight: 600;
+    color: #636773;
+    transition: opacity 0.14s ease;
+}
+
+.filter-toggle-row.active .filter-toggle-example {
+    text-decoration: line-through;
+    opacity: 0.68;
+}
+
+.switch-track {
+    position: relative;
+    width: 32px;
+    height: 18px;
+    border-radius: 99px;
+    background: #CFC8B8;
+    border: 1px solid #BEB6A5;
+    flex-shrink: 0;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.switch-thumb {
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #FAF8F3;
+    box-shadow: 0 1px 2px rgba(22, 24, 29, 0.28);
+    transition: transform 0.16s ease;
+}
+
+.filter-toggle-row.active .switch-track {
+    background: #16181D;
+    border-color: #16181D;
+}
+
+.filter-toggle-row.active .switch-thumb {
+    transform: translateX(14px);
+}
+
 /* Action CTA vs Editorial Status Bar */
 .bottom-bar {
     display: flex;

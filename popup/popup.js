@@ -13,6 +13,7 @@
         targetLang: detectBrowserLanguageCode(),
         subtitleMode: 'karaoke',
         fontSize: 24,
+        stripSoundTags: true,
         subtitlesVisible: true
     };
 
@@ -80,6 +81,14 @@
         document.getElementById('popModePlain').textContent = ui.modePlain;
         document.getElementById('popFontVal').textContent = `${state.fontSize}px`;
         document.getElementById('popFontReset').title = ui.resetTitle;
+
+        const soundToggle = document.getElementById('popSoundTagsToggle');
+        const isStripOn = state.stripSoundTags !== false;
+        soundToggle.classList.toggle('active', isStripOn);
+        soundToggle.setAttribute('aria-checked', String(isStripOn));
+        soundToggle.title = `${ui.soundTagsTitle}: ${ui.soundTagsExample}`;
+        document.getElementById('popSoundTagsLabel').textContent = ui.soundTagsTitle;
+        document.getElementById('popSoundTagsExample').textContent = ui.soundTagsExample;
 
         const grid = document.getElementById('langGrid');
         grid.textContent = '';
@@ -167,6 +176,9 @@
         document.getElementById('popFontReset').addEventListener('click', () => {
             savePatch({ fontSize: 24 });
         });
+        document.getElementById('popSoundTagsToggle').addEventListener('click', () => {
+            savePatch({ stripSoundTags: !(state.stripSoundTags !== false) });
+        });
         document.getElementById('popApplyBtn').addEventListener('click', () => {
             if (!activeTabId) return;
             chrome.tabs.sendMessage(activeTabId, { type: 'RUN_GENERATE' }, () => {
@@ -178,6 +190,7 @@
         chrome.storage.local.get(DEFAULTS, (stored) => {
             if (stored) Object.assign(state, stored);
             if (!['karaoke', 'plain'].includes(state.subtitleMode)) state.subtitleMode = 'karaoke';
+            state.stripSoundTags = state.stripSoundTags !== false;
             render();
             queryActiveYouTubeTab();
         });

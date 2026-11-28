@@ -1,41 +1,72 @@
 (function (root) {
     'use strict';
 
-    const NETFLIX_MAX_CUE_MS = 7500;
+    const NETFLIX_MAX_CUE_MS = 8200;
     const CLOSING_PUNCT_ONLY_RE = /^[,.;:!?…。，、；：？！؟।")\]」』»]+$/;
     const LEADING_PUNCT_RE = /^([.,;:!?…。，、；：？！،؛؟]+)\s*([\s\S]+)$/;
     const CLAUSE_PUNCT_END_RE = /[,;:—\-،؛、，：]["')\]」』»]*$/;
     const SENTENCE_END_PUNCT_RE = /([.!?…。！？؟।]+)(["')\]」』»]*)$/;
+    const ANY_BREAK_PUNCT_END_RE = /[,.;:!?…—\-،؛؟。，、；：？！।]["')\]」』»]*$/;
     const OPEN_QUOTE_CHAR_RE = /^["「『«(\[]$/;
     const LOWERCASE_CONT_RE = /^[a-zğüşöçıà-öø-ÿа-яёіїєґ]/;
+    const BRACKET_SOUND_TAG_RE = /(?:\[[^\]\n]{1,60}\]|［[^］\n]{1,60}］|【[^】\n]{1,60}】)/g;
+    const HAS_LETTER_OR_NOTE_RE = /[\p{L}♪♫♬]/u;
+    const STANDALONE_NOTE_TOKEN_RE = /(?:^|\s)[♪♫♬]+(?=\s|$)/g;
+    const STANDALONE_PAREN_SOUND_RE = /^(?:\([^)\n]{1,35}\)|（[^）\n]{1,35}）)$/;
 
-    const PAREN_NON_SPEECH_KW_RE =
-        /(?:music|müzi[kğ]|música|musik|musique|musica|muziek|музык|музик|موسيق|音楽|음악|音乐|संगीत|muzyka|laugh|kahkaha|gülüş|risas|lach|rire|risat|смех|сміх|ضحك|笑|웃음|हंसी|śmiech|skratt|tawa|applau|alkış|aplaus|beifall|аплодис|تصفيق|拍手|박수|掌声|तालिय|brawa|sigh|iç\s*çek|cough|öksür|scream|çığlık|singing|şarkı|cheering|tezahürat|groan|inle|gasp|nefes|snort|burun\s*çek|throat|boğaz|bell|zil|silence|inaudible|crosstalk)/i;
-
-    function stripNonSpeechAnnotations(str) {
+    /**
+     * Removes non-speech sound/SDH tags like [Music], [Laughing], [Applause], [Müzik],
+     * standalone music notes, and standalone short parenthesized cues like (laughs),
+     * while preserving profanity placeholders like [ __ ] and spoken parenthetical text.
+     */
+    function stripSoundEffectTags(str, isWholeEvent) {
         if (!str) return '';
-        let out = str
-            .replace(/[\u200B-\u200D\uFEFF]/g, '')
-            // Remove YouTube ASR / CC sound, censors ([ __ ]), and bracketed cues across all languages
-            .replace(/\[\s*([^\]\r\n]{1,64}?)\s*\]/g, (full, inner) => (/^\d+(?:[.,]\d+)?$/.test(inner.trim()) ? full : ' '))
-            .replace(/［\s*([^］\r\n]{1,64}?)\s*］/g, (full, inner) => (/^\d+(?:[.,]\d+)?$/.test(inner.trim()) ? full : ' '))
-            .replace(/【\s*([^】\r\n]{1,64}?)\s*】/g, (full, inner) => (/^\d+(?:[.,]\d+)?$/.test(inner.trim()) ? full : ' '))
-            // Remove parenthetical non-speech sound tags when matching known 18-language audio markers
-            .replace(/[（(]\s*([^()（）\r\n]{1,48}?)\s*[）)]/g, (full, inner) => (PAREN_NON_SPEECH_KW_RE.test(inner) ? ' ' : full))
-            // Remove YouTube ASR speaker transition markers (>> / <<) and musical note symbols
-            .replace(/(?:^|\s)(?:>>|<<)(?=\s|$)/g, ' ')
-            .replace(/[♪♫♬🎵🎶]+/g, ' ');
+        let removed = false;
+        let out = str.replace(BRACKET_SOUND_TAG_RE, (match) => {
+            const inner = match.slice(1, -1).trim();
+            if (!inner || !HAS_LETTER_OR_NOTE_RE.test(inner)) return match;
+            removed = true;
+            return ' ';
+        });
 
-        out = out
-            .replace(/\s+/g, ' ')
-            .replace(/\s+([,.;:!?…。，、；：？！،؛؟])/g, '$1')
+        out = out.replace(STANDALONE_NOTE_TOKEN_RE, () => {
+            removed = true;
+            return ' ';
+        });
+
+        const trimmed = out.replace(/\s+/g, ' ').trim();
+        if (isWholeEvent && STANDALONE_PAREN_SOUND_RE.test(trimmed)) {
+            const inner = trimmed.slice(1, -1).trim();
+            const wordCount = inner.split(/\s+/).filter(Boolean).length;
+            if (inner && HAS_LETTER_OR_NOTE_RE.test(inner) && !/\d/.test(inner) && wordCount <= 4) {
+                return '';
+            }
+        }
+
+        if (!removed) return trimmed;
+        return trimmed
+            .replace(/\s+([,.;:!?…。，、；：？！])/g, '$1')
+            .replace(/^[-–—:,;]\s*$/, '')
             .trim();
+    }
 
-        return out;
+    function decodeHtmlEntities(str) {
+        if (!str || str.indexOf('&') === -1) return str || '';
+        return str
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&#x27;/gi, "'")
+            .replace(/&nbsp;/g, ' ');
     }
 
     function normalizeSubtitleText(str) {
-        return stripNonSpeechAnnotations(str);
+        return decodeHtmlEntities(str || '')
+            .replace(/[\u200B-\u200D\uFEFF]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
     }
 
     function cleanTokenForBreakEval(word) {
@@ -106,7 +137,6 @@
     function needsSpaceBetween(prevTok, nextTok, profile) {
         if (!prevTok || !nextTok) return false;
         if (profile && profile.wordMode === 'cjk') {
-            // Keep ASCII/Latin embedded words readable with a space, no space between CJK chars
             return /[A-Za-z0-9]$/.test(prevTok) && /^[A-Za-z0-9]/.test(nextTok);
         }
         return true;
@@ -132,6 +162,111 @@
         return len;
     }
 
+    function isAbbreviation(word, profile) {
+        if (!profile || !profile.abbreviations || profile.abbreviations.length === 0) return false;
+        const clean = word.replace(/\.$/, '');
+        return profile.abbreviations.some(abbr => abbr.toLowerCase() === clean.toLowerCase());
+    }
+
+    function isNoBreakAfterWord(word, profile) {
+        if (!profile || !profile.noBreakAfter) return false;
+        // Punctuation (comma, period, question mark, etc.) overrides noBreakAfter
+        if (ANY_BREAK_PUNCT_END_RE.test(word) && !isAbbreviation(word, profile)) return false;
+        const clean = cleanTokenForBreakEval(word);
+        return profile.noBreakAfter.has(clean);
+    }
+
+    /**
+     * Extract raw events from YouTube json3, preserving word-level tOffsetMs timings
+     * whenever present (typical of ASR tracks) so silence tails and Karaoke sync are exact.
+     */
+    function extractRawEventsFromJson3(json3Data, stripSoundTags = true) {
+        const rawEvents = [];
+        for (const ev of (json3Data && json3Data.events) || []) {
+            if (!ev.segs || ev.segs.length === 0) continue;
+
+            const startMs = typeof ev.tStartMs === 'number' ? ev.tStartMs : 0;
+            const durationMs = (typeof ev.dDurationMs === 'number' && ev.dDurationMs > 0) ? ev.dDurationMs : 2000;
+            const eventEndMs = startMs + durationMs;
+
+            // Detect whether this event carries true word-level tOffsetMs offsets
+            let offsetCount = 0;
+            for (let k = 0; k < ev.segs.length; k++) {
+                if (typeof ev.segs[k].tOffsetMs === 'number' && ev.segs[k].tOffsetMs > 0) {
+                    offsetCount++;
+                }
+            }
+
+            if (offsetCount >= 1 && ev.segs.length >= 2) {
+                const subPieces = [];
+                let bracketDepth = 0;
+                const countOpens = (s) => (s.match(/[\[［【]/g) || []).length;
+                const countCloses = (s) => (s.match(/[\]］】]/g) || []).length;
+
+                for (let k = 0; k < ev.segs.length; k++) {
+                    const seg = ev.segs[k];
+                    const rawUtf8 = decodeHtmlEntities(seg.utf8 || '');
+                    const trimmed = rawUtf8.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+                    if (!trimmed) continue;
+
+                    const hasLeadingSpace = /^\s/.test(rawUtf8);
+                    const offMs = typeof seg.tOffsetMs === 'number' ? Math.max(0, seg.tOffsetMs) : 0;
+                    const pieceStart = startMs + offMs;
+
+                    // Keep multi-word bracketed tags (e.g. "[Upbeat" + " music" + " playing]") unified
+                    if (bracketDepth > 0 && subPieces.length > 0) {
+                        subPieces[subPieces.length - 1].text += (hasLeadingSpace ? ' ' : '') + trimmed;
+                        bracketDepth = Math.max(0, bracketDepth + countOpens(trimmed) - countCloses(trimmed));
+                        continue;
+                    }
+
+                    // Attach suffix/contraction/punctuation without leading space onto preceding piece
+                    if (!hasLeadingSpace && subPieces.length > 0 && (/^['’]/.test(trimmed) || CLOSING_PUNCT_ONLY_RE.test(trimmed))) {
+                        subPieces[subPieces.length - 1].text += trimmed;
+                        bracketDepth = Math.max(0, bracketDepth + countOpens(trimmed) - countCloses(trimmed));
+                        continue;
+                    }
+
+                    subPieces.push({
+                        startMs: pieceStart,
+                        endMs: eventEndMs,
+                        text: trimmed,
+                        fromWordOffset: true
+                    });
+                    bracketDepth = Math.max(0, bracketDepth + countOpens(trimmed) - countCloses(trimmed));
+                }
+
+                for (let p = 0; p < subPieces.length; p++) {
+                    const cur = subPieces[p];
+                    const nxt = subPieces[p + 1];
+                    if (nxt && nxt.startMs > cur.startMs) {
+                        cur.endMs = nxt.startMs;
+                    } else {
+                        cur.endMs = Math.max(cur.startMs + 80, eventEndMs);
+                    }
+                    if (stripSoundTags) {
+                        cur.text = stripSoundEffectTags(cur.text, subPieces.length === 1);
+                        if (!cur.text) continue;
+                    }
+                    rawEvents.push(cur);
+                }
+            } else {
+                let text = normalizeSubtitleText(ev.segs.map(s => s.utf8 || '').join(''));
+                if (stripSoundTags) {
+                    text = stripSoundEffectTags(text, true);
+                }
+                if (!text) continue;
+                rawEvents.push({
+                    startMs,
+                    endMs: eventEndMs,
+                    text,
+                    fromWordOffset: false
+                });
+            }
+        }
+        return rawEvents;
+    }
+
     function repairChunkBoundaries(rawEvents) {
         const cleaned = [];
         for (const ev of rawEvents) {
@@ -139,7 +274,7 @@
             if (!text) continue;
             const startMs = typeof ev.startMs === 'number' ? ev.startMs : 0;
             const endMs = (typeof ev.endMs === 'number' && ev.endMs > startMs) ? ev.endMs : startMs + 2000;
-            cleaned.push({ startMs, endMs, text });
+            cleaned.push({ startMs, endMs, text, fromWordOffset: Boolean(ev.fromWordOffset) });
         }
         cleaned.sort((a, b) => a.startMs - b.startMs);
 
@@ -199,6 +334,14 @@
         return chunks;
     }
 
+    function maxPlausibleSpeechDurationMs(textLen, profile, isSingleWordOffset) {
+        const isCjk = profile && profile.wordMode === 'cjk';
+        if (isSingleWordOffset) {
+            return Math.min(1050, Math.max(360, Math.round(textLen * (isCjk ? 210 : 75) + 220)));
+        }
+        return Math.max(1350, Math.round(textLen * (isCjk ? 200 : 68) + 520));
+    }
+
     function buildTimedTokens(chunks, profile) {
         const tokens = [];
         for (let i = 0; i < chunks.length; i++) {
@@ -209,7 +352,6 @@
 
             if (next) {
                 if (next.startMs > c.endMs) {
-                    gapAfterMs = next.startMs - c.endMs;
                     spokenEndMs = c.endMs;
                 } else if (next.startMs > c.startMs) {
                     spokenEndMs = next.startMs;
@@ -218,6 +360,21 @@
                 }
             } else {
                 spokenEndMs = Math.max(c.startMs + 200, c.endMs);
+            }
+
+            // Clamp YouTube's phantom trailing dDurationMs inflation before silence pauses
+            // and on completed sentences whose hold stretches across silent gaps.
+            const endsSentence = SENTENCE_END_PUNCT_RE.test(c.text);
+            const canClampTail = c.fromWordOffset || !next || next.startMs > spokenEndMs || endsSentence;
+            if (canClampTail) {
+                const ceiling = maxPlausibleSpeechDurationMs(c.text.length, profile, c.fromWordOffset);
+                if (spokenEndMs - c.startMs > ceiling) {
+                    spokenEndMs = c.startMs + ceiling;
+                }
+            }
+
+            if (next && next.startMs > spokenEndMs) {
+                gapAfterMs = next.startMs - spokenEndMs;
             }
 
             const words = tokenizeWordsForLanguage(c.text, profile);
@@ -236,18 +393,13 @@
                     word: w,
                     startMs: wStart,
                     endMs: Math.max(wStart + 20, wEnd),
-                    gapAfterMs: wIdx === words.length - 1 ? gapAfterMs : 0
+                    gapAfterMs: wIdx === words.length - 1 ? gapAfterMs : 0,
+                    fromWordOffset: c.fromWordOffset && words.length === 1
                 });
                 cursor += dur;
             }
         }
         return tokens;
-    }
-
-    function isAbbreviation(word, profile) {
-        if (!profile || !profile.abbreviations || profile.abbreviations.length === 0) return false;
-        const clean = word.replace(/\.$/, '');
-        return profile.abbreviations.some(abbr => abbr.toLowerCase() === clean.toLowerCase());
     }
 
     function isSentenceBoundary(tokens, idx, inQuotesAfterTok, profile) {
@@ -287,34 +439,38 @@
 
     function formatTwoLinesBalanced(text, profile) {
         const clean = text.trim();
-        const maxLine = (profile && profile.maxLineChars) || 54;
+        const maxLine = (profile && profile.maxLineChars) || 60;
         if (clean.length <= maxLine) {
-            return { text: clean, maxLineLen: clean.length, fitsLines: true };
+            return { text: clean, maxLineLen: clean.length, fitsLines: true, hasBadBreak: false, breakWordIdx: -1 };
         }
 
         const words = tokenizeWordsForLanguage(clean, profile);
         if (words.length < 2) {
-            return { text: clean, maxLineLen: clean.length, fitsLines: clean.length <= maxLine };
+            return { text: clean, maxLineLen: clean.length, fitsLines: clean.length <= maxLine, hasBadBreak: false, breakWordIdx: -1 };
         }
 
         let bestIdx = -1;
         let bestScore = Infinity;
         let bestMaxLine = Infinity;
-        const minBalancedFragment = profile && profile.wordMode === 'cjk' ? 4 : 10;
+        let bestHasBadBreak = false;
+        const minBalancedFragment = profile && profile.wordMode === 'cjk' ? 5 : 14;
 
         for (let i = 0; i < words.length - 1; i++) {
             const l1 = measureTokenJoinLength(words, 0, i, profile);
             const l2 = measureTokenJoinLength(words, i + 1, words.length - 1, profile);
             const maxL = Math.max(l1, l2);
+            const minL = Math.min(l1, l2);
 
-            let score = Math.abs(l1 - l2) * 3;
-            if (l1 <= l2 && l2 - l1 <= 8) score -= 12;
+            let score = Math.abs(l1 - l2) * 3.8;
+            if (l1 <= l2 && l2 - l1 <= 10) score -= 18;
 
-            if (l1 > maxLine) score += (l1 - maxLine) * 140 + 1000;
-            if (l2 > maxLine) score += (l2 - maxLine) * 140 + 1000;
+            if (l1 > maxLine) score += (l1 - maxLine) * 160 + 1400;
+            if (l2 > maxLine) score += (l2 - maxLine) * 160 + 1400;
 
-            if (i === 0 && l1 < minBalancedFragment) score += 250;
-            if (i === words.length - 2 && l2 < minBalancedFragment) score += 250;
+            if (i === 0 && l1 < minBalancedFragment) score += 650;
+            if (i === words.length - 2 && l2 < minBalancedFragment) score += 650;
+            if (words.length > 3 && i === 0) score += 240;
+            if (words.length > 3 && i === words.length - 2) score += 350;
 
             const curWord = words[i];
             const nextWord = words[i + 1];
@@ -322,26 +478,46 @@
             const nextClean = cleanTokenForBreakEval(nextWord);
 
             const isAbbr = isAbbreviation(curWord, profile);
+            const endsWithPunct = !isAbbr && (CLAUSE_PUNCT_END_RE.test(curWord) || SENTENCE_END_PUNCT_RE.test(curWord));
+            let isBadBreak = false;
+
             if (isAbbr) {
-                score += 700;
-            } else if (CLAUSE_PUNCT_END_RE.test(curWord) || SENTENCE_END_PUNCT_RE.test(curWord)) {
-                score -= 450;
+                score += 900;
+                isBadBreak = true;
+            } else if (endsWithPunct) {
+                // Only reward comma/clause break strongly when both resulting lines stay balanced
+                score -= (minL >= minBalancedFragment ? 480 : 110);
             }
-            if (/"$/.test(curWord) && LOWERCASE_CONT_RE.test(nextWord)) score += 450;
-            if (profile && profile.breakBefore.has(nextClean)) score -= 110;
-            if (profile && profile.noBreakBefore.has(nextClean)) score += 280;
-            if (profile && profile.noBreakAfter.has(curClean)) score += 220;
-            if (/^\[/.test(curWord) && !/\]$/.test(curWord)) score += 600;
+
+            if (/"$/.test(curWord) && LOWERCASE_CONT_RE.test(nextWord)) {
+                score += 550;
+                isBadBreak = true;
+            }
+            if (!endsWithPunct && profile && profile.noBreakAfter && profile.noBreakAfter.has(curClean)) {
+                score += 960;
+                isBadBreak = true;
+            }
+            if (profile && profile.noBreakBefore && profile.noBreakBefore.has(nextClean)) {
+                score += 760;
+                isBadBreak = true;
+            }
+            if (profile && profile.breakBefore && profile.breakBefore.has(nextClean)) score -= 280;
+            else if (profile && profile.softBreakBefore && profile.softBreakBefore.has(nextClean)) score -= 130;
+            if (/^\[/.test(curWord) && !/\]$/.test(curWord)) {
+                score += 650;
+                isBadBreak = true;
+            }
 
             if (score < bestScore) {
                 bestScore = score;
                 bestIdx = i;
                 bestMaxLine = maxL;
+                bestHasBadBreak = isBadBreak;
             }
         }
 
         if (bestIdx === -1) {
-            return { text: clean, maxLineLen: clean.length, fitsLines: clean.length <= maxLine };
+            return { text: clean, maxLineLen: clean.length, fitsLines: clean.length <= maxLine, hasBadBreak: false, breakWordIdx: -1 };
         }
 
         const line1 = joinTokens(words.slice(0, bestIdx + 1), profile);
@@ -349,16 +525,20 @@
         return {
             text: `${line1}\n${line2}`,
             maxLineLen: bestMaxLine,
-            fitsLines: bestMaxLine <= maxLine
+            fitsLines: bestMaxLine <= maxLine,
+            hasBadBreak: bestHasBadBreak,
+            breakWordIdx: bestIdx + 1
         };
     }
 
     function findOptimalCueBreaks(tokens, startIdx, endIdx, profile) {
-        const maxCueChars = (profile && profile.maxCueChars) || 108;
-        const maxLineChars = (profile && profile.maxLineChars) || 54;
-        const targetCueChars = (profile && profile.targetCueChars) || 72;
-        const shortCueThreshold = profile && profile.wordMode === 'cjk' ? 7 : 18;
-        const mediumCueThreshold = profile && profile.wordMode === 'cjk' ? 12 : 30;
+        const maxCueChars = (profile && profile.maxCueChars) || 112;
+        const maxLineChars = (profile && profile.maxLineChars) || 60;
+        const baseTargetCueChars = (profile && profile.targetCueChars) || 80;
+        const isCjk = profile && profile.wordMode === 'cjk';
+        const shortCueThreshold = isCjk ? 8 : 22;
+        const mediumCueThreshold = isCjk ? 14 : 36;
+        const CUE_BASE_COST = 2400;
 
         const len = endIdx - startIdx + 1;
         if (len <= 0) return [];
@@ -383,7 +563,16 @@
             return [[startIdx, endIdx]];
         }
 
-        const totalGroupMs = Math.max(500, tokens[endIdx].endMs - tokens[startIdx].startMs);
+        // Dynamic balanced target length prevents lopsided splits like 94ch + 23ch + 40ch
+        const minCuesByChars = Math.ceil(fullText.length / Math.max(20, maxCueChars * 0.88));
+        const minCuesByDur = Math.ceil(fullDur / (NETFLIX_MAX_CUE_MS * 0.9));
+        const estCueCount = Math.max(2, minCuesByChars, minCuesByDur);
+        const dynamicTargetChars = Math.min(
+            Math.max(baseTargetCueChars, maxCueChars - 12),
+            Math.max(shortCueThreshold + 12, Math.round(fullText.length / estCueCount))
+        );
+
+        const totalGroupMs = Math.max(500, fullDur);
         const totalGroupChars = Math.max(1, fullText.length);
 
         const dpCost = new Array(len + 1).fill(Infinity);
@@ -410,19 +599,31 @@
                 const estDur = totalGroupMs * (chars / totalGroupChars);
                 if (j > i && rawDur > NETFLIX_MAX_CUE_MS && estDur > NETFLIX_MAX_CUE_MS) break;
 
-                let segCost = 0;
+                let segCost = CUE_BASE_COST;
                 if (!layout.fitsLines) {
-                    segCost += (layout.maxLineLen - maxLineChars) * 1500 + 4000;
+                    segCost += (layout.maxLineLen - maxLineChars) * 1600 + 4200;
+                }
+                if (layout.hasBadBreak) {
+                    segCost += 1200;
                 }
 
-                const diff = chars - targetCueChars;
-                segCost += diff * diff * 0.25;
+                const diff = chars - dynamicTargetChars;
+                segCost += diff * diff * 0.45;
 
-                if (chars < shortCueThreshold && j < len - 1) segCost += 2600;
-                else if (chars < mediumCueThreshold && j < len - 1) segCost += 700;
+                // Symmetric short-cue & orphan-tail protection for EVERY cue in a multi-cue split
+                const isSplitPart = (i > 0 || j < len - 1);
+                const wordCount = j - i + 1;
+                if (isSplitPart) {
+                    if (chars < shortCueThreshold) segCost += 4200;
+                    else if (chars < mediumCueThreshold) segCost += 1200;
 
-                const effDur = Math.max(rawDur, estDur * 0.7);
-                if (effDur < 1000 && j < len - 1) segCost += (1000 - effDur) * 4;
+                    if (!isCjk && wordCount <= 2 && chars < mediumCueThreshold) {
+                        segCost += 2600;
+                    }
+
+                    const effDur = Math.max(rawDur, estDur * 0.7);
+                    if (effDur < 1100) segCost += (1100 - effDur) * 5;
+                }
 
                 if (j < len - 1) {
                     const tok = tokens[startIdx + j];
@@ -432,20 +633,31 @@
                     const nextClean = cleanTokenForBreakEval(nextTok.word);
 
                     const isAbbr = isAbbreviation(curWord, profile);
+                    const endsClause = !isAbbr && CLAUSE_PUNCT_END_RE.test(curWord);
+                    const endsSentence = !isAbbr && SENTENCE_END_PUNCT_RE.test(curWord);
+
                     if (isAbbr) {
-                        segCost += 2200;
-                    } else if (CLAUSE_PUNCT_END_RE.test(curWord)) {
-                        segCost -= 1600;
-                    } else if (SENTENCE_END_PUNCT_RE.test(curWord)) {
+                        segCost += 2400;
+                    } else if (endsClause) {
+                        segCost -= 1500;
+                    } else if (endsSentence) {
                         segCost -= 2000;
                     }
 
-                    if (profile && profile.breakBefore.has(nextClean)) segCost -= 850;
+                    if (!endsClause && !endsSentence && profile && profile.noBreakAfter && profile.noBreakAfter.has(curClean)) {
+                        segCost += 2600;
+                    }
+                    if (profile && profile.noBreakBefore && profile.noBreakBefore.has(nextClean)) {
+                        segCost += 2200;
+                    }
+                    if (profile && profile.breakBefore && profile.breakBefore.has(nextClean)) {
+                        segCost -= 1150;
+                    } else if (profile && profile.softBreakBefore && profile.softBreakBefore.has(nextClean)) {
+                        segCost -= 450;
+                    }
                     if (/"$/.test(curWord) && LOWERCASE_CONT_RE.test(nextTok.word)) segCost += 2400;
-                    if (profile && profile.noBreakBefore.has(nextClean)) segCost += 1800;
-                    if (profile && profile.noBreakAfter.has(curClean)) segCost += 1400;
                     if (quoteAfter[j]) segCost += 950;
-                    if (tok.gapAfterMs >= 250) segCost -= Math.min(900, tok.gapAfterMs);
+                    if (tok.gapAfterMs >= 220) segCost -= Math.min(1000, tok.gapAfterMs);
                 }
 
                 const total = segCost + dpCost[j + 1];
@@ -476,6 +688,10 @@
         });
         if (!hasSkew) return cuesInGroup;
 
+        // Preserve true word-level ASR timings when all tokens carry real tOffsetMs
+        const allExact = cuesInGroup.every(c => c.hasExactWords);
+        if (allExact) return cuesInGroup;
+
         const groupStart = cuesInGroup[0].startMs;
         const groupEnd = cuesInGroup[cuesInGroup.length - 1].spokenEndMs;
         const totalSpan = groupEnd - groupStart;
@@ -499,61 +715,118 @@
         });
     }
 
-    function mergeMicroReactions(rawCues, profile) {
+    function mergeOrphanAndMicroCues(rawCues, profile) {
         const mergedCues = [];
-        const shortA = profile && profile.wordMode === 'cjk' ? 12 : 24;
-        const shortB = profile && profile.wordMode === 'cjk' ? 16 : 34;
-        const maxCombined = profile && profile.wordMode === 'cjk' ? 28 : 56;
+        const isCjk = profile && profile.wordMode === 'cjk';
+        const maxCueChars = (profile && profile.maxCueChars) || 116;
+        const shortA = isCjk ? 12 : 26;
+        const shortB = isCjk ? 16 : 34;
+        const maxMicroCombined = isCjk ? 28 : 58;
+        const tailMaxChars = isCjk ? 10 : 22;
+
+        const combineTwo = (cur, nxt) => {
+            const sep = (isCjk && !(/[A-Za-z0-9]$/.test(cur.plainText) && /^[A-Za-z0-9]/.test(nxt.plainText))) ? '' : ' ';
+            return {
+                ...cur,
+                plainText: `${cur.plainText}${sep}${nxt.plainText}`,
+                spokenEndMs: nxt.spokenEndMs,
+                gapAfterMs: nxt.gapAfterMs,
+                tokens: (cur.tokens || []).concat(nxt.tokens || []),
+                hasExactWords: Boolean(cur.hasExactWords && nxt.hasExactWords)
+            };
+        };
 
         for (let i = 0; i < rawCues.length; i++) {
             const cur = { ...rawCues[i] };
-            const curDur = cur.spokenEndMs - cur.startMs;
+
+            if (mergedCues.length > 0) {
+                const prev = mergedCues[mergedCues.length - 1];
+                const prevEndsSent = SENTENCE_END_PUNCT_RE.test(prev.plainText);
+                const gap = cur.startMs - prev.spokenEndMs;
+                const curDur = cur.spokenEndMs - cur.startMs;
+                const curWords = isCjk ? cur.plainText.length : cur.plainText.split(' ').length;
+
+                // Same-sentence trailing orphan ("too.", "you know?", "left to right.", "you fail.")
+                const isSameSentTrailingOrphan = !prevEndsSent && gap <= 300 && (
+                    cur.plainText.length <= tailMaxChars || curDur < 750 || (!isCjk && curWords <= 2)
+                );
+                if (isSameSentTrailingOrphan) {
+                    const cand = combineTwo(prev, cur);
+                    const candDur = cand.spokenEndMs - cand.startMs;
+                    if (cand.plainText.length <= maxCueChars && candDur <= NETFLIX_MAX_CUE_MS && formatTwoLinesBalanced(cand.plainText, profile).fitsLines) {
+                        mergedCues[mergedCues.length - 1] = cand;
+                        continue;
+                    }
+                }
+            }
 
             if (i < rawCues.length - 1) {
                 const nxt = rawCues[i + 1];
+                const curDur = cur.spokenEndMs - cur.startMs;
                 const nxtDur = nxt.spokenEndMs - nxt.startMs;
                 const gap = nxt.startMs - cur.spokenEndMs;
-                const sep = (profile && profile.wordMode === 'cjk' && !(/[A-Za-z0-9]$/.test(cur.plainText) && /^[A-Za-z0-9]/.test(nxt.plainText))) ? '' : ' ';
-                const combinedPlain = `${cur.plainText}${sep}${nxt.plainText}`;
-                const combinedDur = nxt.spokenEndMs - cur.startMs;
+                const curEndsSent = SENTENCE_END_PUNCT_RE.test(cur.plainText);
+
+                // Same-sentence short intro clause ("Cuz at the end of the day,", "which was kind of cool,")
+                const isSameSentShortIntro = !curEndsSent && gap <= 300 && cur.plainText.length <= shortA && curDur <= 1900;
+                if (isSameSentShortIntro) {
+                    const cand = combineTwo(cur, nxt);
+                    const candDur = cand.spokenEndMs - cand.startMs;
+                    if (cand.plainText.length <= maxCueChars && candDur <= NETFLIX_MAX_CUE_MS && formatTwoLinesBalanced(cand.plainText, profile).fitsLines) {
+                        mergedCues.push(cand);
+                        i++;
+                        continue;
+                    }
+                }
+
+                // True micro-reactions across brief sentences ("Woah." + "He's done it.")
                 const bothShort = cur.plainText.length <= shortA && nxt.plainText.length <= shortB;
                 const isMicro = (curDur < 850 && cur.plainText.length <= shortA) || (nxtDur < 800 && nxt.plainText.length <= Math.round(shortB * 0.6));
-
-                if (isMicro && bothShort && gap <= 220 && combinedPlain.length <= maxCombined && combinedDur <= 4500) {
-                    cur.plainText = combinedPlain;
-                    cur.spokenEndMs = nxt.spokenEndMs;
-                    cur.gapAfterMs = nxt.gapAfterMs;
-                    mergedCues.push(cur);
-                    i++;
-                    continue;
+                if (isMicro && bothShort && gap <= 220) {
+                    const cand = combineTwo(cur, nxt);
+                    const candDur = cand.spokenEndMs - cand.startMs;
+                    if (cand.plainText.length <= maxMicroCombined && candDur <= 4500) {
+                        mergedCues.push(cand);
+                        i++;
+                        continue;
+                    }
                 }
             }
+
             mergedCues.push(cur);
         }
         return mergedCues;
     }
 
-    function restructureJson3Subtitles(json3Data, profile) {
-        const rawEvents = [];
-        for (const ev of (json3Data && json3Data.events) || []) {
-            if (!ev.segs) continue;
-            const text = normalizeSubtitleText(ev.segs.map(s => s.utf8 || '').join(''));
-            if (!text) continue;
+    function buildExactWordsForCue(cueTokens, formattedText, breakWordIdx, profile) {
+        if (!cueTokens || cueTokens.length === 0) return [];
+        const lineWords = tokenizeWordsForLanguage(formattedText.replace(/\n+/g, ' '), profile);
+        // Only bind exact token timestamps directly when token count aligns with displayed words
+        if (lineWords.length !== cueTokens.length) return [];
 
-            const startMs = typeof ev.tStartMs === 'number' ? ev.tStartMs : 0;
-            const durationMs = (typeof ev.dDurationMs === 'number' && ev.dDurationMs > 0) ? ev.dDurationMs : 2000;
-            rawEvents.push({
-                startMs,
-                endMs: startMs + durationMs,
-                text
+        const result = [];
+        for (let i = 0; i < cueTokens.length; i++) {
+            const tok = cueTokens[i];
+            const isNewline = breakWordIdx > 0 && i === breakWordIdx;
+            result.push({
+                word: tok.word,
+                newlineBefore: isNewline,
+                spaceBefore: !isNewline && i > 0 && needsSpaceBetween(cueTokens[i - 1].word, tok.word, profile),
+                start: Math.round(tok.startMs) / 1000,
+                end: Math.round(tok.endMs) / 1000
             });
         }
+        return result;
+    }
 
+    function restructureJson3Subtitles(json3Data, profile, options = {}) {
+        const stripSoundTags = options && typeof options.stripSoundTags === 'boolean' ? options.stripSoundTags : true;
+        const rawEvents = extractRawEventsFromJson3(json3Data, stripSoundTags);
         const chunks = repairChunkBoundaries(rawEvents);
         const tokens = buildTimedTokens(chunks, profile);
         if (tokens.length === 0) return { cues: [], segments: [], srt: '' };
 
-        // Step 1: Group tokens into natural sentences or pause-delimited clauses
+        // Step 1: Group tokens into natural sentences or genuine silence-delimited clauses
         const groups = [];
         let groupStart = 0;
         let inQuotes = false;
@@ -564,8 +837,12 @@
             if (qc % 2 === 1) inQuotes = !inQuotes;
 
             const isLast = (i === tokens.length - 1);
-            const hardPause = tok.gapAfterMs >= 1100;
-            const softPause = tok.gapAfterMs >= 700 && (i - groupStart >= 4);
+            const dangling = isNoBreakAfterWord(tok.word, profile);
+            const hardPause = tok.gapAfterMs >= (dangling ? 2200 : 1450);
+            const softPause = !dangling && (
+                (tok.gapAfterMs >= 850 && CLAUSE_PUNCT_END_RE.test(tok.word) && (i - groupStart >= 3)) ||
+                (tok.gapAfterMs >= 1150 && (i - groupStart >= 4))
+            );
             const sentenceEnd = isSentenceBoundary(tokens, i, inQuotes, profile);
 
             if (isLast || hardPause || softPause || sentenceEnd) {
@@ -575,48 +852,68 @@
             }
         }
 
-        // Step 2: Optimal syntactic DP break points within each sentence
+        // Step 2: Balanced syntactic DP break points within each sentence
         let rawCues = [];
         for (const [gStart, gEnd] of groups) {
             const ranges = findOptimalCueBreaks(tokens, gStart, gEnd, profile);
             const groupCues = ranges.map(([rStart, rEnd]) => {
-                const plainText = joinTokens(tokens.slice(rStart, rEnd + 1).map(t => t.word), profile);
-                const startMs = tokens[rStart].startMs;
-                const spokenEndMs = Math.max(startMs + 250, tokens[rEnd].endMs);
+                const sliceToks = tokens.slice(rStart, rEnd + 1);
+                const plainText = joinTokens(sliceToks.map(t => t.word), profile);
+                const startMs = sliceToks[0].startMs;
+                const spokenEndMs = Math.max(startMs + 250, sliceToks[sliceToks.length - 1].endMs);
+                const hasExactWords = sliceToks.length > 1 && sliceToks.every(t => t.fromWordOffset);
                 return {
                     startMs,
                     spokenEndMs,
                     plainText,
-                    gapAfterMs: tokens[rEnd].gapAfterMs || 0
+                    tokens: sliceToks,
+                    hasExactWords,
+                    gapAfterMs: sliceToks[sliceToks.length - 1].gapAfterMs || 0
                 };
             });
             rawCues = rawCues.concat(rebalanceContinuousCueTimings(groupCues));
         }
 
-        // Step 3: Merge adjacent ultra-short reactions only when both are brief
-        const mergedCues = mergeMicroReactions(rawCues, profile);
+        // Step 3: Absorb residual same-sentence orphans & ultra-short micro-reactions
+        const mergedCues = mergeOrphanAndMicroCues(rawCues, profile);
 
-        // Step 4: Final balanced two-line layout + clean non-overlapping display windows in memory
+        // Step 4: Final balanced two-line layout + clean reading window & silence clamping
         const cues = [];
         const segments = [];
+        const isCjk = profile && profile.wordMode === 'cjk';
 
         for (let i = 0; i < mergedCues.length; i++) {
             const cue = mergedCues[i];
             const nextCue = mergedCues[i + 1];
-            const formattedText = formatTwoLinesBalanced(cue.plainText, profile).text;
+            const layout = formatTwoLinesBalanced(cue.plainText, profile);
+            const formattedText = layout.text;
 
             let displayEndMs = cue.spokenEndMs;
             const dur = displayEndMs - cue.startMs;
-            const targetMinMs = Math.min(2200, Math.max(1000, cue.plainText.length * 55));
 
-            if (dur < targetMinMs) {
-                const maxAllowedEnd = nextCue ? (nextCue.startMs - 60) : (cue.spokenEndMs + 600);
-                const paddedEnd = Math.min(cue.startMs + targetMinMs, cue.spokenEndMs + 600, maxAllowedEnd);
+            // Clamp bloated silent tails when followed by silence or after completed sentences
+            // (Skip when exact word-level tOffsetMs already established precise spoken end.)
+            const hasSilenceAfter = !nextCue || (nextCue.startMs - cue.spokenEndMs > 200);
+            const endsSentence = SENTENCE_END_PUNCT_RE.test(cue.plainText);
+            if (!cue.hasExactWords && (hasSilenceAfter || endsSentence)) {
+                const maxHoldMs = Math.max(1450, Math.round(cue.plainText.length * (isCjk ? 205 : 70) + 550));
+                if (dur > maxHoldMs) {
+                    displayEndMs = cue.startMs + maxHoldMs;
+                }
+            }
+
+            // Gentle minimum reading hold when silence space allows
+            const curDur = displayEndMs - cue.startMs;
+            const targetMinMs = Math.min(2000, Math.max(950, cue.plainText.length * (isCjk ? 150 : 52)));
+            if (curDur < targetMinMs) {
+                const maxAllowedEnd = nextCue ? (nextCue.startMs - 50) : (displayEndMs + 550);
+                const paddedEnd = Math.min(cue.startMs + targetMinMs, displayEndMs + 550, maxAllowedEnd);
                 if (paddedEnd > displayEndMs) {
                     displayEndMs = paddedEnd;
                 }
             }
 
+            // Guarantee crisp 20ms separation (zero overlaps)
             if (nextCue && displayEndMs > nextCue.startMs - 20) {
                 displayEndMs = Math.max(cue.startMs + 100, nextCue.startMs - 20);
                 if (displayEndMs > nextCue.startMs) displayEndMs = nextCue.startMs;
@@ -624,7 +921,10 @@
 
             const startSec = Math.round(cue.startMs) / 1000;
             const displayEndSec = Math.round(displayEndMs) / 1000;
-            const spokenEndSec = Math.round(cue.spokenEndMs) / 1000;
+            const spokenEndSec = Math.round(Math.min(displayEndMs, cue.spokenEndMs)) / 1000;
+            const exactWords = cue.hasExactWords
+                ? buildExactWordsForCue(cue.tokens, formattedText, layout.breakWordIdx, profile)
+                : [];
 
             cues.push({
                 index: i + 1,
@@ -638,7 +938,8 @@
             segments.push({
                 start: startSec,
                 end: Math.max(startSec + 0.1, spokenEndSec),
-                text: formattedText
+                text: formattedText,
+                words: exactWords
             });
         }
 
@@ -656,21 +957,31 @@
     }
 
     function computeWordTimings(text, segStart, segEnd, profile) {
-        const cleanLine = normalizeSubtitleText(text.replace(/\n+/g, ' '));
-        const words = tokenizeWordsForLanguage(cleanLine, profile);
+        const lines = String(text || '').split('\n');
+        const words = [];
+        for (let li = 0; li < lines.length; li++) {
+            const lineTokens = tokenizeWordsForLanguage(lines[li], profile);
+            for (let wi = 0; wi < lineTokens.length; wi++) {
+                words.push({
+                    word: lineTokens[wi],
+                    newlineBefore: li > 0 && wi === 0
+                });
+            }
+        }
         if (words.length === 0) return [];
 
         const totalDuration = Math.max(0.05, segEnd - segStart);
-        const totalChars = words.reduce((sum, w) => sum + w.length, 0) || 1;
+        const totalChars = words.reduce((sum, w) => sum + w.word.length, 0) || 1;
         const result = [];
         let cursor = segStart;
 
         for (let i = 0; i < words.length; i++) {
             const w = words[i];
-            const wordDuration = totalDuration * (w.length / totalChars);
+            const wordDuration = totalDuration * (w.word.length / totalChars);
             result.push({
-                word: w,
-                spaceBefore: i > 0 && needsSpaceBetween(words[i - 1], w, profile),
+                word: w.word,
+                newlineBefore: w.newlineBefore,
+                spaceBefore: !w.newlineBefore && i > 0 && needsSpaceBetween(words[i - 1].word, w.word, profile),
                 start: Math.round(cursor * 1000) / 1000,
                 end: Math.round((cursor + wordDuration) * 1000) / 1000
             });
@@ -686,7 +997,7 @@
         tokenizeWordsForLanguage,
         formatTwoLinesBalanced,
         repairChunkBoundaries,
-        stripNonSpeechAnnotations,
+        stripSoundEffectTags,
         formatSrtTime
     };
 

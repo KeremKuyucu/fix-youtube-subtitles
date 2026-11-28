@@ -12,6 +12,7 @@
         targetLang: detectBrowserLanguageCode(),
         subtitleMode: 'karaoke', // 'karaoke' | 'plain'
         fontSize: 24,
+        stripSoundTags: true,
         subtitlesVisible: true,
         posTop: null,
         posBottom: '70px'
@@ -21,6 +22,7 @@
 
     let activeCues = [];
     let activeSegments = [];
+    let lastRawJson3 = null;
     let lastSrtCache = '';
     let lastKaraokeKey = '';
     let isGenerating = false;
@@ -46,6 +48,7 @@
                     if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
                         settings.subtitleMode = 'karaoke';
                     }
+                    settings.stripSoundTags = settings.stripSoundTags !== false;
                 }
                 if (callback) callback();
             });
@@ -72,7 +75,7 @@
             else if (k === 'textContent') node.textContent = v;
             else if (k === 'title') node.title = v;
             else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
-            else if (k.startsWith('data-') || k === 'id' || k === 'type' || k === 'dir') {
+            else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'id' || k === 'type' || k === 'dir' || k === 'role') {
                 node.setAttribute(k, String(v));
             }
         }
@@ -186,6 +189,7 @@
         currentVideoId = newVid;
         activeCues = [];
         activeSegments = [];
+        lastRawJson3 = null;
         lastSrtCache = '';
         lastKaraokeKey = '';
         loadedLang = '';
@@ -287,6 +291,26 @@
             ])
         ]);
 
+        // Clear toggle for hiding sound/music tags ([Music] [Laughing])
+        const soundTagsBtn = el('button', {
+            id: 'fysSoundTagsToggle',
+            className: 'fys-toggle-row',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(settings.stripSoundTags !== false)
+        }, [
+            el('span', { className: 'fys-toggle-copy' }, [
+                el('span', { id: 'fysSoundTagsLabel', className: 'fys-toggle-title' }),
+                el('span', { id: 'fysSoundTagsExample', className: 'fys-toggle-example' })
+            ]),
+            el('span', { className: 'fys-switch-track' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        soundTagsBtn.addEventListener('click', () => setStripSoundTags(!settings.stripSoundTags));
+
+        const filterSection = el('div', { className: 'fys-section' }, [soundTagsBtn]);
+
         // Compact footer buttons (Generate when empty; Download .SRT when loaded)
         const genBtn = el('button', { id: 'fysGenBtn', className: 'fys-primary-btn', type: 'button' });
         genBtn.addEventListener('click', () => {
@@ -306,6 +330,7 @@
             header,
             styleSection,
             sizeSection,
+            filterSection,
             footer
         ]);
 
@@ -365,6 +390,18 @@
         if (fontVal) fontVal.textContent = `${settings.fontSize}px`;
         if (fontReset) fontReset.title = ui.resetTitle;
 
+        const soundBtn = document.getElementById('fysSoundTagsToggle');
+        const soundLabel = document.getElementById('fysSoundTagsLabel');
+        const soundEx = document.getElementById('fysSoundTagsExample');
+        if (soundBtn) {
+            const isStripOn = settings.stripSoundTags !== false;
+            soundBtn.classList.toggle('active', isStripOn);
+            soundBtn.setAttribute('aria-checked', String(isStripOn));
+            soundBtn.title = `${ui.soundTagsTitle}: ${ui.soundTagsExample}`;
+        }
+        if (soundLabel) soundLabel.textContent = ui.soundTagsTitle;
+        if (soundEx) soundEx.textContent = ui.soundTagsExample;
+
         const genBtn = document.getElementById('fysGenBtn');
         const exportBtn = document.getElementById('fysExportSrtBtn');
         const exportLabel = document.getElementById('fysExportSrtLabel');
@@ -390,6 +427,33 @@
         saveSettings({ fontSize: clamped });
         const textEl = document.getElementById('fysText');
         if (textEl) textEl.style.fontSize = `${clamped}px`;
+        updateUI();
+    }
+
+    /**
+     * Re-runs subtitle segmentation immediately from cached in-memory json3
+     * whenever the user toggles sound-tag filtering, avoiding any network refetch.
+     */
+    function rebuildActiveSubtitlesFromCache() {
+        if (!lastRawJson3 || loadedLang !== settings.targetLang) return;
+        const profile = getLangProfile(settings.targetLang);
+        const { cues, segments, srt } = restructureJson3Subtitles(lastRawJson3, profile, {
+            stripSoundTags: settings.stripSoundTags !== false
+        });
+        activeCues = cues || [];
+        activeSegments = segments || [];
+        lastSrtCache = srt || '';
+        lastKaraokeKey = '';
+        if (activeCues.length === 0) {
+            const textEl = document.getElementById('fysText');
+            if (textEl) hideText(textEl);
+        }
+    }
+
+    function setStripSoundTags(enabled) {
+        const nextVal = Boolean(enabled);
+        saveSettings({ stripSoundTags: nextVal });
+        rebuildActiveSubtitlesFromCache();
         updateUI();
     }
 
@@ -635,10 +699,17 @@
             if (startVideoId && getCurrentVideoId() !== startVideoId) return;
 
             const json3Data = JSON.parse(textBody);
+            lastRawJson3 = json3Data;
+            loadedLang = settings.targetLang;
             const profile = getLangProfile(settings.targetLang);
-            const { cues, segments, srt } = restructureJson3Subtitles(json3Data, profile);
+            const { cues, segments, srt } = restructureJson3Subtitles(json3Data, profile, {
+                stripSoundTags: settings.stripSoundTags !== false
+            });
 
             if (!cues || cues.length === 0) {
+                activeCues = [];
+                activeSegments = [];
+                lastSrtCache = '';
                 showStatusBanner(`❌ ${ui.statusEmpty}`, 4000);
                 return;
             }
@@ -646,7 +717,6 @@
             activeCues = cues;
             activeSegments = segments;
             lastSrtCache = srt;
-            loadedLang = settings.targetLang;
             lastKaraokeKey = '';
 
             // Turn off YouTube's built-in CC text display so it doesn't overlap our overlay
@@ -707,7 +777,9 @@
         const frag = document.createDocumentFragment();
         for (let i = 0; i < visibleWords.length; i++) {
             const w = visibleWords[i];
-            if (w.spaceBefore) {
+            if (w.newlineBefore && i > 0) {
+                frag.appendChild(document.createElement('br'));
+            } else if (w.spaceBefore && i > 0) {
                 frag.appendChild(document.createTextNode(' '));
             }
             const span = document.createElement('span');
@@ -753,7 +825,9 @@
                     textEl.style.textAlign = 'center';
                     const seg = findActiveSegment(t);
                     if (seg) {
-                        const words = computeWordTimings(seg.text, seg.start, seg.end, profile);
+                        const words = (seg.words && seg.words.length > 0)
+                            ? seg.words
+                            : computeWordTimings(seg.text, seg.start, seg.end, profile);
                         if (words.length > 0) {
                             const windowWords = getVisibleWordWindow(words, t);
                             renderKaraokeDom(textEl, windowWords, t);
@@ -792,20 +866,26 @@
         chrome.storage.onChanged.addListener((changes, area) => {
             if (area !== 'local') return;
             let langChanged = false;
+            let filterChanged = false;
             for (const [k, ch] of Object.entries(changes)) {
                 settings[k] = ch.newValue;
                 if (k === 'targetLang') langChanged = true;
+                if (k === 'stripSoundTags') filterChanged = true;
             }
             if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
                 settings.subtitleMode = 'karaoke';
             }
+            settings.stripSoundTags = settings.stripSoundTags !== false;
             const textEl = document.getElementById('fysText');
             if (textEl) textEl.style.fontSize = `${settings.fontSize}px`;
             lastKaraokeKey = '';
+            if (filterChanged && !langChanged) {
+                rebuildActiveSubtitlesFromCache();
+            }
             updateUI();
 
             // Automatically reload subtitles in the newly selected language if captions are active
-            if (langChanged && activeCues.length > 0 && loadedLang !== settings.targetLang && !isGenerating) {
+            if (langChanged && (activeCues.length > 0 || lastRawJson3) && loadedLang !== settings.targetLang && !isGenerating) {
                 generateNativeSubtitles(false);
             }
         });
@@ -821,6 +901,7 @@
                     targetLang: settings.targetLang,
                     subtitleMode: settings.subtitleMode,
                     fontSize: settings.fontSize,
+                    stripSoundTags: settings.stripSoundTags !== false,
                     hasSubs: activeCues.length > 0,
                     lineCount: activeCues.length,
                     visible: settings.subtitlesVisible,
