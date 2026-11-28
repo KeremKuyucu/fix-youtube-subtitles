@@ -135,6 +135,21 @@
                         <span class="ai-onboard-chevron" id="popAiOnboardChevron" aria-hidden="true">›</span>
                     </button>
 
+                    <div class="ai-backup-bar" id="popAiBackupBar" hidden>
+                        <div class="ai-backup-bar-left">
+                            <span class="ai-backup-bar-title" id="popAiBackupBarTitle"></span>
+                            <span class="ai-backup-count-pill" id="popAiBackupBarCount">0/5</span>
+                            <span class="ai-help-wrap" tabindex="0" aria-describedby="popAiBackupTipBar">
+                                <span class="ai-help-icon" aria-hidden="true">?</span>
+                                <span class="ai-help-tooltip" id="popAiBackupTipBar" role="tooltip"></span>
+                            </span>
+                        </div>
+                        <button type="button" class="ai-backup-bar-btn" id="popAiBackupBarBtn">
+                            <span id="popAiBackupBarAction"></span>
+                            <span class="ai-backup-bar-chevron" aria-hidden="true">›</span>
+                        </button>
+                    </div>
+
                     <div class="ai-usage-strip" id="popAiUsageStrip" hidden>
                         <span class="ai-usage-wait" id="popAiUsageWait"></span>
                     </div>
@@ -163,24 +178,55 @@
                             </div>
                         </div>
 
-                        <div class="ai-input-row">
-                            <div class="ai-input-wrap">
-                                <input type="password" class="ai-key-input" id="popAiKeyInput" autocomplete="off" spellcheck="false" />
-                                <button type="button" class="ai-eye-btn" id="popAiEyeBtn" aria-label="Toggle key visibility">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
-                                        <circle cx="12" cy="12" r="3"/>
-                                    </svg>
-                                </button>
+                        <div class="ai-primary-block">
+                            <div class="ai-sub-label" id="popAiPrimaryLabel" hidden></div>
+                            <div class="ai-input-row">
+                                <div class="ai-input-wrap">
+                                    <input type="password" class="ai-key-input" id="popAiKeyInput" autocomplete="off" spellcheck="false" />
+                                    <button type="button" class="ai-eye-btn" id="popAiEyeBtn" aria-label="Toggle key visibility">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+                                            <circle cx="12" cy="12" r="3"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                                <button type="button" class="ai-save-btn" id="popAiSaveBtn"></button>
                             </div>
-                            <button type="button" class="ai-save-btn" id="popAiSaveBtn"></button>
+                            <div class="ai-meta-row" id="popAiMetaRow" hidden>
+                                <span class="ai-feedback" id="popAiFeedback"></span>
+                                <div class="ai-meta-links">
+                                    <button type="button" class="ai-clear-btn" id="popAiClearBtn" hidden></button>
+                                    <a class="ai-get-key-link" id="popAiGetKeyLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"></a>
+                                </div>
+                            </div>
                         </div>
-                        <div class="ai-meta-row" id="popAiMetaRow" hidden>
-                            <span class="ai-feedback" id="popAiFeedback"></span>
-                            <div class="ai-meta-links">
-                                <button type="button" class="ai-clear-btn" id="popAiClearBtn" hidden></button>
-                                <a class="ai-get-key-link" id="popAiGetKeyLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"></a>
+
+                        <div class="ai-backup-section" id="popAiBackupSection" hidden>
+                            <div class="ai-backup-head">
+                                <div class="ai-backup-head-left">
+                                    <span class="ai-sub-label" id="popAiBackupTitle"></span>
+                                    <span class="ai-backup-count-pill" id="popAiBackupCount">0/5</span>
+                                    <span class="ai-help-wrap" tabindex="0" aria-describedby="popAiBackupTipDrawer">
+                                        <span class="ai-help-icon" aria-hidden="true">?</span>
+                                        <span class="ai-help-tooltip" id="popAiBackupTipDrawer" role="tooltip"></span>
+                                    </span>
+                                </div>
                             </div>
+                            <div class="ai-backup-list" id="popAiBackupList" hidden></div>
+                            <div class="ai-input-row ai-backup-add-row" id="popAiBackupAddRow">
+                                <div class="ai-input-wrap">
+                                    <input type="password" class="ai-key-input" id="popAiBackupInput" autocomplete="off" spellcheck="false" />
+                                    <button type="button" class="ai-eye-btn" id="popAiBackupEyeBtn" aria-label="Toggle backup key visibility">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+                                            <circle cx="12" cy="12" r="3"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                                <button type="button" class="ai-save-btn ai-backup-add-btn" id="popAiBackupAddBtn"></button>
+                            </div>
+                            <div class="ai-backup-full-note" id="popAiBackupFullNote" hidden></div>
+                            <div class="ai-feedback ai-backup-feedback" id="popAiBackupFeedback" hidden></div>
                         </div>
                     </div>
                 </div>

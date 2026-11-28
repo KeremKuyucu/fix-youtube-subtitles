@@ -9,6 +9,8 @@
         getPreviewData
     } = globalThis.FixYtSubLanguages;
 
+    const MAX_BACKUP_KEYS = 5;
+
     const DEFAULTS = {
         targetLang: detectBrowserLanguageCode(),
         subtitleMode: 'plain',
@@ -16,6 +18,7 @@
         stripSoundTags: true,
         aiTranslateEnabled: false,
         geminiApiKey: '',
+        geminiBackupKeys: [],
         geminiModel: 'gemini-3.5-flash-lite',
         subtitlesVisible: true
     };
@@ -26,9 +29,39 @@
     let langDrawerOpen = false;
     let aiDrawerOpen = false;
     let aiTesting = false;
+    let aiBackupTesting = false;
     let aiFeedback = { text: '', kind: '' };
+    let aiBackupFeedback = { text: '', kind: '' };
     let aiUsage = null;
     let usageTimer = null;
+
+    function sanitizeBackupKeys(rawList, primaryKey) {
+        const primary = String(primaryKey || '').trim();
+        const seen = new Set(primary ? [primary] : []);
+        const out = [];
+        if (Array.isArray(rawList)) {
+            for (const item of rawList) {
+                const k = String(item || '').trim();
+                if (!k || seen.has(k)) continue;
+                seen.add(k);
+                out.push(k);
+                if (out.length >= MAX_BACKUP_KEYS) break;
+            }
+        }
+        return out;
+    }
+
+    function getOrderedApiKeys() {
+        const primary = String(state.geminiApiKey || '').trim();
+        if (!primary) return [];
+        return [primary, ...sanitizeBackupKeys(state.geminiBackupKeys, primary)];
+    }
+
+    function maskApiKey(key) {
+        const k = String(key || '').trim();
+        if (k.length <= 10) return `${k.slice(0, 3)}…${k.slice(-2)}`;
+        return `${k.slice(0, 6)}…${k.slice(-4)}`;
+    }
 
     function savePatch(patch) {
         Object.assign(state, patch);
@@ -163,6 +196,10 @@
         aiEditBtn.title = ui.aiEditKeyTitle;
         aiEditBtn.classList.toggle('open', shouldShowDrawer);
 
+        const primaryLabel = document.getElementById('popAiPrimaryLabel');
+        primaryLabel.hidden = !hasKey;
+        primaryLabel.textContent = ui.aiPrimaryLabel;
+
         aiInput.placeholder = ui.aiKeyPlaceholder;
         if (document.activeElement !== aiInput && aiInput.value !== (state.geminiApiKey || '')) {
             aiInput.value = state.geminiApiKey || '';
@@ -177,6 +214,99 @@
         aiFeedbackEl.textContent = aiFeedback.text || '';
         aiFeedbackEl.className = `ai-feedback${aiFeedback.kind ? ' ' + aiFeedback.kind : ''}`;
         document.getElementById('popAiMetaRow').hidden = !aiFeedback.text && !hasKey;
+
+        // Render backup API summary bar & progressive 1-at-a-time backup slots (ONLY visible once primary key exists)
+        const backups = hasKey ? sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey) : [];
+        const backupBar = document.getElementById('popAiBackupBar');
+        const backupBarCount = document.getElementById('popAiBackupBarCount');
+        const backupBarBtn = document.getElementById('popAiBackupBarBtn');
+        const backupSection = document.getElementById('popAiBackupSection');
+        const backupCount = document.getElementById('popAiBackupCount');
+        const backupList = document.getElementById('popAiBackupList');
+        const backupAddRow = document.getElementById('popAiBackupAddRow');
+        const backupInput = document.getElementById('popAiBackupInput');
+        const backupAddBtn = document.getElementById('popAiBackupAddBtn');
+        const backupFullNote = document.getElementById('popAiBackupFullNote');
+        const backupFeedbackEl = document.getElementById('popAiBackupFeedback');
+
+        backupBar.hidden = !hasKey;
+        backupSection.hidden = !hasKey;
+        if (hasKey) {
+            const countText = `${backups.length}/${MAX_BACKUP_KEYS}`;
+            document.getElementById('popAiBackupBarTitle').textContent = ui.aiBackupTitle;
+            backupBarCount.textContent = countText;
+            backupBarCount.classList.toggle('has-items', backups.length > 0);
+            document.getElementById('popAiBackupTipBar').textContent = ui.aiBackupTooltip;
+            document.getElementById('popAiBackupBarAction').textContent = backups.length > 0 ? ui.aiBackupManageBtn : `+ ${ui.aiBackupAddBtn}`;
+            backupBarBtn.classList.toggle('open', shouldShowDrawer);
+
+            document.getElementById('popAiBackupTitle').textContent = ui.aiBackupTitle;
+            backupCount.textContent = countText;
+            backupCount.classList.toggle('has-items', backups.length > 0);
+            document.getElementById('popAiBackupTipDrawer').textContent = ui.aiBackupTooltip;
+
+            backupList.textContent = '';
+            backupList.hidden = backups.length === 0;
+            const perKeyStatuses = (aiUsage && Array.isArray(aiUsage.perKey)) ? aiUsage.perKey : [];
+            backups.forEach((bKey, idx) => {
+                const row = document.createElement('div');
+                row.className = 'ai-backup-item';
+
+                const left = document.createElement('span');
+                left.className = 'ai-backup-item-left';
+
+                const idxBadge = document.createElement('span');
+                idxBadge.className = 'ai-backup-idx';
+                idxBadge.textContent = `#${idx + 1}`;
+
+                const maskSpan = document.createElement('span');
+                maskSpan.className = 'ai-backup-mask';
+                maskSpan.textContent = maskApiKey(bKey);
+
+                left.appendChild(idxBadge);
+                left.appendChild(maskSpan);
+
+                const right = document.createElement('span');
+                right.className = 'ai-backup-item-right';
+
+                const statusInfo = perKeyStatuses[idx + 1];
+                const dot = document.createElement('span');
+                dot.className = `ai-backup-dot${statusInfo && statusInfo.status !== 'ready' ? ' ' + statusInfo.status : ''}`;
+                right.appendChild(dot);
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'ai-backup-del-btn';
+                delBtn.textContent = '✕';
+                delBtn.title = ui.aiBackupRemoveTitle;
+                delBtn.setAttribute('aria-label', ui.aiBackupRemoveTitle);
+                delBtn.addEventListener('click', () => {
+                    const nextBackups = backups.filter((_, i) => i !== idx);
+                    aiBackupFeedback = { text: '', kind: '' };
+                    savePatch({ geminiBackupKeys: nextBackups });
+                    fetchGeminiUsage();
+                });
+                right.appendChild(delBtn);
+
+                row.appendChild(left);
+                row.appendChild(right);
+                backupList.appendChild(row);
+            });
+
+            const canAddMore = backups.length < MAX_BACKUP_KEYS;
+            backupAddRow.hidden = !canAddMore;
+            backupFullNote.hidden = canAddMore;
+            backupFullNote.textContent = ui.aiBackupMaxReached;
+            if (canAddMore) {
+                backupInput.placeholder = ui.aiBackupPlaceholder.replace('{n}', String(backups.length + 1));
+                backupAddBtn.disabled = aiBackupTesting;
+                backupAddBtn.textContent = aiBackupTesting ? ui.aiBtnTesting : ui.aiBackupAddBtn;
+            }
+
+            backupFeedbackEl.hidden = !aiBackupFeedback.text;
+            backupFeedbackEl.textContent = aiBackupFeedback.text || '';
+            backupFeedbackEl.className = `ai-feedback ai-backup-feedback${aiBackupFeedback.kind ? ' ' + aiBackupFeedback.kind : ''}`;
+        }
 
         // Show clean countdown strip ONLY when rate-limit cooldown or daily limit is active
         const usageStrip = document.getElementById('popAiUsageStrip');
@@ -250,7 +380,7 @@
 
     function fetchGeminiUsage() {
         if (!chrome.runtime || !chrome.runtime.sendMessage) return;
-        chrome.runtime.sendMessage({ type: 'GEMINI_GET_USAGE' }, (resp) => {
+        chrome.runtime.sendMessage({ type: 'GEMINI_GET_USAGE', apiKeys: getOrderedApiKeys() }, (resp) => {
             if (chrome.runtime.lastError || !resp || !resp.ok) return;
             aiUsage = resp.usage;
             render();
@@ -352,14 +482,33 @@
             aiDrawerOpen = !aiDrawerOpen;
             if (aiDrawerOpen) langDrawerOpen = false;
             aiFeedback = { text: '', kind: '' };
+            aiBackupFeedback = { text: '', kind: '' };
             render();
             if (aiDrawerOpen) {
                 setTimeout(() => document.getElementById('popAiKeyInput').focus(), 20);
             }
         });
 
+        document.getElementById('popAiBackupBarBtn').addEventListener('click', () => {
+            aiDrawerOpen = !aiDrawerOpen;
+            if (aiDrawerOpen) langDrawerOpen = false;
+            aiBackupFeedback = { text: '', kind: '' };
+            render();
+            if (aiDrawerOpen) {
+                const bInp = document.getElementById('popAiBackupInput');
+                if (bInp && !document.getElementById('popAiBackupAddRow').hidden) {
+                    setTimeout(() => bInp.focus(), 20);
+                }
+            }
+        });
+
         document.getElementById('popAiEyeBtn').addEventListener('click', () => {
             const inp = document.getElementById('popAiKeyInput');
+            inp.type = inp.type === 'password' ? 'text' : 'password';
+        });
+
+        document.getElementById('popAiBackupEyeBtn').addEventListener('click', () => {
+            const inp = document.getElementById('popAiBackupInput');
             inp.type = inp.type === 'password' ? 'text' : 'password';
         });
 
@@ -388,9 +537,10 @@
                 }
                 if (resp.ok) {
                     aiFeedback = { text: `✓ ${ui.aiBadgeConnected} (${resp.latencyMs}ms)`, kind: 'ok' };
-                    if (resp.usage) aiUsage = resp.usage;
+                    const cleanedBackups = sanitizeBackupKeys(state.geminiBackupKeys, rawKey);
                     aiDrawerOpen = false;
-                    savePatch({ geminiApiKey: rawKey, aiTranslateEnabled: true });
+                    savePatch({ geminiApiKey: rawKey, geminiBackupKeys: cleanedBackups, aiTranslateEnabled: true });
+                    fetchGeminiUsage();
                 } else {
                     const errText = resp.code === 'invalid_key'
                         ? ui.aiKeyInvalid
@@ -401,16 +551,76 @@
             });
         }
 
+        function handleAddBackupKey() {
+            const ui = getBrowserUiStrings();
+            const existingBackups = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
+            if (existingBackups.length >= MAX_BACKUP_KEYS) return;
+
+            const inp = document.getElementById('popAiBackupInput');
+            const rawKey = inp.value.trim();
+            if (!rawKey) {
+                aiBackupFeedback = { text: ui.aiKeyInvalid, kind: 'err' };
+                render();
+                return;
+            }
+            if (rawKey === String(state.geminiApiKey || '').trim() || existingBackups.includes(rawKey)) {
+                aiBackupFeedback = { text: `✕ ${ui.aiBackupDuplicate}`, kind: 'err' };
+                render();
+                return;
+            }
+
+            aiBackupTesting = true;
+            aiBackupFeedback = { text: ui.aiBtnTesting, kind: '' };
+            render();
+
+            chrome.runtime.sendMessage({
+                type: 'GEMINI_TEST_KEY',
+                apiKey: rawKey,
+                model: state.geminiModel || 'gemini-3.5-flash-lite'
+            }, (resp) => {
+                aiBackupTesting = false;
+                if (chrome.runtime.lastError || !resp) {
+                    aiBackupFeedback = { text: `✕ ${ui.aiKeyNetwork}`, kind: 'err' };
+                    render();
+                    return;
+                }
+                if (resp.ok) {
+                    const nextBackups = [...existingBackups, rawKey].slice(0, MAX_BACKUP_KEYS);
+                    inp.value = '';
+                    aiBackupFeedback = {
+                        text: `✓ ${ui.aiBackupAdded.replace('{n}', String(nextBackups.length))} (${resp.latencyMs}ms)`,
+                        kind: 'ok'
+                    };
+                    savePatch({ geminiBackupKeys: nextBackups });
+                    fetchGeminiUsage();
+                } else {
+                    const errText = resp.code === 'invalid_key'
+                        ? ui.aiKeyInvalid
+                        : (resp.code === 'rate_limit' ? ui.aiKeyRateLimit : ui.aiKeyNetwork);
+                    aiBackupFeedback = { text: `✕ ${errText}`, kind: 'err' };
+                    render();
+                }
+            });
+        }
+
         document.getElementById('popAiSaveBtn').addEventListener('click', handleSaveAndTestKey);
         document.getElementById('popAiKeyInput').addEventListener('keydown', (e) => {
             if (e.key === 'Enter') handleSaveAndTestKey();
         });
 
+        document.getElementById('popAiBackupAddBtn').addEventListener('click', handleAddBackupKey);
+        document.getElementById('popAiBackupInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') handleAddBackupKey();
+        });
+
         document.getElementById('popAiClearBtn').addEventListener('click', () => {
             aiDrawerOpen = false;
             aiFeedback = { text: '', kind: '' };
+            aiBackupFeedback = { text: '', kind: '' };
             document.getElementById('popAiKeyInput').value = '';
-            savePatch({ geminiApiKey: '', aiTranslateEnabled: false });
+            document.getElementById('popAiBackupInput').value = '';
+            savePatch({ geminiApiKey: '', geminiBackupKeys: [], aiTranslateEnabled: false });
+            fetchGeminiUsage();
         });
 
         document.getElementById('popApplyBtn').addEventListener('click', () => {
@@ -427,6 +637,7 @@
             state.stripSoundTags = state.stripSoundTags !== false;
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');
+            state.geminiBackupKeys = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
             render();
             queryActiveYouTubeTab();
             fetchGeminiUsage();

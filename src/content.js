@@ -24,6 +24,7 @@
         stripSoundTags: true,
         aiTranslateEnabled: false,
         geminiApiKey: '',
+        geminiBackupKeys: [],
         geminiModel: DEFAULT_GEMINI_MODEL,
         subtitlesVisible: true,
         posTop: null,
@@ -71,6 +72,7 @@
                     settings.stripSoundTags = settings.stripSoundTags !== false;
                     settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
                     settings.geminiApiKey = String(settings.geminiApiKey || '');
+                    settings.geminiBackupKeys = sanitizeBackupKeys(settings.geminiBackupKeys, settings.geminiApiKey);
                     settings.geminiModel = String(settings.geminiModel || DEFAULT_GEMINI_MODEL);
                 }
                 if (callback) callback();
@@ -78,6 +80,28 @@
         } catch (e) {
             if (callback) callback();
         }
+    }
+
+    function sanitizeBackupKeys(rawList, primaryKey) {
+        const primary = String(primaryKey || '').trim();
+        const seen = new Set(primary ? [primary] : []);
+        const out = [];
+        if (Array.isArray(rawList)) {
+            for (const item of rawList) {
+                const k = String(item || '').trim();
+                if (!k || seen.has(k)) continue;
+                seen.add(k);
+                out.push(k);
+                if (out.length >= 5) break;
+            }
+        }
+        return out;
+    }
+
+    function getOrderedApiKeys() {
+        const primary = String(settings.geminiApiKey || '').trim();
+        if (!primary) return [];
+        return [primary, ...sanitizeBackupKeys(settings.geminiBackupKeys, primary)];
     }
 
     function saveSettings(patch) {
@@ -1137,8 +1161,10 @@
             const slice = sourceCues.slice(b.start, b.end);
             const prevContext = sourceCues.slice(Math.max(0, b.start - 2), b.start).map(c => c.text.replace(/\n/g, ' '));
             const nextContext = sourceCues.slice(b.end, Math.min(sourceCues.length, b.end + 2)).map(c => c.text.replace(/\n/g, ' '));
+            const orderedKeys = getOrderedApiKeys();
             return sendGeminiBatchMessage({
-                apiKey: settings.geminiApiKey.trim(),
+                apiKey: orderedKeys[0] || '',
+                apiKeys: orderedKeys,
                 model: settings.geminiModel || DEFAULT_GEMINI_MODEL,
                 targetLangName: langMeta.englishName,
                 targetLangCode: targetLang,
@@ -1608,6 +1634,7 @@
             settings.stripSoundTags = settings.stripSoundTags !== false;
             settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
             settings.geminiApiKey = String(settings.geminiApiKey || '');
+            settings.geminiBackupKeys = sanitizeBackupKeys(settings.geminiBackupKeys, settings.geminiApiKey);
             settings.geminiModel = String(settings.geminiModel || DEFAULT_GEMINI_MODEL);
             const textEl = document.getElementById('fysText');
             if (textEl) textEl.style.fontSize = `${settings.fontSize}px`;

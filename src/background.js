@@ -4,6 +4,7 @@
     const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
     const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
     const USAGE_STORAGE_KEY = 'fysGeminiUsage';
+    const MAX_BACKUP_KEYS = 5;
 
     // Safe client-side guard matching Gemini 3.5 Flash Lite free tier (15 RPM / 500 RPD, UTC-8 reset)
     const RPM_SAFE_LIMIT = 14;
@@ -12,12 +13,7 @@
     const MAX_RETRY_DELAY_MS = 65000;
 
     let usageLoaded = false;
-    let usageState = {
-        recentTimestamps: [],
-        dayKey: '',
-        dayCount: 0,
-        cooldownUntil: 0
-    };
+    let usageStore = { version: 2, byKey: {} };
     let slotMutex = Promise.resolve();
 
     const hasChromeStorage = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
@@ -33,7 +29,54 @@
         return `${y}-${m}-${d}`;
     }
 
-    function normalizeUsageState(raw, nowMs = Date.now()) {
+    /**
+     * Produces a deterministic non-reversible fingerprint so usage buckets are tracked
+     * independently per key without duplicating raw API secrets inside usage storage.
+     */
+    function getKeyFingerprint(apiKey) {
+        const s = String(apiKey || '').trim();
+        if (!s || s === '__default__') return '__default__';
+        let h1 = 0x811c9dc5;
+        let h2 = 0x01000193;
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i);
+            h1 ^= c;
+            h1 = Math.imul(h1, 0x01000193) >>> 0;
+            h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+        }
+        return `k_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}_${s.length}`;
+    }
+
+    /**
+     * Deduplicates and caps the ordered key pool: [primaryKey, ...upTo5BackupKeys].
+     */
+    function normalizeKeyPool(primaryKey, backupKeys) {
+        const out = [];
+        const seen = new Set();
+        const pushUnique = (val) => {
+            const k = String(val || '').trim();
+            if (!k || seen.has(k)) return;
+            seen.add(k);
+            out.push(k);
+        };
+        if (Array.isArray(primaryKey)) {
+            for (const item of primaryKey) {
+                if (out.length >= 1 + MAX_BACKUP_KEYS) break;
+                pushUnique(item);
+            }
+            return out;
+        }
+        pushUnique(primaryKey);
+        if (Array.isArray(backupKeys)) {
+            for (const item of backupKeys) {
+                if (out.length >= 1 + MAX_BACKUP_KEYS) break;
+                pushUnique(item);
+            }
+        }
+        return out;
+    }
+
+    function normalizeBucket(raw, nowMs = Date.now()) {
         const today = getQuotaDayKey(nowMs);
         const src = raw && typeof raw === 'object' ? raw : {};
         const cutoff = nowMs - RPM_WINDOW_MS;
@@ -42,31 +85,61 @@
             : [];
         const sameDay = src.dayKey === today;
         const dayCount = sameDay && typeof src.dayCount === 'number' && src.dayCount >= 0 ? src.dayCount : 0;
+        const dailyExhausted = sameDay ? Boolean(src.dailyExhausted || dayCount >= RPD_SOFT_LIMIT) : false;
         const cooldownUntil = typeof src.cooldownUntil === 'number' && src.cooldownUntil > nowMs ? src.cooldownUntil : 0;
-        return { recentTimestamps: recent, dayKey: today, dayCount, cooldownUntil };
+        return { recentTimestamps: recent, dayKey: today, dayCount, dailyExhausted, cooldownUntil };
+    }
+
+    function normalizeUsageStore(raw, nowMs = Date.now()) {
+        const today = getQuotaDayKey(nowMs);
+        const byKey = {};
+        if (raw && typeof raw === 'object' && raw.version === 2 && raw.byKey && typeof raw.byKey === 'object') {
+            for (const [fp, bucket] of Object.entries(raw.byKey)) {
+                const norm = normalizeBucket(bucket, nowMs);
+                // Keep active buckets for today or active cooldowns; drop stale unused buckets
+                if (norm.recentTimestamps.length > 0 || norm.dayCount > 0 || norm.dailyExhausted || norm.cooldownUntil > nowMs) {
+                    byKey[fp] = norm;
+                }
+            }
+        } else if (raw && typeof raw === 'object' && Array.isArray(raw.recentTimestamps)) {
+            // Migrate legacy single-bucket state under __default__ cleanly
+            const norm = normalizeBucket(raw, nowMs);
+            if (norm.dayKey === today && (norm.recentTimestamps.length > 0 || norm.dayCount > 0 || norm.cooldownUntil > nowMs)) {
+                byKey.__default__ = norm;
+            }
+        }
+        return { version: 2, byKey };
+    }
+
+    function getBucketForKey(apiKey, nowMs = Date.now()) {
+        const fp = getKeyFingerprint(apiKey);
+        const existing = usageStore.byKey[fp];
+        const norm = normalizeBucket(existing, nowMs);
+        usageStore.byKey[fp] = norm;
+        return norm;
     }
 
     function loadUsageState() {
         if (usageLoaded) {
-            usageState = normalizeUsageState(usageState);
-            return Promise.resolve(usageState);
+            usageStore = normalizeUsageStore(usageStore);
+            return Promise.resolve(usageStore);
         }
         if (!hasChromeStorage) {
             usageLoaded = true;
-            usageState = normalizeUsageState(usageState);
-            return Promise.resolve(usageState);
+            usageStore = normalizeUsageStore(usageStore);
+            return Promise.resolve(usageStore);
         }
         return new Promise((resolve) => {
             try {
                 chrome.storage.local.get({ [USAGE_STORAGE_KEY]: null }, (res) => {
                     usageLoaded = true;
-                    usageState = normalizeUsageState(res && res[USAGE_STORAGE_KEY]);
-                    resolve(usageState);
+                    usageStore = normalizeUsageStore(res && res[USAGE_STORAGE_KEY]);
+                    resolve(usageStore);
                 });
             } catch (e) {
                 usageLoaded = true;
-                usageState = normalizeUsageState(usageState);
-                resolve(usageState);
+                usageStore = normalizeUsageStore(usageStore);
+                resolve(usageStore);
             }
         });
     }
@@ -74,60 +147,151 @@
     function persistUsageState() {
         if (!hasChromeStorage) return;
         try {
-            chrome.storage.local.set({ [USAGE_STORAGE_KEY]: usageState });
+            usageStore = normalizeUsageStore(usageStore);
+            chrome.storage.local.set({ [USAGE_STORAGE_KEY]: usageStore });
         } catch (e) { }
     }
 
-    function getUsageSnapshot(nowMs = Date.now()) {
-        usageState = normalizeUsageState(usageState, nowMs);
+    function getKeyUsageSnapshot(apiKey, nowMs = Date.now()) {
+        const bucket = getBucketForKey(apiKey, nowMs);
         let waitMs = 0;
-        if (usageState.cooldownUntil > nowMs) {
-            waitMs = Math.max(waitMs, usageState.cooldownUntil - nowMs);
+        if (bucket.cooldownUntil > nowMs) {
+            waitMs = Math.max(waitMs, bucket.cooldownUntil - nowMs);
         }
-        if (usageState.recentTimestamps.length >= RPM_SAFE_LIMIT) {
-            const oldest = usageState.recentTimestamps[0];
+        if (bucket.recentTimestamps.length >= RPM_SAFE_LIMIT) {
+            const oldest = bucket.recentTimestamps[0];
             waitMs = Math.max(waitMs, (oldest + RPM_WINDOW_MS) - nowMs);
         }
+        const dailyExhausted = Boolean(bucket.dailyExhausted || bucket.dayCount >= RPD_SOFT_LIMIT);
+        const clampedWait = Math.max(0, Math.ceil(waitMs));
         return {
-            rpmUsed: usageState.recentTimestamps.length,
+            rpmUsed: bucket.recentTimestamps.length,
             rpmLimit: RPM_SAFE_LIMIT,
-            rpdUsed: usageState.dayCount,
+            rpdUsed: bucket.dayCount,
             rpdLimit: RPD_SOFT_LIMIT,
-            waitMs: Math.max(0, Math.ceil(waitMs)),
-            resetInSec: Math.max(0, Math.ceil(waitMs / 1000)),
-            dailyExhausted: usageState.dayCount >= RPD_SOFT_LIMIT
+            waitMs: dailyExhausted ? 0 : clampedWait,
+            resetInSec: dailyExhausted ? 0 : Math.max(0, Math.ceil(clampedWait / 1000)),
+            dailyExhausted,
+            status: dailyExhausted ? 'daily_full' : (clampedWait > 0 ? 'cooldown' : 'ready')
         };
     }
 
     /**
-     * Atomically checks and reserves one Gemini API slot inside the 60s rolling window.
-     * Prevents concurrent workers from bursting past 14 RPM.
+     * Computes aggregate pool usage across [primary, ...backups].
+     * If ANY key in the pool still has free slots, waitMs/resetInSec is 0.
+     * Otherwise reports the minimum waitMs until the soonest key resets.
      */
-    function reserveRequestSlot(options = {}) {
+    function getPoolUsageSnapshot(keys, nowMs = Date.now()) {
+        const pool = Array.isArray(keys) && keys.length > 0 ? normalizeKeyPool(keys) : ['__default__'];
+        const perKey = pool.map(k => getKeyUsageSnapshot(k, nowMs));
+        const rpmUsed = perKey.reduce((acc, s) => acc + s.rpmUsed, 0);
+        const rpdUsed = perKey.reduce((acc, s) => acc + s.rpdUsed, 0);
+        const rpmLimit = RPM_SAFE_LIMIT * perKey.length;
+        const rpdLimit = RPD_SOFT_LIMIT * perKey.length;
+        const readyIdx = perKey.findIndex(s => s.status === 'ready');
+        const readyKeys = perKey.filter(s => s.status === 'ready').length;
+        const allDailyExhausted = perKey.length > 0 && perKey.every(s => s.dailyExhausted);
+
+        let waitMs = 0;
+        if (readyIdx === -1 && !allDailyExhausted) {
+            const nonExhaustedWaits = perKey.filter(s => !s.dailyExhausted && s.waitMs > 0).map(s => s.waitMs);
+            waitMs = nonExhaustedWaits.length > 0 ? Math.min(...nonExhaustedWaits) : 0;
+        }
+
+        return {
+            rpmUsed,
+            rpmLimit,
+            rpdUsed,
+            rpdLimit,
+            waitMs,
+            resetInSec: Math.max(0, Math.ceil(waitMs / 1000)),
+            dailyExhausted: allDailyExhausted,
+            totalKeys: perKey.length,
+            readyKeys,
+            activeKeyIndex: readyIdx,
+            perKey: perKey.map(s => ({
+                status: s.status,
+                resetInSec: s.resetInSec,
+                dailyExhausted: s.dailyExhausted
+            }))
+        };
+    }
+
+    /**
+     * Backward-compatible snapshot helper (supports single key string, key array, or default bucket).
+     */
+    function getUsageSnapshot(keyOrKeys, nowMs = Date.now()) {
+        if (typeof keyOrKeys === 'number') {
+            return getKeyUsageSnapshot('__default__', keyOrKeys);
+        }
+        if (Array.isArray(keyOrKeys)) {
+            return getPoolUsageSnapshot(keyOrKeys, nowMs);
+        }
+        return getKeyUsageSnapshot(keyOrKeys || '__default__', nowMs);
+    }
+
+    /**
+     * Atomically selects the highest-priority key in `keys` that still has quota
+     * headroom and reserves one slot inside its 61s sliding window.
+     */
+    function reserveRequestSlotForPool(keys, options = {}) {
+        const pool = normalizeKeyPool(keys);
+        const effectivePool = pool.length > 0 ? pool : ['__default__'];
         const countAgainstQuota = options.countAgainstQuota !== false;
+        const excludeSet = options.excludeKeys instanceof Set ? options.excludeKeys : new Set();
+
         const job = async () => {
             await loadUsageState();
             const nowMs = Date.now();
-            const snap = getUsageSnapshot(nowMs);
+            const eligible = [];
 
-            if (snap.dailyExhausted) {
-                return { allowed: false, code: 'daily_limit', waitMs: 0, usage: snap };
-            }
-            if (snap.waitMs > 0) {
-                return { allowed: false, code: 'rate_wait', waitMs: snap.waitMs, usage: snap };
+            for (let i = 0; i < effectivePool.length; i++) {
+                const k = effectivePool[i];
+                if (excludeSet.has(k)) continue;
+                const snap = getKeyUsageSnapshot(k, nowMs);
+                eligible.push({ apiKey: k, keyIndex: i, snap });
+                if (!snap.dailyExhausted && snap.waitMs === 0) {
+                    if (countAgainstQuota) {
+                        const bucket = getBucketForKey(k, nowMs);
+                        bucket.recentTimestamps.push(nowMs);
+                        bucket.dayCount += 1;
+                        persistUsageState();
+                    }
+                    return {
+                        allowed: true,
+                        apiKey: k,
+                        keyIndex: i,
+                        usage: getPoolUsageSnapshot(effectivePool, nowMs)
+                    };
+                }
             }
 
-            if (countAgainstQuota) {
-                usageState.recentTimestamps.push(nowMs);
-                usageState.dayCount += 1;
-                persistUsageState();
+            const poolSnap = getPoolUsageSnapshot(effectivePool, nowMs);
+            if (eligible.length === 0) {
+                return { allowed: false, code: 'no_more_keys', waitMs: poolSnap.waitMs, usage: poolSnap };
             }
-            return { allowed: true, usage: getUsageSnapshot(nowMs) };
+
+            const allEligibleDaily = eligible.every(e => e.snap.dailyExhausted);
+            if (allEligibleDaily) {
+                return { allowed: false, code: 'daily_limit', waitMs: 0, usage: poolSnap };
+            }
+
+            const waits = eligible.filter(e => !e.snap.dailyExhausted && e.snap.waitMs > 0).map(e => e.snap.waitMs);
+            const minWaitMs = waits.length > 0 ? Math.min(...waits) : poolSnap.waitMs;
+            return { allowed: false, code: 'rate_wait', waitMs: minWaitMs, usage: poolSnap };
         };
 
         const chained = slotMutex.then(job, job);
         slotMutex = chained.then(() => { }, () => { });
         return chained;
+    }
+
+    /**
+     * Backward-compatible single-key slot reservation helper.
+     */
+    function reserveRequestSlot(options = {}) {
+        const key = options.apiKey || '__default__';
+        return reserveRequestSlotForPool([key], options);
     }
 
     function parseRetryDelayMs(rawBody, retryAfterHeader) {
@@ -159,10 +323,18 @@
         return 15000;
     }
 
-    function applyServerCooldown(delayMs) {
+    function applyServerCooldown(delayMs, apiKey = '__default__') {
         const nowMs = Date.now();
-        usageState = normalizeUsageState(usageState, nowMs);
-        usageState.cooldownUntil = Math.max(usageState.cooldownUntil, nowMs + delayMs);
+        const bucket = getBucketForKey(apiKey, nowMs);
+        bucket.cooldownUntil = Math.max(bucket.cooldownUntil, nowMs + delayMs);
+        persistUsageState();
+    }
+
+    function markKeyDailyExhausted(apiKey = '__default__') {
+        const nowMs = Date.now();
+        const bucket = getBucketForKey(apiKey, nowMs);
+        bucket.dailyExhausted = true;
+        bucket.dayCount = Math.max(bucket.dayCount, RPD_SOFT_LIMIT);
         persistUsageState();
     }
 
@@ -229,46 +401,125 @@
         }
     }
 
-    async function callGeminiGenerate(apiKey, model, payload, opts = {}) {
-        const slot = await reserveRequestSlot({ countAgainstQuota: opts.countAgainstQuota !== false });
-        if (!slot.allowed) {
-            return {
-                ok: false,
-                code: slot.code,
-                waitMs: slot.waitMs,
-                retryAfterMs: slot.waitMs,
-                usage: slot.usage,
-                message: slot.code === 'daily_limit' ? 'Daily soft quota reached' : `RPM guard active (${Math.ceil(slot.waitMs / 1000)}s)`
-            };
+    /**
+     * Calls Gemini using the highest-priority available key in `keys`.
+     * Automatically fails over to backup keys on RPM cooldown, daily limit, 429, 403, or 5xx.
+     */
+    async function callGeminiWithFailover(keys, model, payload, opts = {}) {
+        const pool = normalizeKeyPool(keys);
+        if (pool.length === 0) {
+            return { ok: false, code: 'invalid_key', message: 'API key is missing' };
         }
 
         const safeModel = String(model || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
         const url = `${API_BASE}/${encodeURIComponent(safeModel)}:generateContent`;
-        const t0 = Date.now();
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': apiKey
-            },
-            body: JSON.stringify(payload)
-        });
-        const elapsedMs = Date.now() - t0;
-        const bodyText = await res.text();
-        if (!res.ok) {
-            const errInfo = classifyGeminiError(res.status, bodyText, res.headers && res.headers.get('retry-after'));
-            if (errInfo.code === 'rate_limit' && errInfo.retryAfterMs > 0) {
-                applyServerCooldown(errInfo.retryAfterMs);
+        const triedKeys = new Set();
+        let lastFailure = null;
+
+        for (let attempt = 0; attempt < pool.length; attempt++) {
+            const slot = await reserveRequestSlotForPool(pool, {
+                excludeKeys: triedKeys,
+                countAgainstQuota: opts.countAgainstQuota !== false
+            });
+
+            if (!slot.allowed) {
+                if (slot.code === 'no_more_keys' && lastFailure) {
+                    return { ...lastFailure, usage: getPoolUsageSnapshot(pool) };
+                }
+                const waitMs = slot.waitMs || 0;
+                return {
+                    ok: false,
+                    code: slot.code === 'no_more_keys' ? 'rate_wait' : slot.code,
+                    waitMs,
+                    retryAfterMs: waitMs,
+                    usage: slot.usage,
+                    message: slot.code === 'daily_limit'
+                        ? 'Daily soft quota reached on all keys'
+                        : `RPM guard active (${Math.ceil(waitMs / 1000)}s)`
+                };
             }
-            return { ok: false, elapsedMs, usage: getUsageSnapshot(), ...errInfo };
+
+            const activeKey = slot.apiKey;
+            triedKeys.add(activeKey);
+
+            const t0 = Date.now();
+            let res;
+            let bodyText = '';
+            try {
+                res = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': activeKey
+                    },
+                    body: JSON.stringify(payload)
+                });
+                bodyText = await res.text();
+            } catch (netErr) {
+                lastFailure = {
+                    ok: false,
+                    elapsedMs: Date.now() - t0,
+                    code: 'network',
+                    usage: getPoolUsageSnapshot(pool),
+                    message: netErr && netErr.message ? netErr.message : 'Network error'
+                };
+                // Network error is shared across all keys; abort failover immediately
+                return lastFailure;
+            }
+
+            const elapsedMs = Date.now() - t0;
+            if (!res.ok) {
+                const errInfo = classifyGeminiError(res.status, bodyText, res.headers && res.headers.get('retry-after'));
+                if (errInfo.code === 'rate_limit' && errInfo.retryAfterMs > 0) {
+                    applyServerCooldown(errInfo.retryAfterMs, activeKey);
+                } else if (errInfo.code === 'daily_limit') {
+                    markKeyDailyExhausted(activeKey);
+                }
+
+                lastFailure = {
+                    ok: false,
+                    elapsedMs,
+                    waitMs: errInfo.retryAfterMs || 0,
+                    usage: getPoolUsageSnapshot(pool),
+                    ...errInfo
+                };
+
+                const canFailover = ['rate_limit', 'daily_limit', 'invalid_key', 'server_error'].includes(errInfo.code);
+                if (canFailover && triedKeys.size < pool.length) {
+                    continue;
+                }
+                return lastFailure;
+            }
+
+            let data;
+            try {
+                data = JSON.parse(bodyText);
+            } catch (e) {
+                return {
+                    ok: false,
+                    elapsedMs,
+                    code: 'parse_error',
+                    status: res.status,
+                    usage: getPoolUsageSnapshot(pool),
+                    message: 'Invalid JSON response'
+                };
+            }
+
+            return {
+                ok: true,
+                elapsedMs,
+                data,
+                usedKeyIndex: slot.keyIndex,
+                usage: getPoolUsageSnapshot(pool)
+            };
         }
-        let data;
-        try {
-            data = JSON.parse(bodyText);
-        } catch (e) {
-            return { ok: false, elapsedMs, code: 'parse_error', status: res.status, usage: getUsageSnapshot(), message: 'Invalid JSON response' };
-        }
-        return { ok: true, elapsedMs, data, usage: getUsageSnapshot() };
+
+        return lastFailure || {
+            ok: false,
+            code: 'rate_wait',
+            usage: getPoolUsageSnapshot(pool),
+            message: 'No available API key'
+        };
     }
 
     async function handleTestKey(msg) {
@@ -278,7 +529,7 @@
             return { ok: false, code: 'invalid_key', message: 'API key is empty' };
         }
         try {
-            const result = await callGeminiGenerate(apiKey, model, {
+            const result = await callGeminiWithFailover([apiKey], model, {
                 contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
                 generationConfig: { maxOutputTokens: 8, temperature: 0 }
             });
@@ -322,7 +573,9 @@
     }
 
     async function handleTranslateBatch(msg) {
-        const apiKey = String((msg && msg.apiKey) || '').trim();
+        const keyPool = Array.isArray(msg && msg.apiKeys) && msg.apiKeys.length > 0
+            ? normalizeKeyPool(msg.apiKeys)
+            : normalizeKeyPool(msg && msg.apiKey, msg && msg.backupKeys);
         const model = String((msg && msg.model) || DEFAULT_GEMINI_MODEL).trim();
         const targetLangName = String((msg && msg.targetLangName) || 'English').trim();
         const videoTitle = String((msg && msg.videoTitle) || '').slice(0, 140);
@@ -330,15 +583,15 @@
         const prevContext = Array.isArray(msg && msg.prevContext) ? msg.prevContext : [];
         const nextContext = Array.isArray(msg && msg.nextContext) ? msg.nextContext : [];
 
-        if (!apiKey) return { ok: false, code: 'invalid_key', message: 'API key is missing' };
+        if (keyPool.length === 0) return { ok: false, code: 'invalid_key', message: 'API key is missing' };
         if (cues.length === 0) {
             await loadUsageState();
-            return { ok: true, translations: {}, latencyMs: 0, usage: getUsageSnapshot() };
+            return { ok: true, translations: {}, latencyMs: 0, usage: getPoolUsageSnapshot(keyPool) };
         }
 
         try {
             const payload = buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext);
-            const first = await callGeminiGenerate(apiKey, model, payload);
+            const first = await callGeminiWithFailover(keyPool, model, payload);
             if (!first.ok) return first;
 
             const rawText = extractTextFromResponse(first.data);
@@ -357,12 +610,12 @@
                 }
             }
 
-            // If a small subset of IDs were dropped and quota headroom remains, retry missing IDs once
+            // If a small subset of IDs were dropped and pool headroom remains, retry missing IDs once
             const missing = cues.filter(c => !(c.id in translations));
-            const snap = getUsageSnapshot();
+            const snap = getPoolUsageSnapshot(keyPool);
             if (missing.length > 0 && missing.length <= Math.max(8, Math.floor(cues.length * 0.25)) && snap.waitMs === 0 && !snap.dailyExhausted) {
                 const retryPayload = buildBatchPromptPayload(missing, targetLangName, videoTitle, prevContext, nextContext);
-                const retry = await callGeminiGenerate(apiKey, model, retryPayload);
+                const retry = await callGeminiWithFailover(keyPool, model, retryPayload);
                 if (retry.ok) {
                     const retryArr = parseTranslationArray(extractTextFromResponse(retry.data));
                     if (retryArr) {
@@ -382,23 +635,43 @@
                 ok: true,
                 translations,
                 latencyMs: first.elapsedMs,
+                usedKeyIndex: first.usedKeyIndex,
                 matchedCount: cues.filter(c => c.id in translations).length,
                 totalCount: cues.length,
-                usage: getUsageSnapshot()
+                usage: getPoolUsageSnapshot(keyPool)
             };
         } catch (err) {
             return { ok: false, code: 'network', message: err && err.message ? err.message : 'Network error' };
         }
     }
 
-    async function handleGetUsage() {
+    function readConfiguredKeysFromStorage() {
+        if (!hasChromeStorage) return Promise.resolve([]);
+        return new Promise((resolve) => {
+            try {
+                chrome.storage.local.get({ geminiApiKey: '', geminiBackupKeys: [] }, (res) => {
+                    resolve(normalizeKeyPool(res && res.geminiApiKey, res && res.geminiBackupKeys));
+                });
+            } catch (e) {
+                resolve([]);
+            }
+        });
+    }
+
+    async function handleGetUsage(msg) {
         await loadUsageState();
-        return { ok: true, usage: getUsageSnapshot() };
+        let pool = Array.isArray(msg && msg.apiKeys) && msg.apiKeys.length > 0
+            ? normalizeKeyPool(msg.apiKeys)
+            : normalizeKeyPool(msg && msg.apiKey, msg && msg.backupKeys);
+        if (pool.length === 0) {
+            pool = await readConfiguredKeysFromStorage();
+        }
+        return { ok: true, usage: getPoolUsageSnapshot(pool) };
     }
 
     function resetUsageForTesting() {
         usageLoaded = true;
-        usageState = normalizeUsageState(null);
+        usageStore = { version: 2, byKey: {} };
     }
 
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
@@ -413,7 +686,7 @@
                 return true;
             }
             if (msg.type === 'GEMINI_GET_USAGE') {
-                handleGetUsage().then(sendResponse);
+                handleGetUsage(msg).then(sendResponse);
                 return true;
             }
         });
@@ -422,17 +695,25 @@
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {
             DEFAULT_GEMINI_MODEL,
+            MAX_BACKUP_KEYS,
             RPM_SAFE_LIMIT,
             RPM_WINDOW_MS,
             RPD_SOFT_LIMIT,
             getQuotaDayKey,
+            getKeyFingerprint,
+            normalizeKeyPool,
             parseRetryDelayMs,
             classifyGeminiError,
             parseTranslationArray,
             buildBatchPromptPayload,
             reserveRequestSlot,
+            reserveRequestSlotForPool,
             applyServerCooldown,
+            markKeyDailyExhausted,
+            getKeyUsageSnapshot,
+            getPoolUsageSnapshot,
             getUsageSnapshot,
+            callGeminiWithFailover,
             resetUsageForTesting,
             handleTestKey,
             handleTranslateBatch,
