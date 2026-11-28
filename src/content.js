@@ -1,6 +1,7 @@
 (function () {
     'use strict';
 
+    const compat = globalThis.FixYtSubCompat || {};
     const { detectBrowserLanguageCode, getLanguageMeta, getLangProfile, getBrowserUiStrings } = globalThis.FixYtSubLanguages;
     const {
         restructureJson3Subtitles,
@@ -54,32 +55,84 @@
     let statusTimer = null;
     let isStatusLock = false;
 
-    const hasChromeStorage = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+    const hasExtStorage = typeof compat.hasStorage === 'function'
+        ? compat.hasStorage()
+        : (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local);
+    const observedTimedTextByVideoId = new Map();
+
+    function fetchYouTubeResource(url) {
+        return fetch(url, { credentials: 'include' });
+    }
+
+    function recordObservedTimedTextUrl(rawUrl) {
+        if (!rawUrl || !rawUrl.includes('/api/timedtext')) return;
+        try {
+            const parsed = new URL(rawUrl);
+            const vid = parsed.searchParams.get('v') || getCurrentVideoId();
+            if (!vid) return;
+            if (observedTimedTextByVideoId.has(vid)) observedTimedTextByVideoId.delete(vid);
+            observedTimedTextByVideoId.set(vid, rawUrl);
+            while (observedTimedTextByVideoId.size > 20) {
+                const oldest = observedTimedTextByVideoId.keys().next().value;
+                observedTimedTextByVideoId.delete(oldest);
+            }
+        } catch (e) { }
+    }
+
+    /**
+     * Raises the Performance resource buffer limit and passively caches YouTube
+     * /api/timedtext URLs via PerformanceObserver so Firefox's smaller default
+     * buffer never drops caption URLs during long watch sessions.
+     */
+    function initTimedTextObserver() {
+        try {
+            if (typeof performance !== 'undefined' && typeof performance.setResourceTimingBufferSize === 'function') {
+                performance.setResourceTimingBufferSize(1000);
+            }
+        } catch (e) { }
+        try {
+            if (typeof PerformanceObserver === 'function') {
+                const po = new PerformanceObserver((list) => {
+                    for (const entry of list.getEntries()) {
+                        if (entry && entry.name && entry.name.includes('/api/timedtext')) {
+                            recordObservedTimedTextUrl(entry.name);
+                        }
+                    }
+                });
+                try {
+                    po.observe({ type: 'resource', buffered: true });
+                } catch (e1) {
+                    po.observe({ entryTypes: ['resource'] });
+                }
+            }
+        } catch (e) { }
+    }
 
     function loadSettings(callback) {
-        if (!hasChromeStorage) {
+        if (!hasExtStorage) {
             if (callback) callback();
             return;
         }
-        try {
-            chrome.storage.local.get(STORAGE_DEFAULTS, (stored) => {
-                if (stored) {
-                    Object.assign(settings, stored);
-                    settings.fontSize = Math.min(56, Math.max(14, Number(settings.fontSize) || 24));
-                    if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
-                        settings.subtitleMode = 'plain';
-                    }
-                    settings.stripSoundTags = settings.stripSoundTags !== false;
-                    settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
-                    settings.geminiApiKey = String(settings.geminiApiKey || '');
-                    settings.geminiBackupKeys = sanitizeBackupKeys(settings.geminiBackupKeys, settings.geminiApiKey);
-                    settings.geminiModel = String(settings.geminiModel || DEFAULT_GEMINI_MODEL);
+        const getter = typeof compat.storageGet === 'function'
+            ? compat.storageGet(STORAGE_DEFAULTS)
+            : new Promise((resolve) => chrome.storage.local.get(STORAGE_DEFAULTS, resolve));
+        getter.then((stored) => {
+            if (stored) {
+                Object.assign(settings, stored);
+                settings.fontSize = Math.min(56, Math.max(14, Number(settings.fontSize) || 24));
+                if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
+                    settings.subtitleMode = 'plain';
                 }
-                if (callback) callback();
-            });
-        } catch (e) {
+                settings.stripSoundTags = settings.stripSoundTags !== false;
+                settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
+                settings.geminiApiKey = String(settings.geminiApiKey || '');
+                settings.geminiBackupKeys = sanitizeBackupKeys(settings.geminiBackupKeys, settings.geminiApiKey);
+                settings.geminiModel = String(settings.geminiModel || DEFAULT_GEMINI_MODEL);
+            }
             if (callback) callback();
-        }
+        }).catch(() => {
+            if (callback) callback();
+        });
     }
 
     function sanitizeBackupKeys(rawList, primaryKey) {
@@ -106,10 +159,14 @@
 
     function saveSettings(patch) {
         Object.assign(settings, patch);
-        if (!hasChromeStorage) return;
-        try {
-            chrome.storage.local.set(patch);
-        } catch (e) { }
+        if (!hasExtStorage) return;
+        if (typeof compat.storageSet === 'function') {
+            compat.storageSet(patch);
+        } else {
+            try {
+                chrome.storage.local.set(patch);
+            } catch (e) { }
+        }
     }
 
     //----------------------------------------
@@ -678,7 +735,8 @@
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        // Delay revokeObjectURL so Firefox's download manager finishes reading the Blob cleanly
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
     }
 
     //----------------------------------------
@@ -798,8 +856,20 @@
             return { error: 'no_captions' };
         }
 
-        const cachedResourceUrl = getMatchingTimedTextUrl(performance.getEntriesByType('resource'), videoId);
-        performance.clearResourceTimings();
+        const observedUrl = videoId ? observedTimedTextByVideoId.get(videoId) : null;
+        if (!forceCapture && observedUrl) {
+            lastTimedTextUrl = observedUrl;
+            lastTimedTextVideoId = videoId;
+            return observedUrl;
+        }
+
+        const cachedResourceUrl = getMatchingTimedTextUrl(performance.getEntriesByType('resource'), videoId) || observedUrl;
+        if (videoId && forceCapture) {
+            observedTimedTextByVideoId.delete(videoId);
+        }
+        try {
+            performance.clearResourceTimings();
+        } catch (e) { }
 
         const wasActive = ccBtn.getAttribute('aria-pressed') === 'true';
         if (wasActive) {
@@ -812,7 +882,8 @@
         for (let i = 0; i < 30; i++) {
             await new Promise(r => setTimeout(r, 100));
             if (videoId && getCurrentVideoId() !== videoId) return { error: 'navigated' };
-            const match = getMatchingTimedTextUrl(performance.getEntriesByType('resource'), videoId);
+            const match = (videoId && observedTimedTextByVideoId.get(videoId))
+                || getMatchingTimedTextUrl(performance.getEntriesByType('resource'), videoId);
             if (match) {
                 captured = match;
                 break;
@@ -824,6 +895,7 @@
         }
         if (!captured) return { error: 'no_network' };
 
+        recordObservedTimedTextUrl(captured);
         lastTimedTextUrl = captured;
         lastTimedTextVideoId = videoId;
         return captured;
@@ -855,7 +927,7 @@
 
     async function fetchCaptionPair(timedTextUrl, targetLang) {
         const targetInfo = buildTargetTimedTextUrl(timedTextUrl, targetLang);
-        const targetRes = await fetch(targetInfo.url);
+        const targetRes = await fetchYouTubeResource(targetInfo.url);
         if (!targetInfo.isTranslated || !targetRes.ok) {
             return { targetRes, sourceJson3: null, origLang: targetInfo.origLang, isTranslated: targetInfo.isTranslated };
         }
@@ -866,7 +938,7 @@
         let sourceJson3 = null;
         for (let attempt = 0; attempt < 2; attempt++) {
             try {
-                const srcRes = await fetch(sourceUrl);
+                const srcRes = await fetchYouTubeResource(sourceUrl);
                 if (srcRes && srcRes.ok) {
                     const srcBody = await srcRes.text();
                     if (srcBody) {
@@ -889,62 +961,46 @@
     }
 
     function sendGeminiBatchMessage(payload) {
-        return new Promise((resolve) => {
-            if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
-                resolve({ ok: false, code: 'network', message: 'Runtime messaging unavailable' });
-                return;
-            }
-            chrome.runtime.sendMessage({ type: 'GEMINI_TRANSLATE_BATCH', ...payload }, (resp) => {
-                if (chrome.runtime.lastError || !resp) {
-                    resolve({
-                        ok: false,
-                        code: 'network',
-                        message: (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'Background error'
-                    });
-                    return;
-                }
-                resolve(resp);
-            });
-        });
+        if (typeof compat.runtimeSendMessage === 'function') {
+            return compat.runtimeSendMessage({ type: 'GEMINI_TRANSLATE_BATCH', ...payload });
+        }
+        return Promise.resolve({ ok: false, code: 'network', message: 'Runtime messaging unavailable' });
     }
 
     function loadPersistentAiCache() {
-        if (persistentCacheLoaded || !hasChromeStorage) {
+        if (persistentCacheLoaded || !hasExtStorage) {
             persistentCacheLoaded = true;
             return Promise.resolve();
         }
-        return new Promise((resolve) => {
-            try {
-                chrome.storage.local.get({ [AI_PERSIST_CACHE_KEY]: null }, (res) => {
-                    persistentCacheLoaded = true;
-                    const stored = res && res[AI_PERSIST_CACHE_KEY];
-                    if (stored && typeof stored === 'object') {
-                        const pairs = Object.entries(stored)
-                            .filter(([, v]) => v && Array.isArray(v.entries))
-                            .sort((a, b) => (a[1].updatedAt || 0) - (b[1].updatedAt || 0));
-                        for (const [k, v] of pairs) {
-                            const map = new Map();
-                            for (const pair of v.entries) {
-                                if (Array.isArray(pair) && pair.length === 2) {
-                                    map.set(Number(pair[0]), String(pair[1]));
-                                }
-                            }
-                            if (map.size > 0) {
-                                aiTranslationCache.set(k, { map, complete: Boolean(v.complete), updatedAt: v.updatedAt || Date.now() });
-                            }
+        const getter = typeof compat.storageGet === 'function'
+            ? compat.storageGet({ [AI_PERSIST_CACHE_KEY]: null })
+            : new Promise((resolve) => chrome.storage.local.get({ [AI_PERSIST_CACHE_KEY]: null }, resolve));
+        return getter.then((res) => {
+            persistentCacheLoaded = true;
+            const stored = res && res[AI_PERSIST_CACHE_KEY];
+            if (stored && typeof stored === 'object') {
+                const pairs = Object.entries(stored)
+                    .filter(([, v]) => v && Array.isArray(v.entries))
+                    .sort((a, b) => (a[1].updatedAt || 0) - (b[1].updatedAt || 0));
+                for (const [k, v] of pairs) {
+                    const map = new Map();
+                    for (const pair of v.entries) {
+                        if (Array.isArray(pair) && pair.length === 2) {
+                            map.set(Number(pair[0]), String(pair[1]));
                         }
                     }
-                    resolve();
-                });
-            } catch (e) {
-                persistentCacheLoaded = true;
-                resolve();
+                    if (map.size > 0) {
+                        aiTranslationCache.set(k, { map, complete: Boolean(v.complete), updatedAt: v.updatedAt || Date.now() });
+                    }
+                }
             }
+        }).catch(() => {
+            persistentCacheLoaded = true;
         });
     }
 
     function persistAiCacheToStorage() {
-        if (!hasChromeStorage) return;
+        if (!hasExtStorage) return;
         const serialize = (limit) => {
             const entries = Array.from(aiTranslationCache.entries()).slice(-limit);
             const out = {};
@@ -958,15 +1014,17 @@
             }
             return out;
         };
-        try {
-            chrome.storage.local.set({ [AI_PERSIST_CACHE_KEY]: serialize(AI_MAX_CACHE_ENTRIES) }, () => {
-                if (chrome.runtime && chrome.runtime.lastError) {
+        if (typeof compat.storageSet === 'function') {
+            compat.storageSet({ [AI_PERSIST_CACHE_KEY]: serialize(AI_MAX_CACHE_ENTRIES) }).then((res) => {
+                if (res && !res.ok) {
                     // Trim aggressively if local storage is near quota
-                    try {
-                        chrome.storage.local.set({ [AI_PERSIST_CACHE_KEY]: serialize(6) });
-                    } catch (e2) { }
+                    compat.storageSet({ [AI_PERSIST_CACHE_KEY]: serialize(6) });
                 }
             });
+            return;
+        }
+        try {
+            chrome.storage.local.set({ [AI_PERSIST_CACHE_KEY]: serialize(AI_MAX_CACHE_ENTRIES) });
         } catch (e) { }
     }
 
@@ -1078,7 +1136,7 @@
         if (!lastTimedTextUrl) return;
         try {
             const targetInfo = buildTargetTimedTextUrl(lastTimedTextUrl, settings.targetLang);
-            const res = await fetch(targetInfo.url);
+            const res = await fetchYouTubeResource(targetInfo.url);
             if (!res.ok) return;
             const textBody = await res.text();
             if (!textBody || runToken !== activeAiRunToken) return;
@@ -1365,14 +1423,14 @@
             // Optional Gemini AI path: translate clean original-language cues while keeping 100% original ms timing
             if (isAiModeReady() && targetInfo.isTranslated) {
                 const sourceUrl = buildSourceTimedTextUrl(timedTextResult);
-                let srcRes = await fetch(sourceUrl);
+                let srcRes = await fetchYouTubeResource(sourceUrl);
                 if (!srcRes.ok) {
                     timedTextResult = await captureTimedTextUrl(startVideoId, true);
                     if (typeof timedTextResult !== 'string') {
                         showStatusBanner(`❌ ${ui.statusNoNetwork}`, 4500);
                         return;
                     }
-                    srcRes = await fetch(buildSourceTimedTextUrl(timedTextResult));
+                    srcRes = await fetchYouTubeResource(buildSourceTimedTextUrl(timedTextResult));
                     if (!srcRes.ok) throw new Error(`HTTP ${srcRes.status}`);
                 }
 
@@ -1613,8 +1671,8 @@
     //----------------------------------------
     // SYNC WITH TOOLBAR POPUP & YOUTUBE SPA EVENTS
     //----------------------------------------
-    if (hasChromeStorage && chrome.storage.onChanged) {
-        chrome.storage.onChanged.addListener((changes, area) => {
+    if (typeof compat.onStorageChanged === 'function') {
+        compat.onStorageChanged((changes, area) => {
             if (area !== 'local') return;
             let langChanged = false;
             let filterChanged = false;
@@ -1655,11 +1713,11 @@
         });
     }
 
-    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
-        chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-            if (!msg || typeof msg.type !== 'string') return;
+    if (typeof compat.onRuntimeMessage === 'function') {
+        compat.onRuntimeMessage((msg) => {
+            if (!msg || typeof msg.type !== 'string') return undefined;
             if (msg.type === 'GET_STATUS') {
-                sendResponse({
+                return {
                     onWatchPage: Boolean(getCurrentVideoId()),
                     videoId: getCurrentVideoId(),
                     targetLang: settings.targetLang,
@@ -1672,14 +1730,13 @@
                     lineCount: activeCues.length,
                     visible: settings.subtitlesVisible,
                     isGenerating
-                });
-                return true;
+                };
             }
             if (msg.type === 'RUN_GENERATE') {
                 generateNativeSubtitles(true);
-                sendResponse({ ok: true });
-                return true;
+                return { ok: true };
             }
+            return undefined;
         });
     }
 
@@ -1702,20 +1759,24 @@
         }
     });
 
-    document.addEventListener('yt-navigate-finish', () => {
+    function handleYouTubeNavigate() {
         const vid = getCurrentVideoId();
         if (vid !== currentVideoId) {
             resetSubtitlesForNewVideo(vid);
         }
         createButtons();
         createOverlay();
-    });
+    }
+
+    document.addEventListener('yt-navigate-finish', handleYouTubeNavigate);
+    window.addEventListener('yt-navigate-finish', handleYouTubeNavigate);
 
     function initDom() {
         createButtons();
         createOverlay();
     }
 
+    initTimedTextObserver();
     loadSettings(() => {
         currentVideoId = getCurrentVideoId();
         initDom();

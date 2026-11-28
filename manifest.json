@@ -36,6 +36,7 @@
         "src/overlay.css"
       ],
       "js": [
+        "src/browser-compat.js",
         "src/languages.js",
         "src/segmenter.js",
         "src/content.js"

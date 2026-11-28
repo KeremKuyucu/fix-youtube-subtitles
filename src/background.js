@@ -16,7 +16,44 @@
     let usageStore = { version: 2, byKey: {} };
     let slotMutex = Promise.resolve();
 
-    const hasChromeStorage = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+    const hasBrowserApi = typeof globalThis.browser !== 'undefined' && Boolean(globalThis.browser && globalThis.browser.runtime);
+    const rawExtApi = hasBrowserApi
+        ? globalThis.browser
+        : (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : null);
+    const hasExtStorage = Boolean(rawExtApi && rawExtApi.storage && rawExtApi.storage.local);
+
+    function extStorageGet(defaults) {
+        if (!hasExtStorage) return Promise.resolve({ ...defaults });
+        if (hasBrowserApi) {
+            return globalThis.browser.storage.local.get(defaults).catch(() => ({ ...defaults }));
+        }
+        return new Promise((resolve) => {
+            try {
+                globalThis.chrome.storage.local.get(defaults, (res) => {
+                    if (globalThis.chrome.runtime && globalThis.chrome.runtime.lastError) {
+                        resolve({ ...defaults });
+                        return;
+                    }
+                    resolve(res || {});
+                });
+            } catch (e) {
+                resolve({ ...defaults });
+            }
+        });
+    }
+
+    function extStorageSet(patch) {
+        if (!hasExtStorage) return;
+        try {
+            if (hasBrowserApi) {
+                globalThis.browser.storage.local.set(patch).catch(() => { });
+            } else {
+                globalThis.chrome.storage.local.set(patch, () => {
+                    void (globalThis.chrome.runtime && globalThis.chrome.runtime.lastError);
+                });
+            }
+        } catch (e) { }
+    }
 
     /**
      * Computes Google AI Studio quota day key (UTC-8 fixed offset as shown in AI Studio usage charts).
@@ -124,32 +161,22 @@
             usageStore = normalizeUsageStore(usageStore);
             return Promise.resolve(usageStore);
         }
-        if (!hasChromeStorage) {
+        if (!hasExtStorage) {
             usageLoaded = true;
             usageStore = normalizeUsageStore(usageStore);
             return Promise.resolve(usageStore);
         }
-        return new Promise((resolve) => {
-            try {
-                chrome.storage.local.get({ [USAGE_STORAGE_KEY]: null }, (res) => {
-                    usageLoaded = true;
-                    usageStore = normalizeUsageStore(res && res[USAGE_STORAGE_KEY]);
-                    resolve(usageStore);
-                });
-            } catch (e) {
-                usageLoaded = true;
-                usageStore = normalizeUsageStore(usageStore);
-                resolve(usageStore);
-            }
+        return extStorageGet({ [USAGE_STORAGE_KEY]: null }).then((res) => {
+            usageLoaded = true;
+            usageStore = normalizeUsageStore(res && res[USAGE_STORAGE_KEY]);
+            return usageStore;
         });
     }
 
     function persistUsageState() {
-        if (!hasChromeStorage) return;
-        try {
-            usageStore = normalizeUsageStore(usageStore);
-            chrome.storage.local.set({ [USAGE_STORAGE_KEY]: usageStore });
-        } catch (e) { }
+        if (!hasExtStorage) return;
+        usageStore = normalizeUsageStore(usageStore);
+        extStorageSet({ [USAGE_STORAGE_KEY]: usageStore });
     }
 
     function getKeyUsageSnapshot(apiKey, nowMs = Date.now()) {
@@ -646,16 +673,9 @@
     }
 
     function readConfiguredKeysFromStorage() {
-        if (!hasChromeStorage) return Promise.resolve([]);
-        return new Promise((resolve) => {
-            try {
-                chrome.storage.local.get({ geminiApiKey: '', geminiBackupKeys: [] }, (res) => {
-                    resolve(normalizeKeyPool(res && res.geminiApiKey, res && res.geminiBackupKeys));
-                });
-            } catch (e) {
-                resolve([]);
-            }
-        });
+        if (!hasExtStorage) return Promise.resolve([]);
+        return extStorageGet({ geminiApiKey: '', geminiBackupKeys: [] })
+            .then((res) => normalizeKeyPool(res && res.geminiApiKey, res && res.geminiBackupKeys));
     }
 
     async function handleGetUsage(msg) {
@@ -674,22 +694,41 @@
         usageStore = { version: 2, byKey: {} };
     }
 
-    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
-        chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-            if (!msg || typeof msg.type !== 'string') return;
-            if (msg.type === 'GEMINI_TEST_KEY') {
-                handleTestKey(msg).then(sendResponse);
+    function dispatchRuntimeMessage(msg) {
+        if (!msg || typeof msg.type !== 'string') return undefined;
+        if (msg.type === 'GEMINI_TEST_KEY') return handleTestKey(msg);
+        if (msg.type === 'GEMINI_TRANSLATE_BATCH') return handleTranslateBatch(msg);
+        if (msg.type === 'GEMINI_GET_USAGE') return handleGetUsage(msg);
+        return undefined;
+    }
+
+    if (rawExtApi && rawExtApi.runtime && rawExtApi.runtime.onMessage) {
+        if (hasBrowserApi) {
+            // Firefox MV3 native Promise-return message handler
+            globalThis.browser.runtime.onMessage.addListener((msg) => {
+                const promise = dispatchRuntimeMessage(msg);
+                if (!promise) return undefined;
+                return promise.catch((err) => ({
+                    ok: false,
+                    code: 'network',
+                    message: (err && err.message) || 'Background error'
+                }));
+            });
+        } else {
+            // Chromium MV3 callback message handler
+            globalThis.chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+                const promise = dispatchRuntimeMessage(msg);
+                if (!promise) return;
+                promise
+                    .then((resp) => sendResponse(resp))
+                    .catch((err) => sendResponse({
+                        ok: false,
+                        code: 'network',
+                        message: (err && err.message) || 'Background error'
+                    }));
                 return true;
-            }
-            if (msg.type === 'GEMINI_TRANSLATE_BATCH') {
-                handleTranslateBatch(msg).then(sendResponse);
-                return true;
-            }
-            if (msg.type === 'GEMINI_GET_USAGE') {
-                handleGetUsage(msg).then(sendResponse);
-                return true;
-            }
-        });
+            });
+        }
     }
 
     if (typeof module !== 'undefined' && module.exports) {

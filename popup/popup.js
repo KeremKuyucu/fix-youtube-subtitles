@@ -1,6 +1,7 @@
 (function () {
     'use strict';
 
+    const compat = globalThis.FixYtSubCompat || {};
     const {
         POPULAR_LANGUAGES,
         detectBrowserLanguageCode,
@@ -10,6 +11,8 @@
     } = globalThis.FixYtSubLanguages;
 
     const MAX_BACKUP_KEYS = 5;
+    const YOUTUBE_ORIGIN_PERM = { origins: ['https://www.youtube.com/*'] };
+    const GEMINI_ORIGIN_PERM = { origins: ['https://generativelanguage.googleapis.com/*'] };
 
     const DEFAULTS = {
         targetLang: detectBrowserLanguageCode(),
@@ -26,6 +29,7 @@
     const state = { ...DEFAULTS };
     let activeTabId = null;
     let tabStatus = null;
+    let hasYoutubePermission = true;
     let langDrawerOpen = false;
     let aiDrawerOpen = false;
     let aiTesting = false;
@@ -65,7 +69,7 @@
 
     function savePatch(patch) {
         Object.assign(state, patch);
-        chrome.storage.local.set(patch);
+        compat.storageSet(patch);
         render();
     }
 
@@ -357,7 +361,13 @@
         const bottomBar = document.getElementById('popBottomBar');
         const applyBtn = document.getElementById('popApplyBtn');
 
-        if (tabStatus && tabStatus.onWatchPage) {
+        if (!hasYoutubePermission) {
+            statusChip.textContent = ui.readyChip;
+            statusChip.classList.remove('loaded');
+            bottomBar.style.display = 'flex';
+            applyBtn.disabled = false;
+            applyBtn.textContent = `🔐 ${ui.btnGrantYoutube}`;
+        } else if (tabStatus && tabStatus.onWatchPage) {
             statusChip.textContent = tabStatus.hasSubs
                 ? (tabStatus.activeUsingAi ? ui.aiActiveChip : ui.activeChip)
                 : ui.readyChip;
@@ -379,9 +389,8 @@
     }
 
     function fetchGeminiUsage() {
-        if (!chrome.runtime || !chrome.runtime.sendMessage) return;
-        chrome.runtime.sendMessage({ type: 'GEMINI_GET_USAGE', apiKeys: getOrderedApiKeys() }, (resp) => {
-            if (chrome.runtime.lastError || !resp || !resp.ok) return;
+        compat.runtimeSendMessage({ type: 'GEMINI_GET_USAGE', apiKeys: getOrderedApiKeys() }).then((resp) => {
+            if (!resp || !resp.ok) return;
             aiUsage = resp.usage;
             render();
             if (aiUsage && aiUsage.resetInSec > 0 && !usageTimer) {
@@ -406,8 +415,7 @@
     }
 
     function queryActiveYouTubeTab() {
-        if (!chrome.tabs || !chrome.tabs.query) return;
-        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        compat.tabsQuery({ active: true, currentWindow: true }).then((tabs) => {
             const tab = tabs && tabs[0];
             if (!tab || !tab.url || !tab.url.startsWith('https://www.youtube.com/')) {
                 activeTabId = null;
@@ -416,14 +424,17 @@
                 return;
             }
             activeTabId = tab.id;
-            chrome.tabs.sendMessage(tab.id, { type: 'GET_STATUS' }, (resp) => {
-                if (chrome.runtime.lastError || !resp) {
-                    tabStatus = null;
-                } else {
-                    tabStatus = resp;
-                }
+            compat.tabsSendMessage(tab.id, { type: 'GET_STATUS' }).then((resp) => {
+                tabStatus = resp || null;
                 render();
             });
+        });
+    }
+
+    function checkYoutubePermission() {
+        compat.permissionsContains(YOUTUBE_ORIGIN_PERM).then((granted) => {
+            hasYoutubePermission = Boolean(granted);
+            render();
         });
     }
 
@@ -512,7 +523,13 @@
             inp.type = inp.type === 'password' ? 'text' : 'password';
         });
 
-        function handleSaveAndTestKey() {
+        async function ensureGeminiHostPermission() {
+            const already = await compat.permissionsContains(GEMINI_ORIGIN_PERM);
+            if (already) return true;
+            return Boolean(await compat.permissionsRequest(GEMINI_ORIGIN_PERM));
+        }
+
+        async function handleSaveAndTestKey() {
             const ui = getBrowserUiStrings();
             const rawKey = document.getElementById('popAiKeyInput').value.trim();
             if (!rawKey) {
@@ -520,38 +537,45 @@
                 render();
                 return;
             }
+
+            const hasHost = await ensureGeminiHostPermission();
+            if (!hasHost) {
+                aiFeedback = { text: `✕ ${ui.aiPermDenied}`, kind: 'err' };
+                render();
+                return;
+            }
+
             aiTesting = true;
             aiFeedback = { text: ui.aiBtnTesting, kind: '' };
             render();
 
-            chrome.runtime.sendMessage({
+            const resp = await compat.runtimeSendMessage({
                 type: 'GEMINI_TEST_KEY',
                 apiKey: rawKey,
                 model: state.geminiModel || 'gemini-3.5-flash-lite'
-            }, (resp) => {
-                aiTesting = false;
-                if (chrome.runtime.lastError || !resp) {
-                    aiFeedback = { text: ui.aiKeyNetwork, kind: 'err' };
-                    render();
-                    return;
-                }
-                if (resp.ok) {
-                    aiFeedback = { text: `✓ ${ui.aiBadgeConnected} (${resp.latencyMs}ms)`, kind: 'ok' };
-                    const cleanedBackups = sanitizeBackupKeys(state.geminiBackupKeys, rawKey);
-                    aiDrawerOpen = false;
-                    savePatch({ geminiApiKey: rawKey, geminiBackupKeys: cleanedBackups, aiTranslateEnabled: true });
-                    fetchGeminiUsage();
-                } else {
-                    const errText = resp.code === 'invalid_key'
-                        ? ui.aiKeyInvalid
-                        : (resp.code === 'rate_limit' ? ui.aiKeyRateLimit : ui.aiKeyNetwork);
-                    aiFeedback = { text: `✕ ${errText}`, kind: 'err' };
-                    render();
-                }
             });
+            aiTesting = false;
+            if (!resp) {
+                aiFeedback = { text: ui.aiKeyNetwork, kind: 'err' };
+                render();
+                return;
+            }
+            if (resp.ok) {
+                aiFeedback = { text: `✓ ${ui.aiBadgeConnected} (${resp.latencyMs}ms)`, kind: 'ok' };
+                const cleanedBackups = sanitizeBackupKeys(state.geminiBackupKeys, rawKey);
+                aiDrawerOpen = false;
+                savePatch({ geminiApiKey: rawKey, geminiBackupKeys: cleanedBackups, aiTranslateEnabled: true });
+                fetchGeminiUsage();
+            } else {
+                const errText = resp.code === 'invalid_key'
+                    ? ui.aiKeyInvalid
+                    : (resp.code === 'rate_limit' ? ui.aiKeyRateLimit : ui.aiKeyNetwork);
+                aiFeedback = { text: `✕ ${errText}`, kind: 'err' };
+                render();
+            }
         }
 
-        function handleAddBackupKey() {
+        async function handleAddBackupKey() {
             const ui = getBrowserUiStrings();
             const existingBackups = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
             if (existingBackups.length >= MAX_BACKUP_KEYS) return;
@@ -569,38 +593,44 @@
                 return;
             }
 
+            const hasHost = await ensureGeminiHostPermission();
+            if (!hasHost) {
+                aiBackupFeedback = { text: `✕ ${ui.aiPermDenied}`, kind: 'err' };
+                render();
+                return;
+            }
+
             aiBackupTesting = true;
             aiBackupFeedback = { text: ui.aiBtnTesting, kind: '' };
             render();
 
-            chrome.runtime.sendMessage({
+            const resp = await compat.runtimeSendMessage({
                 type: 'GEMINI_TEST_KEY',
                 apiKey: rawKey,
                 model: state.geminiModel || 'gemini-3.5-flash-lite'
-            }, (resp) => {
-                aiBackupTesting = false;
-                if (chrome.runtime.lastError || !resp) {
-                    aiBackupFeedback = { text: `✕ ${ui.aiKeyNetwork}`, kind: 'err' };
-                    render();
-                    return;
-                }
-                if (resp.ok) {
-                    const nextBackups = [...existingBackups, rawKey].slice(0, MAX_BACKUP_KEYS);
-                    inp.value = '';
-                    aiBackupFeedback = {
-                        text: `✓ ${ui.aiBackupAdded.replace('{n}', String(nextBackups.length))} (${resp.latencyMs}ms)`,
-                        kind: 'ok'
-                    };
-                    savePatch({ geminiBackupKeys: nextBackups });
-                    fetchGeminiUsage();
-                } else {
-                    const errText = resp.code === 'invalid_key'
-                        ? ui.aiKeyInvalid
-                        : (resp.code === 'rate_limit' ? ui.aiKeyRateLimit : ui.aiKeyNetwork);
-                    aiBackupFeedback = { text: `✕ ${errText}`, kind: 'err' };
-                    render();
-                }
             });
+            aiBackupTesting = false;
+            if (!resp) {
+                aiBackupFeedback = { text: `✕ ${ui.aiKeyNetwork}`, kind: 'err' };
+                render();
+                return;
+            }
+            if (resp.ok) {
+                const nextBackups = [...existingBackups, rawKey].slice(0, MAX_BACKUP_KEYS);
+                inp.value = '';
+                aiBackupFeedback = {
+                    text: `✓ ${ui.aiBackupAdded.replace('{n}', String(nextBackups.length))} (${resp.latencyMs}ms)`,
+                    kind: 'ok'
+                };
+                savePatch({ geminiBackupKeys: nextBackups });
+                fetchGeminiUsage();
+            } else {
+                const errText = resp.code === 'invalid_key'
+                    ? ui.aiKeyInvalid
+                    : (resp.code === 'rate_limit' ? ui.aiKeyRateLimit : ui.aiKeyNetwork);
+                aiBackupFeedback = { text: `✕ ${errText}`, kind: 'err' };
+                render();
+            }
         }
 
         document.getElementById('popAiSaveBtn').addEventListener('click', handleSaveAndTestKey);
@@ -623,15 +653,20 @@
             fetchGeminiUsage();
         });
 
-        document.getElementById('popApplyBtn').addEventListener('click', () => {
+        document.getElementById('popApplyBtn').addEventListener('click', async () => {
+            if (!hasYoutubePermission) {
+                const granted = await compat.permissionsRequest(YOUTUBE_ORIGIN_PERM);
+                hasYoutubePermission = Boolean(granted);
+                render();
+                if (hasYoutubePermission) queryActiveYouTubeTab();
+                return;
+            }
             if (!activeTabId) return;
-            chrome.tabs.sendMessage(activeTabId, { type: 'RUN_GENERATE' }, () => {
-                void chrome.runtime.lastError;
-                window.close();
-            });
+            await compat.tabsSendMessage(activeTabId, { type: 'RUN_GENERATE' });
+            window.close();
         });
 
-        chrome.storage.local.get(DEFAULTS, (stored) => {
+        compat.storageGet(DEFAULTS).then((stored) => {
             if (stored) Object.assign(state, stored);
             if (!['karaoke', 'plain'].includes(state.subtitleMode)) state.subtitleMode = 'plain';
             state.stripSoundTags = state.stripSoundTags !== false;
@@ -639,16 +674,15 @@
             state.geminiApiKey = String(state.geminiApiKey || '');
             state.geminiBackupKeys = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
             render();
+            checkYoutubePermission();
             queryActiveYouTubeTab();
             fetchGeminiUsage();
         });
 
-        if (chrome.storage && chrome.storage.onChanged) {
-            chrome.storage.onChanged.addListener((changes, area) => {
-                if (area === 'local' && changes.fysGeminiUsage) {
-                    fetchGeminiUsage();
-                }
-            });
-        }
+        compat.onStorageChanged((changes, area) => {
+            if (area === 'local' && changes.fysGeminiUsage) {
+                fetchGeminiUsage();
+            }
+        });
     });
 })();

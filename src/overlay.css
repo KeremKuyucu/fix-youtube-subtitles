@@ -137,6 +137,8 @@
     width: 274px;
     max-height: calc(100% - 74px);
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #d4b98c transparent;
     background: #fbf6ec;
     border: 1.5px solid #e2d1b3;
     border-radius: 14px;

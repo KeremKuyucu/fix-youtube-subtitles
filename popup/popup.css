@@ -4,12 +4,16 @@
     padding: 0;
 }
 
+html,
 body {
     width: 368px;
+    min-width: 368px;
     background: #F6F3EB;
     color: #16181D;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: #C7BEB0 #F6F3EB;
 }
 
 .app-shell {
