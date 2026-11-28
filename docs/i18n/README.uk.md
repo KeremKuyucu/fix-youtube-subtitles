@@ -32,6 +32,6 @@
 
 ## Встановлення (Chrome / Edge / Brave)
 
-1. Завантажте `Fix-YouTube-Subtitles-v1.0.0.zip` зі сторінки **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** і розпакуйте архів.
+1. Завантажте `Fix-YouTube-Subtitles-v1.0.1.zip` зі сторінки **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** і розпакуйте архів.
 2. Відкрийте `chrome://extensions` та увімкніть **Режим розробника**.
 3. Натисніть **Завантажити розпаковане розширення** та виберіть теку.

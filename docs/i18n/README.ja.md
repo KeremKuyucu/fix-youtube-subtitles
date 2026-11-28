@@ -32,6 +32,6 @@
 
 ## インストール（Chrome / Edge / Brave）
 
-1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** から `Fix-YouTube-Subtitles-v1.0.0.zip` をダウンロードして展開します。
+1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** から `Fix-YouTube-Subtitles-v1.0.1.zip` をダウンロードして展開します。
 2. `chrome://extensions` を開き、**デベロッパー モード**をオンにします。
 3. **パッケージ化されていない拡張機能を読み込む** をクリックしてフォルダを選択します。

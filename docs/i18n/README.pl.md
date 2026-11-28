@@ -32,6 +32,6 @@ Porządkuje poszatkowane napisy automatycznego tłumaczenia YouTube w płynne i 
 
 ## Instalacja (Chrome / Edge / Brave)
 
-1. Pobierz `Fix-YouTube-Subtitles-v1.0.0.zip` ze strony **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** i rozpakuj archiwum.
+1. Pobierz `Fix-YouTube-Subtitles-v1.0.1.zip` ze strony **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** i rozpakuj archiwum.
 2. Otwórz `chrome://extensions` i włącz **Tryb dewelopera**.
 3. Kliknij **Załaduj rozpakowane** i wskaż folder.

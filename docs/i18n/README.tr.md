@@ -32,6 +32,6 @@ YouTube'un parçalanmış otomatik çeviri altyazılarını doğrudan tarayıcı
 
 ## Kurulum (Chrome / Edge / Brave)
 
-1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından `Fix-YouTube-Subtitles-v1.0.0.zip` dosyasını indirip klasöre çıkartın.
+1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından `Fix-YouTube-Subtitles-v1.0.1.zip` dosyasını indirip klasöre çıkartın.
 2. `chrome://extensions` adresini açın ve **Geliştirici modu**nu etkinleştirin.
 3. **Paketlenmemiş öğe yükle**ye tıklayıp çıkarttığınız klasörü seçin.
