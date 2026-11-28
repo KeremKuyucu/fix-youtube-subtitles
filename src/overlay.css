@@ -134,7 +134,7 @@
     position: absolute;
     bottom: 58px;
     right: 12px;
-    width: 262px;
+    width: 274px;
     max-height: calc(100% - 74px);
     overflow-y: auto;
     background: #fbf6ec;
@@ -206,6 +206,12 @@
     background: #dcfce7;
     color: #15803d;
     border-color: #86efac;
+}
+
+.fys-status-pill.ai {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #f59e0b;
 }
 
 .fys-close-btn {
@@ -426,6 +432,48 @@
 
 .fys-toggle-row.active .fys-switch-thumb {
     transform: translateX(14px);
+}
+
+.fys-toggle-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.fys-ai-title-wrap {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px;
+    row-gap: 1px;
+}
+
+.fys-ai-spark {
+    color: #b59a72;
+    flex-shrink: 0;
+    align-self: center;
+    transition: color 0.15s ease;
+}
+
+.fys-ai-optional {
+    font-size: 9px;
+    font-weight: 600;
+    color: #8b7355;
+    white-space: nowrap;
+}
+
+.fys-ai-toggle.active .fys-ai-spark {
+    color: #b87314;
+}
+
+.fys-ai-toggle.active .fys-ai-hint {
+    text-decoration: none;
+    color: #8c5006;
+    opacity: 1;
+}
+
+.fys-ai-toggle.no-key .fys-switch-track {
+    opacity: 0.65;
 }
 
 .fys-footer {

@@ -13,6 +13,16 @@
     const HAS_LETTER_OR_NOTE_RE = /[\p{L}♪♫♬]/u;
     const STANDALONE_NOTE_TOKEN_RE = /(?:^|\s)[♪♫♬]+(?=\s|$)/g;
     const STANDALONE_PAREN_SOUND_RE = /^(?:\([^)\n]{1,35}\)|（[^）\n]{1,35}）)$/;
+    const SPEAKER_ARROW_RE = /(?:^|\s)>>+(?=\s|$)/g;
+
+    /**
+     * Removes YouTube broadcast speaker-change chevrons (">>", ">> >>") from display text
+     * while collapsing redundant whitespace.
+     */
+    function stripSpeakerArrows(str) {
+        if (!str || str.indexOf('>>') === -1) return str || '';
+        return str.replace(SPEAKER_ARROW_RE, ' ').replace(/\s+/g, ' ').trim();
+    }
 
     /**
      * Removes non-speech sound/SDH tags like [Music], [Laughing], [Applause], [Müzik],
@@ -180,7 +190,7 @@
      * Extract raw events from YouTube json3, preserving word-level tOffsetMs timings
      * whenever present (typical of ASR tracks) so silence tails and Karaoke sync are exact.
      */
-    function extractRawEventsFromJson3(json3Data, stripSoundTags = true) {
+    function extractRawEventsFromJson3(json3Data, stripSoundTags = true, keepSpeakerArrows = false) {
         const rawEvents = [];
         for (const ev of (json3Data && json3Data.events) || []) {
             if (!ev.segs || ev.segs.length === 0) continue;
@@ -244,6 +254,10 @@
                     } else {
                         cur.endMs = Math.max(cur.startMs + 80, eventEndMs);
                     }
+                    if (!keepSpeakerArrows) {
+                        cur.text = stripSpeakerArrows(cur.text);
+                        if (!cur.text) continue;
+                    }
                     if (stripSoundTags) {
                         cur.text = stripSoundEffectTags(cur.text, subPieces.length === 1);
                         if (!cur.text) continue;
@@ -252,6 +266,9 @@
                 }
             } else {
                 let text = normalizeSubtitleText(ev.segs.map(s => s.utf8 || '').join(''));
+                if (!keepSpeakerArrows) {
+                    text = stripSpeakerArrows(text);
+                }
                 if (stripSoundTags) {
                     text = stripSoundEffectTags(text, true);
                 }
@@ -452,7 +469,8 @@
         if (!sourceJson3 || !Array.isArray(sourceJson3.events) || sourceJson3.events.length === 0) {
             return null;
         }
-        const raw = extractRawEventsFromJson3(sourceJson3, stripSoundTags);
+        // Keep ">>" speaker-change markers on the source track so speaker turns delimit utterances cleanly
+        const raw = extractRawEventsFromJson3(sourceJson3, stripSoundTags, true);
         const srcChunks = repairChunkBoundaries(raw);
         const srcTokens = buildTimedTokens(srcChunks, sourceProfile, { hasSourceTimeline: false });
         if (srcTokens.length === 0) return null;
@@ -557,12 +575,18 @@
                 const plausibleDur = Math.max(1200, Math.round(cur.text.length * (isCjk ? 175 : 62) + 420));
                 if (cur.endMs > startU.endMs + 400 && (cur.endMs - cur.startMs) > plausibleDur) {
                     const nextU = startUIdx + 1 < utterances.length ? utterances[startUIdx + 1] : null;
-                    // Only clip when a later distinct utterance starts inside cur's bloated tail
-                    // or real silence follows startU.
-                    const bleedsIntoNextUtt = nextU && nextU.startMs > cur.startMs + 500 && cur.endMs > nextU.startMs + 250;
-                    const silentAfterStartU = nextU ? (nextU.startMs - startU.endMs >= 350) : true;
+                    // Clip when a later distinct utterance starts inside cur's bloated tail
+                    // AND the next translated chunk actually belongs to that next utterance
+                    // (never clip when cur itself translates nextU and next starts much later!),
+                    // or when real silence follows startU.
+                    const nextOwnsNextU = Boolean(next && nextU && next.startMs < nextU.endMs - 200);
+                    const bleedsIntoNextUtt = nextOwnsNextU && nextU.startMs > cur.startMs + 280 && cur.endMs > nextU.startMs + 250;
+                    const silentAfterStartU = nextU
+                        ? (nextU.startMs - startU.endMs >= 350 && (!next || next.startMs < nextU.endMs - 200))
+                        : true;
                     if (bleedsIntoNextUtt || silentAfterStartU) {
-                        const targetEnd = Math.max(cur.startMs + 950, startU.endMs + 300);
+                        const minHold = Math.min(950, Math.max(580, cur.text.length * (isCjk ? 120 : 42)));
+                        const targetEnd = Math.max(cur.startMs + minHold, startU.endMs + 300);
                         if (targetEnd < cur.endMs) {
                             cur.endMs = targetEnd;
                         }
@@ -585,14 +609,14 @@
             if (uIdx !== -1) {
                 const u = utterances[uIdx];
                 // If prev's tail bled into u.startMs while cur sits later inside u (e.g. SOV deferral),
-                // reclaim the overlap from prev if prev still keeps comfortable duration before u.startMs.
-                if (prev && u.startMs < cur.startMs - 250 && prev.endMs > u.startMs - 20 && u.startMs > prev.startMs + 600) {
-                    const prevDurIfClipped = (u.startMs - 20) - prev.startMs;
-                    const prevNeeded = Math.max(950, prev.text.length * (isCjk ? 125 : 44));
+                // reclaim the bloated overlap from prev down to safeClip while preserving prev's min read time.
+                if (prev && u.startMs < cur.startMs - 250 && prev.endMs > u.startMs - 20 && u.startMs > prev.startMs + 280) {
+                    const prevNeeded = Math.max(620, Math.min(950, Math.round(prev.text.length * (isCjk ? 125 : 44))));
+                    const safeClip = Math.max(u.startMs - 20, prev.startMs + prevNeeded);
                     const curDurNow = cur.endMs - cur.startMs;
                     const curNeeded = Math.max(1100, cur.text.length * targetMsPerChar);
-                    if (prevDurIfClipped >= prevNeeded && (curDurNow < curNeeded || SENTENCE_END_PUNCT_RE.test(prev.text))) {
-                        prev.endMs = u.startMs - 20;
+                    if (safeClip < cur.startMs - 200 && safeClip < prev.endMs && (curDurNow < curNeeded || SENTENCE_END_PUNCT_RE.test(prev.text))) {
+                        prev.endMs = safeClip;
                         minAllowedStart = prev.endMs + 20;
                         gapBefore = cur.startMs - prev.endMs;
                     }
@@ -643,14 +667,16 @@
                 if (remGap >= 180 && (!prevEndedSent || stillCompressed)) {
                     const activeMs = measureCoveredSpeechMs(spans, prev.endMs, cur.startMs);
                     const realSilenceMs = remGap - activeMs;
-                    if (realSilenceMs < 320 && activeMs >= remGap * 0.65) {
+                    const maxAllowSilence = prevEndedSent ? 320 : 650;
+                    const minActiveRatio = prevEndedSent ? 0.65 : 0.45;
+                    if (realSilenceMs < maxAllowSilence && activeMs >= remGap * minActiveRatio) {
                         cur.startMs = prev.endMs + 20;
                     }
                 }
             }
 
             // Step 3: Clamp endMs against confirmed source silence, or gently extend
-            // a truncated tail to the end of its covering utterance if space allows.
+            // a truncated tail up to the end of its covering utterance if space allows.
             const nextLimit = next ? (next.startMs - 20) : Infinity;
             const endUIdx = findUtteranceIndexAt(utterances, Math.max(cur.startMs, cur.endMs - 80));
             if (endUIdx !== -1) {
@@ -670,17 +696,18 @@
                         }
                     }
                 }
+                const targetEndLimit = Math.min(endU.endMs, nextLimit);
                 if (covSpan && cur.endMs > covSpan.endMs + 550) {
                     const silentTail = cur.endMs - covSpan.endMs;
                     const activeInTail = measureCoveredSpeechMs(spans, covSpan.endMs, cur.endMs);
                     if (silentTail > 550 && activeInTail < 120) {
                         cur.endMs = Math.max(cur.startMs + 850, covSpan.endMs + 350);
                     }
-                } else if (endU.endMs > cur.endMs + 180 && endU.endMs <= nextLimit) {
+                } else if (targetEndLimit > cur.endMs + 180) {
                     const curDur = cur.endMs - cur.startMs;
-                    const idealMax = Math.max(1600, cur.text.length * (isCjk ? 185 : 65) + 450);
+                    const idealMax = Math.max(1800, cur.text.length * (isCjk ? 200 : 72) + 550);
                     if (curDur < idealMax) {
-                        cur.endMs = Math.min(endU.endMs, nextLimit, cur.startMs + idealMax);
+                        cur.endMs = Math.min(targetEndLimit, cur.startMs + idealMax);
                     }
                 }
             }
@@ -1064,46 +1091,61 @@
     }
 
     /**
-     * Smooths severe CPS spikes between back-to-back translated cues inside continuous
-     * speech (e.g. a 12 cps cue immediately followed by a 48 cps SOV-compressed cue).
+     * Smooths severe CPS spikes and micro-flashes (<750ms) between back-to-back translated
+     * cues inside continuous speech across two passes so surplus duration cascades cleanly.
      */
     function rebalanceSkewedTranslatedNeighbors(mergedCues, profile) {
         if (!mergedCues || mergedCues.length < 2) return mergedCues;
         const isCjk = profile && profile.wordMode === 'cjk';
         const fastCpsThreshold = isCjk ? 11 : 30;
+        const severeCpsThreshold = isCjk ? 14 : 38;
         const comfortMsPerChar = isCjk ? 145 : 46; // ~21.7 cps Latin
+        const donorFloorMsPerChar = isCjk ? 115 : 35; // <= ~28.5 cps donor ceiling
         const cues = mergedCues.map(c => ({ ...c }));
 
-        for (let i = 0; i < cues.length - 1; i++) {
-            const a = cues[i];
-            const b = cues[i + 1];
-            const gap = b.startMs - a.spokenEndMs;
-            if (gap > 160) continue;
+        for (let pass = 0; pass < 2; pass++) {
+            for (let i = 0; i < cues.length - 1; i++) {
+                const a = cues[i];
+                const b = cues[i + 1];
+                const gap = b.startMs - a.spokenEndMs;
+                if (gap > 160) continue;
 
-            const durA = Math.max(100, a.spokenEndMs - a.startMs);
-            const durB = Math.max(100, b.spokenEndMs - b.startMs);
-            const cpsA = a.plainText.length / (durA / 1000);
-            const cpsB = b.plainText.length / (durB / 1000);
-            const minComfortA = Math.max(1150, a.plainText.length * comfortMsPerChar);
-            const minComfortB = Math.max(1150, b.plainText.length * comfortMsPerChar);
+                const durA = Math.max(100, a.spokenEndMs - a.startMs);
+                const durB = Math.max(100, b.spokenEndMs - b.startMs);
+                const cpsA = a.plainText.length / (durA / 1000);
+                const cpsB = b.plainText.length / (durB / 1000);
+                const minComfortA = Math.max(1050, a.plainText.length * comfortMsPerChar);
+                const minComfortB = Math.max(1050, b.plainText.length * comfortMsPerChar);
+                const minFloorA = Math.max(850, a.plainText.length * donorFloorMsPerChar);
+                const minFloorB = Math.max(850, b.plainText.length * donorFloorMsPerChar);
 
-            if ((cpsB > fastCpsThreshold || durB < 900) && durA > minComfortA + 250) {
-                const needB = Math.max(0, minComfortB - durB);
-                const slackA = durA - minComfortA;
-                const shift = Math.min(needB, slackA, 1400);
-                if (shift >= 120) {
-                    const boundary = Math.round(a.spokenEndMs - shift);
-                    a.spokenEndMs = boundary;
-                    b.startMs = boundary + 20;
-                }
-            } else if ((cpsA > fastCpsThreshold || durA < 900) && durB > minComfortB + 250) {
-                const needA = Math.max(0, minComfortA - durA);
-                const slackB = durB - minComfortB;
-                const shift = Math.min(needA, slackB, 1400);
-                if (shift >= 120) {
-                    const boundary = Math.round(a.spokenEndMs + shift);
-                    a.spokenEndMs = boundary;
-                    b.startMs = boundary + 20;
+                const bSevere = cpsB > severeCpsThreshold || durB < 750;
+                const aSevere = cpsA > severeCpsThreshold || durA < 750;
+
+                if ((cpsB > fastCpsThreshold || durB < 900) && cpsA < cpsB * 0.78) {
+                    const donorMin = bSevere ? minFloorA : minComfortA;
+                    if (durA > donorMin + 150) {
+                        const needB = Math.max(0, minComfortB - durB);
+                        const slackA = durA - donorMin;
+                        const shift = Math.min(needB, slackA, 1400);
+                        if (shift >= 120) {
+                            const boundary = Math.round(a.spokenEndMs - shift);
+                            a.spokenEndMs = boundary;
+                            b.startMs = boundary + 20;
+                        }
+                    }
+                } else if ((cpsA > fastCpsThreshold || durA < 900) && cpsB < cpsA * 0.78) {
+                    const donorMin = aSevere ? minFloorB : minComfortB;
+                    if (durB > donorMin + 150) {
+                        const needA = Math.max(0, minComfortA - durA);
+                        const slackB = durB - donorMin;
+                        const shift = Math.min(needA, slackB, 1400);
+                        if (shift >= 120) {
+                            const boundary = Math.round(a.spokenEndMs + shift);
+                            a.spokenEndMs = boundary;
+                            b.startMs = boundary + 20;
+                        }
+                    }
                 }
             }
         }
