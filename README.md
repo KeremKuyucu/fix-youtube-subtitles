@@ -5,6 +5,9 @@
 Restructures YouTube's fragmented auto-translated captions into clean, readable sentences directly inside the browser.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
   </a>
@@ -32,6 +35,9 @@ Restructures YouTube's fragmented auto-translated captions into clean, readable 
 
 ## Install (Chrome / Edge / Brave)
 
+**Recommended:** Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
+
+**Manual (ZIP):**
 1. Download `Fix-YouTube-Subtitles-v1.0.3.zip` from **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** and extract it.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder.

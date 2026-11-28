@@ -5,6 +5,9 @@
 Réorganise les sous-titres traduits et fragmentés de YouTube en phrases fluides et lisibles directement dans votre navigateur.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=T%C3%A9l%C3%A9chargements&color=7c3aed" alt="Téléchargements" />
   </a>
@@ -31,6 +34,8 @@ Réorganise les sous-titres traduits et fragmentés de YouTube en phrases fluide
 </table>
 
 ## Installation (Chrome / Edge / Brave)
+
+**Recommandé :** Installer directement depuis le **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
 
 1. Téléchargez `Fix-YouTube-Subtitles-v1.0.3.zip` depuis **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** et décompressez-le.
 2. Ouvrez `chrome://extensions` et activez le **Mode développeur**.

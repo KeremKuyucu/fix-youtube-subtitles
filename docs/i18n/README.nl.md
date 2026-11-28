@@ -5,6 +5,9 @@
 Zet gefragmenteerde automatische YouTube-ondertiteling direct in je browser om in vloeiende, goed leesbare zinnen.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
   </a>
@@ -31,6 +34,8 @@ Zet gefragmenteerde automatische YouTube-ondertiteling direct in je browser om i
 </table>
 
 ## Installatie (Chrome / Edge / Brave)
+
+**Aanbevolen:** Direct installeren via de **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
 
 1. Download `Fix-YouTube-Subtitles-v1.0.3.zip` via **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** en pak het bestand uit.
 2. Open `chrome://extensions` en schakel **Ontwikkelaarsmodus** in.

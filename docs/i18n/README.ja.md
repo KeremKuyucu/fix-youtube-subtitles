@@ -5,6 +5,9 @@
 途切れがちな YouTube の自動翻訳字幕を、ブラウザ内だけで自然で読みやすい文章に整えます。
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89&color=7c3aed" alt="ダウンロード" />
   </a>
@@ -31,6 +34,8 @@
 </table>
 
 ## インストール（Chrome / Edge / Brave）
+
+**推奨:** **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** からワンクリックでインストールできます。
 
 1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** から `Fix-YouTube-Subtitles-v1.0.3.zip` をダウンロードして展開します。
 2. `chrome://extensions` を開き、**デベロッパー モード**をオンにします。

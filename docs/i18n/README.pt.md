@@ -5,6 +5,9 @@
 Transforma as legendas traduzidas e fragmentadas do YouTube em frases limpas e legíveis diretamente no seu navegador.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
   </a>
@@ -31,6 +34,8 @@ Transforma as legendas traduzidas e fragmentadas do YouTube em frases limpas e l
 </table>
 
 ## Instalação (Chrome / Edge / Brave)
+
+**Recomendado:** Instale diretamente pela **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
 
 1. Baixe `Fix-YouTube-Subtitles-v1.0.3.zip` em **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** e extraia os arquivos.
 2. Abra `chrome://extensions` e ative o **Modo do desenvolvedor**.

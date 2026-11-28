@@ -5,6 +5,9 @@
 Собирает разорванные автопереведённые субтитры YouTube в цельные и читаемые предложения прямо в браузере.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&color=7c3aed" alt="Загрузки" />
   </a>
@@ -31,6 +34,8 @@
 </table>
 
 ## Установка (Chrome / Edge / Brave)
+
+**Рекомендуется:** Установить напрямую из **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
 
 1. Скачайте `Fix-YouTube-Subtitles-v1.0.3.zip` со страницы **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** и распакуйте архив.
 2. Откройте `chrome://extensions` и включите **Режим разработчика**.

@@ -5,6 +5,9 @@
 直接在浏览器内将 YouTube 零碎的自动翻译字幕重组为连贯、易读的完整句子。
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%E4%B8%8B%E8%BD%BD%E9%87%8F&color=7c3aed" alt="下载量" />
   </a>
@@ -31,6 +34,8 @@
 </table>
 
 ## 安装方法 (Chrome / Edge / Brave)
+
+**推荐：** 直接从 **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** 一键安装。
 
 1. 从 **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** 下载 `Fix-YouTube-Subtitles-v1.0.3.zip` 并解压。
 2. 打开 `chrome://extensions` 并开启右上角 **开发者模式**。

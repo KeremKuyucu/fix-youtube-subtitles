@@ -5,6 +5,9 @@
 यूट्यूब के टूटे हुए ऑटो-अनुवादित सबटाइटल को सीधे आपके ब्राउज़र में साफ़ और पढ़ने योग्य वाक्यों में बदलता है।
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%E0%A4%A1%E0%A4%BE%E0%A4%89%E0%A4%A8%E0%A4%B2%E0%A5%8B%E0%A4%A1&color=7c3aed" alt="डाउनलोड" />
   </a>
@@ -31,6 +34,8 @@
 </table>
 
 ## इंस्टॉलेशन (Chrome / Edge / Brave)
+
+**अनुशंसित:** सीधे **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** से इंस्टॉल करें।
 
 1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** से `Fix-YouTube-Subtitles-v1.0.3.zip` डाउनलोड करके अनज़िप करें।
 2. `chrome://extensions` खोलें और **Developer mode** चालू करें।

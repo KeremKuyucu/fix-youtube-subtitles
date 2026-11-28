@@ -5,6 +5,9 @@
 끊어지는 YouTube 자동 번역 자막을 브라우저 내에서 바로 매끄럽고 읽기 쉬운 문장으로 재구성합니다.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C&color=7c3aed" alt="다운로드" />
   </a>
@@ -31,6 +34,8 @@
 </table>
 
 ## 설치 방법 (Chrome / Edge / Brave)
+
+**권장:** **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** 에서 원클릭으로 설치하세요.
 
 1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)**에서 `Fix-YouTube-Subtitles-v1.0.3.zip` 파일을 다운로드해 압축을 풉니다.
 2. `chrome://extensions`를 열고 **개발자 모드**를 켭니다.

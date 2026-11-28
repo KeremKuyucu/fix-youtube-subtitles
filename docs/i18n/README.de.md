@@ -5,6 +5,9 @@
 Wandelt YouTubes zerstückelte automatisch übersetzte Untertitel direkt im Browser in saubere, flüssig lesbare Sätze um.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
   </a>
@@ -31,6 +34,8 @@ Wandelt YouTubes zerstückelte automatisch übersetzte Untertitel direkt im Brow
 </table>
 
 ## Installation (Chrome / Edge / Brave)
+
+**Empfohlen:** Direkt über den **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** installieren.
 
 1. Lade `Fix-YouTube-Subtitles-v1.0.3.zip` unter **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** herunter und entpacke das Archiv.
 2. Öffne `chrome://extensions` und aktiviere den **Entwicklermodus**.

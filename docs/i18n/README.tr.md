@@ -5,6 +5,9 @@
 YouTube'un parçalanmış otomatik çeviri altyazılarını doğrudan tarayıcı içinde akıcı ve okunaklı cümlelere dönüştürür.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%C4%B0ndirme&color=7c3aed" alt="İndirme" />
   </a>
@@ -31,6 +34,8 @@ YouTube'un parçalanmış otomatik çeviri altyazılarını doğrudan tarayıcı
 </table>
 
 ## Kurulum (Chrome / Edge / Brave)
+
+**Önerilen:** Doğrudan **[Chrome Web Mağazası](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** üzerinden tek tıkla kurun.
 
 1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından `Fix-YouTube-Subtitles-v1.0.3.zip` dosyasını indirip klasöre çıkartın.
 2. `chrome://extensions` adresini açın ve **Geliştirici modu**nu etkinleştirin.

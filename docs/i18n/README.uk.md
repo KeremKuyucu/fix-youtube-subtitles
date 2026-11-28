@@ -5,6 +5,9 @@
 Перетворює розірвані автоперекладені субтитри YouTube на зв’язні та зручні для читання речення просто у браузері.
 
 <p align="left">
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
+    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
+  </a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
     <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%D0%97%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B5%D0%BD%D0%BD%D1%8F&color=7c3aed" alt="Завантаження" />
   </a>
@@ -31,6 +34,8 @@
 </table>
 
 ## Встановлення (Chrome / Edge / Brave)
+
+**Рекомендовано:** Встановити напряму з **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
 
 1. Завантажте `Fix-YouTube-Subtitles-v1.0.3.zip` зі сторінки **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** і розпакуйте архів.
 2. Відкрийте `chrome://extensions` та увімкніть **Режим розробника**.
