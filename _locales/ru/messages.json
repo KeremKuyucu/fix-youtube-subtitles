@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "Fix YouTube Subtitles – Чёткие субтитры"
+    "message": "Fix YouTube Subtitles (Исправление субтитров)"
   },
   "extDesc": {
     "message": "Преобразует автоперевод субтитров YouTube в чёткие, читаемые предложения с учётом языка прямо в браузере."

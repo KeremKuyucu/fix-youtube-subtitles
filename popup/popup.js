@@ -16,6 +16,7 @@
     const GEMINI_ORIGIN_PERM = { origins: ['https://generativelanguage.googleapis.com/*'] };
     const TEXT_COLOR_PRESETS = ['#FFFFFF', '#FFE066', '#7CE8FF', '#A3F7B5', '#FF9BB3', '#FFB36B', '#CBD5E1'];
     const BG_COLOR_PRESETS = ['transparent', '#0A0A0A', '#1E2433', '#261C15', '#132A1E', '#2E1422', '#F6F3EB'];
+    const BORDER_COLOR_PRESETS = ['transparent', '#FFFFFF', '#FF3B4E', '#FFE066', '#38BDF8', '#4ADE80', '#A855F7'];
     const DUAL_SCALE_OPTIONS = [75, 85, 100];
 
     const DEFAULT_PRIMARY_LANG = detectBrowserLanguageCode();
@@ -26,6 +27,7 @@
         subtitleColor: '#FFFFFF',
         subtitleBgColor: '#0A0A0A',
         subtitleBgOpacity: 80,
+        subtitleBorderColor: 'transparent',
         dualEnabled: false,
         dualLang: getDefaultSecondaryLang(DEFAULT_PRIMARY_LANG),
         dualOrder: 'primary-top',
@@ -103,6 +105,12 @@
         const s = String(raw || '').trim().toLowerCase();
         if (s === 'transparent' || s === 'none') return 'transparent';
         return normalizeHexColor(raw, DEFAULTS.subtitleBgColor);
+    }
+
+    function normalizeBorderColor(raw) {
+        const s = String(raw || '').trim().toLowerCase();
+        if (!s || s === 'transparent' || s === 'none') return 'transparent';
+        return normalizeHexColor(raw, DEFAULTS.subtitleBorderColor);
     }
 
     function normalizeOpacity(raw) {
@@ -187,6 +195,8 @@
         let rawHex = state.subtitleColor;
         if (target === 'bg') {
             rawHex = state.subtitleBgColor === 'transparent' ? '#0A0A0A' : state.subtitleBgColor;
+        } else if (target === 'border') {
+            rawHex = state.subtitleBorderColor === 'transparent' ? '#FF3B4E' : state.subtitleBorderColor;
         } else if (target === 'dual-secondary') {
             rawHex = state.dualSecondaryColor;
         }
@@ -201,6 +211,8 @@
         let patch;
         if (colorDrawerTarget === 'bg') {
             patch = { subtitleBgColor: hex, subtitleBgOpacity: state.subtitleBgOpacity };
+        } else if (colorDrawerTarget === 'border') {
+            patch = { subtitleBorderColor: hex };
         } else if (colorDrawerTarget === 'dual-secondary') {
             patch = { dualSecondaryColor: hex };
         } else {
@@ -303,6 +315,39 @@
         document.getElementById('popCpAlphaThumb').style.left = `${shownOp}%`;
         document.getElementById('popAppearanceResetBtn').title = ui.colorResetTitle;
 
+        // Subtitle Border & Inward Glow row
+        document.getElementById('popBorderColorLabel').textContent = ui.borderColorTitle;
+        const borderWrap = document.getElementById('popBorderSwatches');
+        borderWrap.textContent = '';
+        const curBorder = normalizeBorderColor(state.subtitleBorderColor);
+        const borderIsPreset = BORDER_COLOR_PRESETS.includes(curBorder);
+
+        for (const val of BORDER_COLOR_PRESETS) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isOff = val === 'transparent';
+            const isActive = curBorder === val;
+            btn.className = `color-swatch${isOff ? ' is-transparent' : ''}${isActive ? ' active' : ''}`;
+            if (!isOff) btn.style.background = val;
+            btn.title = isOff ? ui.colorNoBorderTitle : val;
+            btn.setAttribute('aria-label', `${ui.borderColorTitle}: ${isOff ? ui.colorNoBorderTitle : val}`);
+            btn.addEventListener('click', () => {
+                savePatch({ subtitleBorderColor: val });
+                if (colorDrawerTarget === 'border') syncHsvFromTarget('border');
+                render();
+            });
+            borderWrap.appendChild(btn);
+        }
+
+        const borderCustomBtn = document.getElementById('popBorderCustomBtn');
+        const borderCustomDot = document.getElementById('popBorderCustomDot');
+        borderCustomBtn.title = ui.colorCustomTitle;
+        borderCustomBtn.setAttribute('aria-label', `${ui.borderColorTitle} — ${ui.colorCustomTitle}`);
+        borderCustomBtn.setAttribute('aria-expanded', String(colorDrawerTarget === 'border'));
+        borderCustomBtn.classList.toggle('open', colorDrawerTarget === 'border');
+        borderCustomBtn.classList.toggle('active', !borderIsPreset);
+        borderCustomDot.style.background = !borderIsPreset ? curBorder : '#FAF8F3';
+
         const colorCard = document.getElementById('popColorCard');
         const drawer = document.getElementById('popColorDrawer');
         const isOpen = Boolean(colorDrawerTarget) && (activeTab === 'appearance' || activeTab === 'dual');
@@ -313,6 +358,7 @@
         const isBg = colorDrawerTarget === 'bg';
         let drawerTitle = ui.textColorTitle;
         if (isBg) drawerTitle = ui.bgColorTitle;
+        else if (colorDrawerTarget === 'border') drawerTitle = ui.borderColorTitle;
         else if (colorDrawerTarget === 'dual-primary') drawerTitle = `${meta.short} · ${ui.dualPrimaryColorLabel}`;
         else if (colorDrawerTarget === 'dual-secondary') drawerTitle = `${secMeta.short} · ${ui.dualSecondaryColorLabel}`;
         document.getElementById('popColorDrawerTitle').textContent = drawerTitle;
@@ -458,6 +504,7 @@
         const curSecColor = normalizeHexColor(state.dualSecondaryColor, DEFAULTS.dualSecondaryColor);
         const curBgColor = normalizeBgColor(state.subtitleBgColor);
         const curBgOp = normalizeOpacity(state.subtitleBgOpacity);
+        const curBorderColor = normalizeBorderColor(state.subtitleBorderColor);
         const resolvedBg = hexToRgba(curBgColor, curBgOp);
         const basePreviewPx = computePreviewFontPx(state.fontSize);
 
@@ -466,6 +513,14 @@
         subLine.style.setProperty('--fys-sub-secondary-color', curSecColor);
         subLine.style.color = curTextColor;
         subLine.style.background = resolvedBg;
+        if (curBorderColor !== 'transparent') {
+            const { r, g, b } = hexToRgb(curBorderColor);
+            subLine.style.border = `1px solid rgba(${r}, ${g}, ${b}, 0.28)`;
+            subLine.style.boxShadow = `inset 0 0 8px rgba(${r}, ${g}, ${b}, 0.11)`;
+        } else {
+            subLine.style.border = 'none';
+            subLine.style.boxShadow = 'none';
+        }
         subLine.classList.toggle('fys-light-bg', curBgColor !== 'transparent' && curBgOp >= 55 && isLightHex(curBgColor));
         subLine.classList.toggle('is-dual', isDualOn);
         subLine.textContent = '';
@@ -874,7 +929,8 @@
             savePatch({
                 subtitleColor: DEFAULTS.subtitleColor,
                 subtitleBgColor: DEFAULTS.subtitleBgColor,
-                subtitleBgOpacity: DEFAULTS.subtitleBgOpacity
+                subtitleBgOpacity: DEFAULTS.subtitleBgOpacity,
+                subtitleBorderColor: DEFAULTS.subtitleBorderColor
             });
             if (colorDrawerTarget) syncHsvFromTarget(colorDrawerTarget);
             render();
@@ -936,6 +992,7 @@
 
         document.getElementById('popTextCustomBtn').addEventListener('click', () => toggleColorDrawer('text'));
         document.getElementById('popBgCustomBtn').addEventListener('click', () => toggleColorDrawer('bg'));
+        document.getElementById('popBorderCustomBtn').addEventListener('click', () => toggleColorDrawer('border'));
         document.getElementById('popDualPrimaryCustomBtn').addEventListener('click', () => toggleColorDrawer('dual-primary'));
         document.getElementById('popDualSecondaryCustomBtn').addEventListener('click', () => toggleColorDrawer('dual-secondary'));
         document.getElementById('popColorCloseBtn').addEventListener('click', () => {
@@ -946,6 +1003,9 @@
             if (colorDrawerTarget === 'bg') {
                 savePatch({ subtitleBgColor: DEFAULTS.subtitleBgColor, subtitleBgOpacity: DEFAULTS.subtitleBgOpacity });
                 syncHsvFromTarget('bg');
+            } else if (colorDrawerTarget === 'border') {
+                savePatch({ subtitleBorderColor: DEFAULTS.subtitleBorderColor });
+                syncHsvFromTarget('border');
             } else if (colorDrawerTarget === 'dual-secondary') {
                 savePatch({ dualSecondaryColor: DEFAULTS.dualSecondaryColor });
                 syncHsvFromTarget('dual-secondary');
@@ -1021,6 +1081,9 @@
                 const nextOp = state.subtitleBgOpacity === 0 ? DEFAULTS.subtitleBgOpacity : state.subtitleBgOpacity;
                 savePatch({ subtitleBgColor: norm, subtitleBgOpacity: nextOp });
                 syncHsvFromTarget('bg');
+            } else if (colorDrawerTarget === 'border') {
+                savePatch({ subtitleBorderColor: norm });
+                syncHsvFromTarget('border');
             } else if (colorDrawerTarget === 'dual-secondary') {
                 savePatch({ dualSecondaryColor: norm });
                 syncHsvFromTarget('dual-secondary');
@@ -1270,6 +1333,7 @@
             state.subtitleColor = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
             state.subtitleBgColor = normalizeBgColor(state.subtitleBgColor);
             state.subtitleBgOpacity = normalizeOpacity(state.subtitleBgOpacity);
+            state.subtitleBorderColor = normalizeBorderColor(state.subtitleBorderColor);
             state.dualEnabled = Boolean(state.dualEnabled);
             state.dualLang = normalizeDualLang(state.dualLang, state.targetLang);
             state.dualOrder = normalizeDualOrder(state.dualOrder);
