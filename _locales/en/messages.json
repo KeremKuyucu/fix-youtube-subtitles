@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Fix YouTube Subtitles"
+  },
+  "extDesc": {
+    "message": "Restructures YouTube's auto-translated captions into clean, readable, language-aware subtitles purely inside your browser."
+  }
+}

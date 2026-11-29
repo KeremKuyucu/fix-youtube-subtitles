@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Fix YouTube Subtitles – Saubere Untertitel"
+  },
+  "extDesc": {
+    "message": "Strukturiert automatisch übersetzte YouTube-Untertitel direkt im Browser in saubere, gut lesbare Sätze um."
+  }
+}

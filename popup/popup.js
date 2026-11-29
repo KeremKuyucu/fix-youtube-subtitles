@@ -5,6 +5,7 @@
     const {
         POPULAR_LANGUAGES,
         detectBrowserLanguageCode,
+        getDefaultSecondaryLang,
         getLanguageMeta,
         getBrowserUiStrings,
         getPreviewData
@@ -13,11 +14,23 @@
     const MAX_BACKUP_KEYS = 5;
     const YOUTUBE_ORIGIN_PERM = { origins: ['https://www.youtube.com/*'] };
     const GEMINI_ORIGIN_PERM = { origins: ['https://generativelanguage.googleapis.com/*'] };
+    const TEXT_COLOR_PRESETS = ['#FFFFFF', '#FFE066', '#7CE8FF', '#A3F7B5', '#FF9BB3', '#FFB36B', '#CBD5E1'];
+    const BG_COLOR_PRESETS = ['transparent', '#0A0A0A', '#1E2433', '#261C15', '#132A1E', '#2E1422', '#F6F3EB'];
+    const DUAL_SCALE_OPTIONS = [75, 85, 100];
 
+    const DEFAULT_PRIMARY_LANG = detectBrowserLanguageCode();
     const DEFAULTS = {
-        targetLang: detectBrowserLanguageCode(),
+        targetLang: DEFAULT_PRIMARY_LANG,
         subtitleMode: 'plain',
         fontSize: 24,
+        subtitleColor: '#FFFFFF',
+        subtitleBgColor: '#0A0A0A',
+        subtitleBgOpacity: 80,
+        dualEnabled: false,
+        dualLang: getDefaultSecondaryLang(DEFAULT_PRIMARY_LANG),
+        dualOrder: 'primary-top',
+        dualSecondaryColor: '#FFE066',
+        dualSecondaryScale: 85,
         stripSoundTags: true,
         aiTranslateEnabled: false,
         geminiApiKey: '',
@@ -30,8 +43,12 @@
     let activeTabId = null;
     let tabStatus = null;
     let hasYoutubePermission = true;
+    let activeTab = 'general'; // 'general' | 'dual' | 'appearance' | 'ai'
     let langDrawerOpen = false;
     let aiDrawerOpen = false;
+    let colorDrawerTarget = null; // null | 'text' | 'bg' | 'dual-primary' | 'dual-secondary'
+    let cpHsv = { h: 0, s: 0, v: 1 };
+    let lastLiveSaveAt = 0;
     let aiTesting = false;
     let aiBackupTesting = false;
     let aiFeedback = { text: '', kind: '' };
@@ -73,29 +90,344 @@
         render();
     }
 
+    function normalizeHexColor(raw, fallback) {
+        const s = String(raw || '').trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toUpperCase();
+        if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+            return ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase();
+        }
+        return fallback;
+    }
+
+    function normalizeBgColor(raw) {
+        const s = String(raw || '').trim().toLowerCase();
+        if (s === 'transparent' || s === 'none') return 'transparent';
+        return normalizeHexColor(raw, DEFAULTS.subtitleBgColor);
+    }
+
+    function normalizeOpacity(raw) {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) return DEFAULTS.subtitleBgOpacity;
+        return Math.min(100, Math.max(0, Math.round(n)));
+    }
+
+    function normalizeDualLang(raw, primaryCode) {
+        const valid = POPULAR_LANGUAGES.some((l) => l.code === raw);
+        if (!valid || raw === primaryCode) return getDefaultSecondaryLang(primaryCode);
+        return raw;
+    }
+
+    function normalizeDualOrder(raw) {
+        return raw === 'secondary-top' ? 'secondary-top' : 'primary-top';
+    }
+
+    function normalizeDualScale(raw) {
+        const n = Number(raw);
+        return DUAL_SCALE_OPTIONS.includes(n) ? n : DEFAULTS.dualSecondaryScale;
+    }
+
+    function hexToRgb(hex) {
+        const clean = normalizeHexColor(hex, '#FFFFFF');
+        return {
+            r: parseInt(clean.slice(1, 3), 16),
+            g: parseInt(clean.slice(3, 5), 16),
+            b: parseInt(clean.slice(5, 7), 16)
+        };
+    }
+
+    function hexToRgba(hex, opacityPct) {
+        if (hex === 'transparent' || opacityPct <= 0) return 'transparent';
+        const { r, g, b } = hexToRgb(hex);
+        const a = Math.round(Math.min(100, Math.max(0, opacityPct))) / 100;
+        return `rgba(${r}, ${g}, ${b}, ${a})`;
+    }
+
+    function isLightHex(hex) {
+        if (!hex || hex === 'transparent') return false;
+        const { r, g, b } = hexToRgb(hex);
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 168;
+    }
+
+    function rgbToHsv(r, g, b) {
+        const rn = r / 255;
+        const gn = g / 255;
+        const bn = b / 255;
+        const max = Math.max(rn, gn, bn);
+        const min = Math.min(rn, gn, bn);
+        const d = max - min;
+        let h = 0;
+        if (d > 0) {
+            if (max === rn) h = ((gn - bn) / d) % 6;
+            else if (max === gn) h = (bn - rn) / d + 2;
+            else h = (rn - gn) / d + 4;
+            h = Math.round(h * 60);
+            if (h < 0) h += 360;
+        }
+        const s = max === 0 ? 0 : d / max;
+        return { h, s, v: max };
+    }
+
+    function hsvToHex(h, s, v) {
+        const c = v * s;
+        const hh = ((h % 360) + 360) % 360 / 60;
+        const x = c * (1 - Math.abs((hh % 2) - 1));
+        let r = 0, g = 0, b = 0;
+        if (hh < 1) { r = c; g = x; }
+        else if (hh < 2) { r = x; g = c; }
+        else if (hh < 3) { g = c; b = x; }
+        else if (hh < 4) { g = x; b = c; }
+        else if (hh < 5) { r = x; b = c; }
+        else { r = c; b = x; }
+        const m = v - c;
+        const toHex = (n) => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+        return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+    }
+
+    function syncHsvFromTarget(target) {
+        let rawHex = state.subtitleColor;
+        if (target === 'bg') {
+            rawHex = state.subtitleBgColor === 'transparent' ? '#0A0A0A' : state.subtitleBgColor;
+        } else if (target === 'dual-secondary') {
+            rawHex = state.dualSecondaryColor;
+        }
+        const { r, g, b } = hexToRgb(rawHex);
+        const next = rgbToHsv(r, g, b);
+        if (next.s === 0) next.h = cpHsv.h;
+        cpHsv = next;
+    }
+
+    function applyCustomColorLive(forcePersist) {
+        const hex = hsvToHex(cpHsv.h, cpHsv.s, cpHsv.v);
+        let patch;
+        if (colorDrawerTarget === 'bg') {
+            patch = { subtitleBgColor: hex, subtitleBgOpacity: state.subtitleBgOpacity };
+        } else if (colorDrawerTarget === 'dual-secondary') {
+            patch = { dualSecondaryColor: hex };
+        } else {
+            patch = { subtitleColor: hex };
+        }
+        Object.assign(state, patch);
+        const now = Date.now();
+        if (forcePersist || now - lastLiveSaveAt >= 65) {
+            lastLiveSaveAt = now;
+            compat.storageSet(patch);
+        }
+        render();
+    }
+
+    function renderTextSwatchRow(container, activeHex, labelText, drawerKey, onSelect) {
+        container.textContent = '';
+        for (const hex of TEXT_COLOR_PRESETS) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `color-swatch${activeHex === hex ? ' active' : ''}`;
+            btn.style.background = hex;
+            btn.title = hex;
+            btn.setAttribute('aria-label', `${labelText}: ${hex}`);
+            btn.addEventListener('click', () => {
+                onSelect(hex);
+                if (colorDrawerTarget === drawerKey) syncHsvFromTarget(drawerKey);
+                render();
+            });
+            container.appendChild(btn);
+        }
+    }
+
+    function renderColorSection(ui, meta, secMeta) {
+        document.getElementById('popTextColorLabel').textContent = ui.textColorTitle;
+        document.getElementById('popBgColorLabel').textContent = ui.bgColorTitle;
+
+        const curText = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
+        const textIsPreset = TEXT_COLOR_PRESETS.includes(curText);
+        renderTextSwatchRow(
+            document.getElementById('popTextSwatches'),
+            curText,
+            ui.textColorTitle,
+            'text',
+            (hex) => savePatch({ subtitleColor: hex })
+        );
+
+        const textCustomBtn = document.getElementById('popTextCustomBtn');
+        const textCustomDot = document.getElementById('popTextCustomDot');
+        textCustomBtn.title = ui.colorCustomTitle;
+        textCustomBtn.setAttribute('aria-label', `${ui.textColorTitle} — ${ui.colorCustomTitle}`);
+        textCustomBtn.setAttribute('aria-expanded', String(colorDrawerTarget === 'text'));
+        textCustomBtn.classList.toggle('open', colorDrawerTarget === 'text');
+        textCustomBtn.classList.toggle('active', !textIsPreset);
+        textCustomDot.style.background = !textIsPreset ? curText : '#FAF8F3';
+
+        const bgWrap = document.getElementById('popBgSwatches');
+        bgWrap.textContent = '';
+        const curBg = normalizeBgColor(state.subtitleBgColor);
+        const curOp = normalizeOpacity(state.subtitleBgOpacity);
+        const effectiveTransparent = curBg === 'transparent' || curOp === 0;
+        const bgIsPreset = effectiveTransparent || BG_COLOR_PRESETS.includes(curBg);
+
+        for (const val of BG_COLOR_PRESETS) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isTrans = val === 'transparent';
+            const isActive = isTrans ? effectiveTransparent : (!effectiveTransparent && curBg === val);
+            btn.className = `color-swatch${isTrans ? ' is-transparent' : ''}${isActive ? ' active' : ''}`;
+            if (!isTrans) btn.style.background = val;
+            btn.title = isTrans ? ui.colorTransparentTitle : val;
+            btn.setAttribute('aria-label', `${ui.bgColorTitle}: ${isTrans ? ui.colorTransparentTitle : val}`);
+            btn.addEventListener('click', () => {
+                if (isTrans) {
+                    savePatch({ subtitleBgColor: 'transparent' });
+                } else {
+                    const nextOp = state.subtitleBgOpacity === 0 ? DEFAULTS.subtitleBgOpacity : state.subtitleBgOpacity;
+                    savePatch({ subtitleBgColor: val, subtitleBgOpacity: nextOp });
+                }
+                if (colorDrawerTarget === 'bg') syncHsvFromTarget('bg');
+                render();
+            });
+            bgWrap.appendChild(btn);
+        }
+
+        const bgCustomBtn = document.getElementById('popBgCustomBtn');
+        const bgCustomDot = document.getElementById('popBgCustomDot');
+        bgCustomBtn.title = ui.colorCustomTitle;
+        bgCustomBtn.setAttribute('aria-label', `${ui.bgColorTitle} — ${ui.colorCustomTitle}`);
+        bgCustomBtn.setAttribute('aria-expanded', String(colorDrawerTarget === 'bg'));
+        bgCustomBtn.classList.toggle('open', colorDrawerTarget === 'bg');
+        bgCustomBtn.classList.toggle('active', !bgIsPreset);
+        bgCustomDot.style.background = !bgIsPreset ? curBg : '#FAF8F3';
+
+        // Always keep inline Opacity bar & Appearance Reset updated on Appearance tab
+        const shownOp = curBg === 'transparent' ? 0 : curOp;
+        const opacityPreviewHex = curBg === 'transparent' ? '#0A0A0A' : curBg;
+        document.getElementById('popCpOpacityLabel').textContent = ui.colorOpacityLabel;
+        document.getElementById('popCpOpacityVal').textContent = `${shownOp}%`;
+        document.getElementById('popCpAlphaFill').style.background = `linear-gradient(to right, rgba(0, 0, 0, 0) 0%, ${opacityPreviewHex} 100%)`;
+        document.getElementById('popCpAlphaThumb').style.left = `${shownOp}%`;
+        document.getElementById('popAppearanceResetBtn').title = ui.colorResetTitle;
+
+        const colorCard = document.getElementById('popColorCard');
+        const drawer = document.getElementById('popColorDrawer');
+        const isOpen = Boolean(colorDrawerTarget) && (activeTab === 'appearance' || activeTab === 'dual');
+        colorCard.classList.toggle('drawer-open', isOpen && activeTab === 'appearance');
+        drawer.hidden = !isOpen;
+        if (!isOpen) return;
+
+        const isBg = colorDrawerTarget === 'bg';
+        let drawerTitle = ui.textColorTitle;
+        if (isBg) drawerTitle = ui.bgColorTitle;
+        else if (colorDrawerTarget === 'dual-primary') drawerTitle = `${meta.short} · ${ui.dualPrimaryColorLabel}`;
+        else if (colorDrawerTarget === 'dual-secondary') drawerTitle = `${secMeta.short} · ${ui.dualSecondaryColorLabel}`;
+        document.getElementById('popColorDrawerTitle').textContent = drawerTitle;
+        document.getElementById('popColorResetBtn').title = ui.colorResetTitle;
+
+        const svPad = document.getElementById('popCpSvPad');
+        const svCursor = document.getElementById('popCpSvCursor');
+        const hueThumb = document.getElementById('popCpHueThumb');
+        svPad.style.background = `hsl(${cpHsv.h}, 100%, 50%)`;
+        svCursor.style.left = `${(cpHsv.s * 100).toFixed(1)}%`;
+        svCursor.style.top = `${((1 - cpHsv.v) * 100).toFixed(1)}%`;
+        hueThumb.style.left = `${((cpHsv.h / 360) * 100).toFixed(1)}%`;
+
+        const currentHex = hsvToHex(cpHsv.h, cpHsv.s, cpHsv.v);
+        const chipBg = isBg ? hexToRgba(curBg === 'transparent' ? currentHex : curBg, curBg === 'transparent' ? 0 : curOp) : currentHex;
+        document.getElementById('popCpPreviewChip').style.setProperty('--cp-chip-bg', chipBg);
+
+        const hexInput = document.getElementById('popCpHexInput');
+        if (document.activeElement !== hexInput) {
+            hexInput.value = currentHex;
+        }
+    }
+
+    function renderDualSection(ui, meta, secMeta) {
+        const isDualOn = Boolean(state.dualEnabled);
+        const dualToggle = document.getElementById('popDualToggle');
+        dualToggle.classList.toggle('active', isDualOn);
+        dualToggle.setAttribute('aria-checked', String(isDualOn));
+        document.getElementById('popDualTitle').textContent = ui.dualTitle;
+        document.getElementById('popDualPairBadge').textContent = `${meta.short} + ${secMeta.short}`;
+        document.getElementById('popDualOptionsWrap').classList.toggle('is-off', !isDualOn);
+
+        document.getElementById('popDualLangLabel').textContent = ui.dualLangLabel;
+        const langSelect = document.getElementById('popDualLangSelect');
+        const desiredSig = `${state.targetLang}:${secMeta.code}`;
+        if (langSelect.dataset.sig !== desiredSig) {
+            langSelect.textContent = '';
+            for (const lang of POPULAR_LANGUAGES) {
+                if (lang.code === state.targetLang) continue;
+                const opt = document.createElement('option');
+                opt.value = lang.code;
+                opt.textContent = `${lang.short} · ${lang.name}`;
+                langSelect.appendChild(opt);
+            }
+            langSelect.dataset.sig = desiredSig;
+        }
+        langSelect.value = secMeta.code;
+
+        document.getElementById('popDualOrderLabel').textContent = ui.dualOrderLabel;
+        const curOrder = normalizeDualOrder(state.dualOrder);
+        const btnPrimaryTop = document.getElementById('popDualOrderPrimaryTop');
+        const btnSecondaryTop = document.getElementById('popDualOrderSecondaryTop');
+        btnPrimaryTop.textContent = `${meta.short} ↑ · ${secMeta.short} ↓`;
+        btnSecondaryTop.textContent = `${secMeta.short} ↑ · ${meta.short} ↓`;
+        btnPrimaryTop.classList.toggle('active', curOrder === 'primary-top');
+        btnSecondaryTop.classList.toggle('active', curOrder === 'secondary-top');
+
+        const curPrimaryColor = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
+        const primaryIsPreset = TEXT_COLOR_PRESETS.includes(curPrimaryColor);
+        document.getElementById('popDualPrimaryTag').textContent = meta.short;
+        document.getElementById('popDualPrimaryColorLabel').textContent = ui.dualPrimaryColorLabel;
+        renderTextSwatchRow(
+            document.getElementById('popDualPrimarySwatches'),
+            curPrimaryColor,
+            `${meta.short} ${ui.dualPrimaryColorLabel}`,
+            'dual-primary',
+            (hex) => savePatch({ subtitleColor: hex })
+        );
+        const primaryCustomBtn = document.getElementById('popDualPrimaryCustomBtn');
+        const primaryCustomDot = document.getElementById('popDualPrimaryCustomDot');
+        primaryCustomBtn.title = ui.colorCustomTitle;
+        primaryCustomBtn.setAttribute('aria-label', `${meta.short} ${ui.dualPrimaryColorLabel} — ${ui.colorCustomTitle}`);
+        primaryCustomBtn.setAttribute('aria-expanded', String(colorDrawerTarget === 'dual-primary'));
+        primaryCustomBtn.classList.toggle('open', colorDrawerTarget === 'dual-primary');
+        primaryCustomBtn.classList.toggle('active', !primaryIsPreset);
+        primaryCustomDot.style.background = !primaryIsPreset ? curPrimaryColor : '#FAF8F3';
+
+        const curSecColor = normalizeHexColor(state.dualSecondaryColor, DEFAULTS.dualSecondaryColor);
+        const secIsPreset = TEXT_COLOR_PRESETS.includes(curSecColor);
+        document.getElementById('popDualSecondaryTag').textContent = secMeta.short;
+        document.getElementById('popDualSecondaryColorLabel').textContent = ui.dualSecondaryColorLabel;
+        renderTextSwatchRow(
+            document.getElementById('popDualSecondarySwatches'),
+            curSecColor,
+            `${secMeta.short} ${ui.dualSecondaryColorLabel}`,
+            'dual-secondary',
+            (hex) => savePatch({ dualSecondaryColor: hex })
+        );
+        const secCustomBtn = document.getElementById('popDualSecondaryCustomBtn');
+        const secCustomDot = document.getElementById('popDualSecondaryCustomDot');
+        secCustomBtn.title = ui.colorCustomTitle;
+        secCustomBtn.setAttribute('aria-label', `${secMeta.short} ${ui.dualSecondaryColorLabel} — ${ui.colorCustomTitle}`);
+        secCustomBtn.setAttribute('aria-expanded', String(colorDrawerTarget === 'dual-secondary'));
+        secCustomBtn.classList.toggle('open', colorDrawerTarget === 'dual-secondary');
+        secCustomBtn.classList.toggle('active', !secIsPreset);
+        secCustomDot.style.background = !secIsPreset ? curSecColor : '#FAF8F3';
+
+        const curScale = normalizeDualScale(state.dualSecondaryScale);
+        document.getElementById('popDualSecondarySizeLabel').textContent = ui.dualSecondarySizeLabel;
+        for (const btn of document.querySelectorAll('.dual-scale-btn')) {
+            btn.classList.toggle('active', Number(btn.dataset.dualScale) === curScale);
+        }
+        document.getElementById('popDualResetBtn').title = ui.colorResetTitle;
+    }
+
     /**
      * Maps overlay subtitle font size (14px..56px) proportionally into
      * the compact preview monitor (11.5px..19.5px) so size steps stay readable.
      */
     function computePreviewFontPx(fontSize) {
         const clamped = Math.min(56, Math.max(14, Number(fontSize) || 24));
-        return (11 + ((clamped - 14) / 42) * 9.5).toFixed(1);
+        return Number((11 + ((clamped - 14) / 42) * 9.5).toFixed(1));
     }
 
-    function renderPreview(ui, meta) {
-        const preview = getPreviewData(state.targetLang);
-        const styleName = state.subtitleMode === 'karaoke' ? ui.modeKaraoke : ui.modePlain;
-        const aiReady = Boolean(state.aiTranslateEnabled && state.geminiApiKey && state.geminiApiKey.trim());
-
-        document.getElementById('previewLabel').textContent = preview.label;
-        document.getElementById('previewMeta').textContent = `${meta.short} · ${styleName} · ${state.fontSize}px${aiReady ? ' · AI' : ''}`;
-
-        const subLine = document.getElementById('previewSubLine');
-        subLine.dir = preview.dir || 'ltr';
-        subLine.style.fontSize = `${computePreviewFontPx(state.fontSize)}px`;
-        subLine.textContent = '';
-
-        const isKaraoke = state.subtitleMode === 'karaoke';
+    function appendPrimaryPreviewWords(targetEl, preview, isKaraoke) {
         preview.words.forEach((word, index) => {
             const span = document.createElement('span');
             span.className = 'preview-word';
@@ -104,21 +436,99 @@
                 else if (index === preview.highlight) span.classList.add('active');
             }
             span.textContent = word;
-            subLine.appendChild(span);
+            targetEl.appendChild(span);
             if (preview.join && index < preview.words.length - 1) {
-                subLine.appendChild(document.createTextNode(preview.join));
+                targetEl.appendChild(document.createTextNode(preview.join));
             }
         });
+    }
+
+    function renderPreview(ui, meta, secMeta) {
+        const preview = getPreviewData(state.targetLang);
+        const styleName = state.subtitleMode === 'karaoke' ? ui.modeKaraoke : ui.modePlain;
+        const aiReady = Boolean(state.aiTranslateEnabled && state.geminiApiKey && state.geminiApiKey.trim());
+        const isDualOn = Boolean(state.dualEnabled);
+
+        document.getElementById('previewLabel').textContent = preview.label;
+        const langPairTag = isDualOn ? `${meta.short}+${secMeta.short}` : meta.short;
+        document.getElementById('previewMeta').textContent = `${langPairTag} · ${styleName} · ${state.fontSize}px${aiReady ? ' · AI' : ''}`;
+
+        const subLine = document.getElementById('previewSubLine');
+        const curTextColor = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
+        const curSecColor = normalizeHexColor(state.dualSecondaryColor, DEFAULTS.dualSecondaryColor);
+        const curBgColor = normalizeBgColor(state.subtitleBgColor);
+        const curBgOp = normalizeOpacity(state.subtitleBgOpacity);
+        const resolvedBg = hexToRgba(curBgColor, curBgOp);
+        const basePreviewPx = computePreviewFontPx(state.fontSize);
+
+        subLine.style.fontSize = `${basePreviewPx}px`;
+        subLine.style.setProperty('--fys-sub-color', curTextColor);
+        subLine.style.setProperty('--fys-sub-secondary-color', curSecColor);
+        subLine.style.color = curTextColor;
+        subLine.style.background = resolvedBg;
+        subLine.classList.toggle('fys-light-bg', curBgColor !== 'transparent' && curBgOp >= 55 && isLightHex(curBgColor));
+        subLine.classList.toggle('is-dual', isDualOn);
+        subLine.textContent = '';
+
+        const isKaraoke = state.subtitleMode === 'karaoke';
+        if (!isDualOn) {
+            subLine.dir = preview.dir || 'ltr';
+            appendPrimaryPreviewWords(subLine, preview, isKaraoke);
+            return;
+        }
+
+        subLine.dir = 'ltr';
+        const secPreview = getPreviewData(secMeta.code);
+        const secScale = normalizeDualScale(state.dualSecondaryScale);
+        const secPx = Math.max(9.5, Number((basePreviewPx * (secScale / 100)).toFixed(1)));
+
+        const primaryRow = document.createElement('div');
+        primaryRow.className = 'preview-dual-line preview-dual-primary';
+        primaryRow.dir = preview.dir || 'ltr';
+        primaryRow.style.color = curTextColor;
+        appendPrimaryPreviewWords(primaryRow, preview, isKaraoke);
+
+        const secondaryRow = document.createElement('div');
+        secondaryRow.className = 'preview-dual-line preview-dual-secondary';
+        secondaryRow.dir = secPreview.dir || 'ltr';
+        secondaryRow.style.color = curSecColor;
+        secondaryRow.style.fontSize = `${secPx}px`;
+        secondaryRow.textContent = secPreview.words.join(secPreview.join);
+
+        if (normalizeDualOrder(state.dualOrder) === 'secondary-top') {
+            subLine.appendChild(secondaryRow);
+            subLine.appendChild(primaryRow);
+        } else {
+            subLine.appendChild(primaryRow);
+            subLine.appendChild(secondaryRow);
+        }
     }
 
     function render() {
         const ui = getBrowserUiStrings();
         const browserMeta = getLanguageMeta(detectBrowserLanguageCode());
         const meta = getLanguageMeta(state.targetLang);
+        const secMeta = getLanguageMeta(normalizeDualLang(state.dualLang, state.targetLang));
 
         document.documentElement.lang = browserMeta.code;
         document.documentElement.dir = browserMeta.dir || 'ltr';
-        document.getElementById('topLangChip').textContent = meta.short;
+        document.getElementById('popTabGeneralLabel').textContent = ui.tabGeneral;
+        document.getElementById('popTabDualLabel').textContent = ui.tabDual;
+        document.getElementById('popTabAppearanceLabel').textContent = ui.tabAppearance;
+        document.getElementById('popTabAiLabel').textContent = ui.tabAi;
+        const aiActiveNow = Boolean(state.aiTranslateEnabled && state.geminiApiKey && state.geminiApiKey.trim());
+        document.getElementById('popTabDualDot').hidden = !state.dualEnabled;
+        document.getElementById('popTabAiDot').hidden = !aiActiveNow;
+        for (const tabBtn of document.querySelectorAll('.studio-tab')) {
+            const isSel = tabBtn.dataset.tab === activeTab;
+            tabBtn.classList.toggle('active', isSel);
+            tabBtn.setAttribute('aria-selected', String(isSel));
+        }
+        document.getElementById('tabPanelGeneral').hidden = activeTab !== 'general';
+        document.getElementById('tabPanelDual').hidden = activeTab !== 'dual';
+        document.getElementById('tabPanelAppearance').hidden = activeTab !== 'appearance';
+        document.getElementById('tabPanelAi').hidden = activeTab !== 'ai';
+        document.getElementById('topLangChip').textContent = state.dualEnabled ? `${meta.short}+${secMeta.short}` : meta.short;
         document.getElementById('popLangCodeBadge').textContent = meta.short;
         document.getElementById('topLangActiveName').textContent = meta.name;
         document.getElementById('langSectionTitle').textContent = ui.nativeLangTitle;
@@ -135,6 +545,9 @@
         document.getElementById('popModePlain').textContent = ui.modePlain;
         document.getElementById('popFontVal').textContent = `${state.fontSize}px`;
         document.getElementById('popFontReset').title = ui.resetTitle;
+
+        renderColorSection(ui, meta, secMeta);
+        renderDualSection(ui, meta, secMeta);
 
         const soundToggle = document.getElementById('popSoundTagsToggle');
         const isStripOn = state.stripSoundTags !== false;
@@ -346,16 +759,22 @@
             btn.appendChild(nameSpan);
             btn.addEventListener('click', () => {
                 langDrawerOpen = false;
-                savePatch({ targetLang: lang.code });
+                const patch = { targetLang: lang.code };
+                if (lang.code === state.dualLang) {
+                    patch.dualLang = state.targetLang && state.targetLang !== lang.code
+                        ? state.targetLang
+                        : getDefaultSecondaryLang(lang.code);
+                }
+                savePatch(patch);
             });
             grid.appendChild(btn);
         }
 
-        for (const btn of document.querySelectorAll('.seg-btn')) {
+        for (const btn of document.querySelectorAll('.seg-btn[data-mode]')) {
             btn.classList.toggle('active', btn.dataset.mode === state.subtitleMode);
         }
 
-        renderPreview(ui, meta);
+        renderPreview(ui, meta, secMeta);
 
         const statusChip = document.getElementById('topStatusChip');
         const bottomBar = document.getElementById('popBottomBar');
@@ -439,13 +858,180 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('popLangTrigger').addEventListener('click', () => {
-            langDrawerOpen = !langDrawerOpen;
-            if (langDrawerOpen) aiDrawerOpen = false;
+        for (const tabBtn of document.querySelectorAll('.studio-tab')) {
+            tabBtn.addEventListener('click', () => {
+                const nextTab = tabBtn.dataset.tab || 'general';
+                if (nextTab !== activeTab) {
+                    colorDrawerTarget = null;
+                }
+                activeTab = nextTab;
+                if (activeTab !== 'general') langDrawerOpen = false;
+                render();
+            });
+        }
+
+        document.getElementById('popAppearanceResetBtn').addEventListener('click', () => {
+            savePatch({
+                subtitleColor: DEFAULTS.subtitleColor,
+                subtitleBgColor: DEFAULTS.subtitleBgColor,
+                subtitleBgOpacity: DEFAULTS.subtitleBgOpacity
+            });
+            if (colorDrawerTarget) syncHsvFromTarget(colorDrawerTarget);
             render();
         });
 
-        for (const btn of document.querySelectorAll('.seg-btn')) {
+        document.getElementById('popDualToggle').addEventListener('click', () => {
+            savePatch({ dualEnabled: !state.dualEnabled });
+        });
+
+        document.getElementById('popDualLangSelect').addEventListener('change', (e) => {
+            const nextCode = normalizeDualLang(e.target.value, state.targetLang);
+            savePatch({ dualLang: nextCode });
+        });
+
+        for (const btn of document.querySelectorAll('.dual-order-btn')) {
+            btn.addEventListener('click', () => {
+                savePatch({ dualOrder: normalizeDualOrder(btn.dataset.dualOrder) });
+            });
+        }
+
+        for (const btn of document.querySelectorAll('.dual-scale-btn')) {
+            btn.addEventListener('click', () => {
+                savePatch({ dualSecondaryScale: normalizeDualScale(btn.dataset.dualScale) });
+            });
+        }
+
+        document.getElementById('popDualResetBtn').addEventListener('click', () => {
+            savePatch({
+                dualLang: getDefaultSecondaryLang(state.targetLang),
+                dualOrder: DEFAULTS.dualOrder,
+                subtitleColor: DEFAULTS.subtitleColor,
+                dualSecondaryColor: DEFAULTS.dualSecondaryColor,
+                dualSecondaryScale: DEFAULTS.dualSecondaryScale
+            });
+            if (colorDrawerTarget) syncHsvFromTarget(colorDrawerTarget);
+            render();
+        });
+
+        document.getElementById('popLangTrigger').addEventListener('click', () => {
+            langDrawerOpen = !langDrawerOpen;
+            if (langDrawerOpen) {
+                aiDrawerOpen = false;
+                colorDrawerTarget = null;
+            }
+            render();
+        });
+
+        function toggleColorDrawer(target) {
+            if (colorDrawerTarget === target) {
+                colorDrawerTarget = null;
+            } else {
+                colorDrawerTarget = target;
+                langDrawerOpen = false;
+                aiDrawerOpen = false;
+                syncHsvFromTarget(target);
+            }
+            render();
+        }
+
+        document.getElementById('popTextCustomBtn').addEventListener('click', () => toggleColorDrawer('text'));
+        document.getElementById('popBgCustomBtn').addEventListener('click', () => toggleColorDrawer('bg'));
+        document.getElementById('popDualPrimaryCustomBtn').addEventListener('click', () => toggleColorDrawer('dual-primary'));
+        document.getElementById('popDualSecondaryCustomBtn').addEventListener('click', () => toggleColorDrawer('dual-secondary'));
+        document.getElementById('popColorCloseBtn').addEventListener('click', () => {
+            colorDrawerTarget = null;
+            render();
+        });
+        document.getElementById('popColorResetBtn').addEventListener('click', () => {
+            if (colorDrawerTarget === 'bg') {
+                savePatch({ subtitleBgColor: DEFAULTS.subtitleBgColor, subtitleBgOpacity: DEFAULTS.subtitleBgOpacity });
+                syncHsvFromTarget('bg');
+            } else if (colorDrawerTarget === 'dual-secondary') {
+                savePatch({ dualSecondaryColor: DEFAULTS.dualSecondaryColor });
+                syncHsvFromTarget('dual-secondary');
+            } else {
+                savePatch({ subtitleColor: DEFAULTS.subtitleColor });
+                syncHsvFromTarget(colorDrawerTarget || 'text');
+            }
+            render();
+        });
+
+        function attachPointerDrag(elNode, onPoint) {
+            const handle = (e, persist) => {
+                const rect = elNode.getBoundingClientRect();
+                if (!rect.width || !rect.height) return;
+                const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+                onPoint(x, y, persist);
+            };
+            elNode.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                if (typeof elNode.setPointerCapture === 'function') {
+                    try { elNode.setPointerCapture(e.pointerId); } catch (_) { }
+                }
+                handle(e, false);
+            });
+            elNode.addEventListener('pointermove', (e) => {
+                if (e.buttons === 0 && e.pointerType === 'mouse') return;
+                handle(e, false);
+            });
+            elNode.addEventListener('pointerup', (e) => handle(e, true));
+        }
+
+        attachPointerDrag(document.getElementById('popCpSvPad'), (x, y, persist) => {
+            cpHsv.s = x;
+            cpHsv.v = 1 - y;
+            if (colorDrawerTarget === 'bg' && state.subtitleBgOpacity === 0) {
+                state.subtitleBgOpacity = DEFAULTS.subtitleBgOpacity;
+            }
+            applyCustomColorLive(persist);
+        });
+
+        attachPointerDrag(document.getElementById('popCpHueBar'), (x, _y, persist) => {
+            cpHsv.h = Math.round(x * 359);
+            if (colorDrawerTarget === 'bg' && state.subtitleBgOpacity === 0) {
+                state.subtitleBgOpacity = DEFAULTS.subtitleBgOpacity;
+            }
+            applyCustomColorLive(persist);
+        });
+
+        attachPointerDrag(document.getElementById('popCpAlphaBar'), (x, _y, persist) => {
+            const nextOp = Math.round(x * 100);
+            const hex = state.subtitleBgColor === 'transparent'
+                ? (colorDrawerTarget === 'bg' ? hsvToHex(cpHsv.h, cpHsv.s, cpHsv.v) : DEFAULTS.subtitleBgColor)
+                : state.subtitleBgColor;
+            const patch = nextOp === 0
+                ? { subtitleBgColor: 'transparent', subtitleBgOpacity: 0 }
+                : { subtitleBgColor: hex, subtitleBgOpacity: nextOp };
+            Object.assign(state, patch);
+            const now = Date.now();
+            if (persist || now - lastLiveSaveAt >= 65) {
+                lastLiveSaveAt = now;
+                compat.storageSet(patch);
+            }
+            render();
+        });
+
+        document.getElementById('popCpHexInput').addEventListener('input', (e) => {
+            let val = e.target.value.trim();
+            if (val && !val.startsWith('#')) val = '#' + val;
+            if (!/^#[0-9a-fA-F]{6}$/.test(val)) return;
+            const norm = val.toUpperCase();
+            if (colorDrawerTarget === 'bg') {
+                const nextOp = state.subtitleBgOpacity === 0 ? DEFAULTS.subtitleBgOpacity : state.subtitleBgOpacity;
+                savePatch({ subtitleBgColor: norm, subtitleBgOpacity: nextOp });
+                syncHsvFromTarget('bg');
+            } else if (colorDrawerTarget === 'dual-secondary') {
+                savePatch({ dualSecondaryColor: norm });
+                syncHsvFromTarget('dual-secondary');
+            } else {
+                savePatch({ subtitleColor: norm });
+                syncHsvFromTarget(colorDrawerTarget || 'text');
+            }
+            render();
+        });
+
+        for (const btn of document.querySelectorAll('.seg-btn[data-mode]')) {
             btn.addEventListener('click', () => savePatch({ subtitleMode: btn.dataset.mode }));
         }
         document.getElementById('popFontMinus').addEventListener('click', () => {
@@ -465,7 +1051,10 @@
             const hasKey = Boolean(state.geminiApiKey && state.geminiApiKey.trim());
             if (!hasKey) {
                 aiDrawerOpen = !aiDrawerOpen;
-                if (aiDrawerOpen) langDrawerOpen = false;
+                if (aiDrawerOpen) {
+                    langDrawerOpen = false;
+                    colorDrawerTarget = null;
+                }
                 aiFeedback = { text: '', kind: '' };
                 render();
                 if (aiDrawerOpen) {
@@ -481,7 +1070,10 @@
 
         document.getElementById('popAiOnboardBtn').addEventListener('click', () => {
             aiDrawerOpen = !aiDrawerOpen;
-            if (aiDrawerOpen) langDrawerOpen = false;
+            if (aiDrawerOpen) {
+                langDrawerOpen = false;
+                colorDrawerTarget = null;
+            }
             aiFeedback = { text: '', kind: '' };
             render();
             if (aiDrawerOpen) {
@@ -491,7 +1083,10 @@
 
         document.getElementById('popAiEditKeyBtn').addEventListener('click', () => {
             aiDrawerOpen = !aiDrawerOpen;
-            if (aiDrawerOpen) langDrawerOpen = false;
+            if (aiDrawerOpen) {
+                langDrawerOpen = false;
+                colorDrawerTarget = null;
+            }
             aiFeedback = { text: '', kind: '' };
             aiBackupFeedback = { text: '', kind: '' };
             render();
@@ -502,7 +1097,10 @@
 
         document.getElementById('popAiBackupBarBtn').addEventListener('click', () => {
             aiDrawerOpen = !aiDrawerOpen;
-            if (aiDrawerOpen) langDrawerOpen = false;
+            if (aiDrawerOpen) {
+                langDrawerOpen = false;
+                colorDrawerTarget = null;
+            }
             aiBackupFeedback = { text: '', kind: '' };
             render();
             if (aiDrawerOpen) {
@@ -666,9 +1264,17 @@
             window.close();
         });
 
-        compat.storageGet(DEFAULTS).then((stored) => {
+        compat.storageGet({ ...DEFAULTS, dualLang: '' }).then((stored) => {
             if (stored) Object.assign(state, stored);
             if (!['karaoke', 'plain'].includes(state.subtitleMode)) state.subtitleMode = 'plain';
+            state.subtitleColor = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
+            state.subtitleBgColor = normalizeBgColor(state.subtitleBgColor);
+            state.subtitleBgOpacity = normalizeOpacity(state.subtitleBgOpacity);
+            state.dualEnabled = Boolean(state.dualEnabled);
+            state.dualLang = normalizeDualLang(state.dualLang, state.targetLang);
+            state.dualOrder = normalizeDualOrder(state.dualOrder);
+            state.dualSecondaryColor = normalizeHexColor(state.dualSecondaryColor, DEFAULTS.dualSecondaryColor);
+            state.dualSecondaryScale = normalizeDualScale(state.dualSecondaryScale);
             state.stripSoundTags = state.stripSoundTags !== false;
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');

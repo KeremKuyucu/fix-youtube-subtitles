@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Fix YouTube Subtitles – Tydliga undertexter"
+  },
+  "extDesc": {
+    "message": "Strukturerar om automatiskt översatta YouTube-undertexter till tydliga, lättlästa meningar direkt i webbläsaren."
+  }
+}

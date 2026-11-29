@@ -1459,12 +1459,730 @@
         return result;
     }
 
+    /**
+     * Collapses explicit hard line breaks inside a formatted cue into a single
+     * horizontal string, respecting CJK vs space-delimited joining rules.
+     */
+    function collapseCueNewlines(text, profile) {
+        const parts = String(text || '')
+            .split(/\n+/)
+            .map(s => s.trim())
+            .filter(Boolean);
+        if (parts.length <= 1) return parts[0] || '';
+        let out = parts[0];
+        for (let i = 1; i < parts.length; i++) {
+            out += (needsSpaceBetween(parts[i - 1], parts[i], profile) ? ' ' : '') + parts[i];
+        }
+        return out;
+    }
+
+    /**
+     * Splits a secondary subtitle string into `weights.length` syntactically clean
+     * pieces proportional to the temporal weights of the primary cues it spans.
+     */
+    function splitTextIntoSyntacticParts(text, weights, profile) {
+        const clean = collapseCueNewlines(text, profile);
+        const k = Array.isArray(weights) ? weights.length : 0;
+        if (!clean || k <= 1) return clean ? [clean] : [];
+
+        const words = tokenizeWordsForLanguage(clean, profile);
+        if (words.length < k) return null;
+
+        const totalWeight = weights.reduce((sum, w) => sum + Math.max(1, w), 0) || 1;
+        const totalChars = measureTokenJoinLength(words, 0, words.length - 1, profile) || 1;
+        const parts = [];
+        let cursor = 0;
+        let cumWeight = 0;
+
+        for (let p = 0; p < k - 1; p++) {
+            cumWeight += Math.max(1, weights[p]);
+            const targetChars = totalChars * (cumWeight / totalWeight);
+            const remainingParts = k - 1 - p;
+            const maxEnd = words.length - 1 - remainingParts;
+
+            let bestIdx = cursor;
+            let bestScore = Infinity;
+
+            for (let i = cursor; i <= maxEnd; i++) {
+                const charsSoFar = measureTokenJoinLength(words, 0, i, profile);
+                let score = Math.abs(charsSoFar - targetChars) * 6;
+
+                const curWord = words[i];
+                const nextWord = words[i + 1];
+                const curClean = cleanTokenForBreakEval(curWord);
+                const nextClean = cleanTokenForBreakEval(nextWord);
+                const isAbbr = isAbbreviation(curWord, profile);
+
+                if (isAbbr) {
+                    score += 420;
+                } else if (SENTENCE_END_PUNCT_RE.test(curWord)) {
+                    score -= 360;
+                } else if (CLAUSE_PUNCT_END_RE.test(curWord)) {
+                    score -= 220;
+                }
+
+                if (!isAbbr && !ANY_BREAK_PUNCT_END_RE.test(curWord) && profile && profile.noBreakAfter && profile.noBreakAfter.has(curClean)) {
+                    score += 360;
+                }
+                if (profile && profile.noBreakBefore && profile.noBreakBefore.has(nextClean)) {
+                    score += 300;
+                }
+                if (profile && profile.breakBefore && profile.breakBefore.has(nextClean)) {
+                    score -= 140;
+                } else if (profile && profile.softBreakBefore && profile.softBreakBefore.has(nextClean)) {
+                    score -= 70;
+                }
+
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+
+            parts.push(joinTokens(words.slice(cursor, bestIdx + 1), profile));
+            cursor = bestIdx + 1;
+        }
+
+        parts.push(joinTokens(words.slice(cursor), profile));
+        return parts;
+    }
+
+    const DUAL_NUMBER_RE = /\d+(?:[.,]\d+)?/g;
+    const DUAL_COGNATE_RE = /[\p{L}\p{N}]{3,}/gu;
+
+    function extractDualAnchors(text) {
+        const str = String(text || '').trim();
+        const numbers = [];
+        const numMatches = str.match(DUAL_NUMBER_RE);
+        if (numMatches) {
+            for (const m of numMatches) {
+                numbers.push(m.replace(',', '.'));
+            }
+        }
+
+        let mood = '';
+        if (/[?؟？]["')\]」』»]*$/.test(str)) mood = '?';
+        else if (/[!！]["')\]」』»]*$/.test(str)) mood = '!';
+        else if (/[.。…]["')\]」』»]*$/.test(str)) mood = '.';
+
+        const cognates = new Set();
+        const tokMatches = str.match(DUAL_COGNATE_RE);
+        if (tokMatches) {
+            for (const t of tokMatches) {
+                if (t.length >= 4 || (/^[A-Z0-9]{3,}$/.test(t) && /[A-Z]/.test(t))) {
+                    cognates.add(t.toLowerCase());
+                }
+            }
+        }
+        return { numbers, mood, cognates };
+    }
+
+    /**
+     * Extracts atomic complete-sentence / pause-delimited units for Dual-Language
+     * alignment WITHOUT micro-merging separate sentences or prematurely splitting
+     * complete sentences at single-language 60-char bounds.
+     */
+    function extractDualSentenceUnits(json3Data, profile, options = {}) {
+        const stripSoundTags = options && typeof options.stripSoundTags === 'boolean' ? options.stripSoundTags : true;
+        const sourceTimeline = (options && options.sourceTimeline) || null;
+        const isTranslated = Boolean(options && options.isTranslated);
+
+        const rawEvents = extractRawEventsFromJson3(json3Data, stripSoundTags);
+        let chunks = repairChunkBoundaries(rawEvents);
+        if (sourceTimeline && isTranslated) {
+            chunks = alignTranslatedChunksWithSource(chunks, sourceTimeline, profile);
+        } else if (isTranslated) {
+            const placeholderStarts = extractDeferredPlaceholderStarts(json3Data);
+            chunks = recoverDeferredChunksFromPlaceholders(chunks, placeholderStarts, profile);
+        }
+        const tokens = buildTimedTokens(chunks, profile, { hasSourceTimeline: Boolean(sourceTimeline && isTranslated) });
+        if (tokens.length === 0) return [];
+
+        const units = [];
+        let groupStart = 0;
+        let inQuotes = false;
+
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i];
+            const qc = (tok.word.match(/"/g) || []).length;
+            if (qc % 2 === 1) inQuotes = !inQuotes;
+
+            const isLast = (i === tokens.length - 1);
+            const dangling = isNoBreakAfterWord(tok.word, profile);
+            let effectiveGapMs = tok.gapAfterMs;
+            if (sourceTimeline && isTranslated && effectiveGapMs >= 450 && !isLast) {
+                const nextStart = tokens[i + 1].startMs;
+                const activeSpeechMs = measureCoveredSpeechMs(sourceTimeline.spans, tok.endMs, nextStart);
+                effectiveGapMs = Math.max(0, effectiveGapMs - activeSpeechMs);
+            }
+
+            const hardPause = effectiveGapMs >= (dangling ? 2000 : 1200);
+            const softPause = !dangling && (
+                (effectiveGapMs >= 720 && CLAUSE_PUNCT_END_RE.test(tok.word) && (i - groupStart >= 3)) ||
+                (effectiveGapMs >= 980 && (i - groupStart >= 4))
+            );
+            const sentenceEnd = isSentenceBoundary(tokens, i, inQuotes, profile);
+
+            if (isLast || hardPause || softPause || sentenceEnd) {
+                const sliceToks = tokens.slice(groupStart, i + 1);
+                const text = joinTokens(sliceToks.map(t => t.word), profile);
+                if (text) {
+                    const startMs = sliceToks[0].startMs;
+                    const endMs = Math.max(startMs + 150, sliceToks[sliceToks.length - 1].endMs);
+                    const hasExactWords = sliceToks.length > 1 && sliceToks.every(t => t.fromWordOffset);
+                    units.push({
+                        startMs,
+                        endMs,
+                        text,
+                        tokens: sliceToks,
+                        hasExactWords,
+                        anchors: extractDualAnchors(text)
+                    });
+                }
+                groupStart = i + 1;
+                if (hardPause) inQuotes = false;
+            }
+        }
+        return units;
+    }
+
+    function mergeDualUnitSlice(units, startIdx, count, profile, includeTokens = true) {
+        if (count === 1) {
+            const u = units[startIdx];
+            return {
+                startMs: u.startMs,
+                endMs: u.endMs,
+                text: u.text,
+                tokens: includeTokens ? (u.tokens || []) : [],
+                hasExactWords: Boolean(u.hasExactWords),
+                anchors: u.anchors,
+                internalGapMs: 0
+            };
+        }
+        let text = units[startIdx].text;
+        let tokens = includeTokens && units[startIdx].tokens ? units[startIdx].tokens.slice() : [];
+        let hasExactWords = Boolean(units[startIdx].hasExactWords);
+        let maxGap = 0;
+        for (let k = 1; k < count; k++) {
+            const prev = units[startIdx + k - 1];
+            const cur = units[startIdx + k];
+            maxGap = Math.max(maxGap, Math.max(0, cur.startMs - prev.endMs));
+            text += (needsSpaceBetween(text, cur.text, profile) ? ' ' : '') + cur.text;
+            if (includeTokens && cur.tokens) tokens = tokens.concat(cur.tokens);
+            hasExactWords = hasExactWords && Boolean(cur.hasExactWords);
+        }
+        return {
+            startMs: units[startIdx].startMs,
+            endMs: units[startIdx + count - 1].endMs,
+            text,
+            tokens,
+            hasExactWords,
+            anchors: extractDualAnchors(text),
+            internalGapMs: maxGap
+        };
+    }
+
+    function computeDualPairCost(pMerged, sMerged, di, dj, expectedRatio, pIsCjk, sIsCjk) {
+        const pMaxMergeChars = pIsCjk ? 72 : 185;
+        const sMaxMergeChars = sIsCjk ? 72 : 185;
+        if ((di > 1 && (pMerged.text.length > pMaxMergeChars || pMerged.internalGapMs > 1400 || (pMerged.endMs - pMerged.startMs) > 9500))
+            || (dj > 1 && (sMerged.text.length > sMaxMergeChars || sMerged.internalGapMs > 1400 || (sMerged.endMs - sMerged.startMs) > 9500))) {
+            return Infinity;
+        }
+
+        const gap = Math.max(0, Math.max(pMerged.startMs, sMerged.startMs) - Math.min(pMerged.endMs, sMerged.endMs));
+        if (gap > 4500) return Infinity;
+
+        const ov = Math.max(0, Math.min(pMerged.endMs, sMerged.endMs) - Math.max(pMerged.startMs, sMerged.startMs));
+        const union = Math.max(1, Math.max(pMerged.endMs, sMerged.endMs) - Math.min(pMerged.startMs, sMerged.startMs));
+        const iou = ov / union;
+        const pMid = (pMerged.startMs + pMerged.endMs) / 2;
+        const sMid = (sMerged.startMs + sMerged.endMs) / 2;
+        const midDiff = Math.abs(pMid - sMid);
+
+        const scale = (di + dj) / 2;
+        let cost = ((1 - iou) * 900 + midDiff * 0.42 + gap * 0.85) * scale;
+
+        // Empirical Gale-Church log length-ratio cost (scaled by cell cardinality)
+        const pLen = Math.max(1, pMerged.text.length);
+        const sLen = Math.max(1, sMerged.text.length);
+        const expectedS = Math.max(2, pLen * expectedRatio);
+        const logErr = Math.abs(Math.log(sLen / expectedS));
+        cost += logErr * logErr * 660 * scale;
+
+        // Universal anchor scoring: shared numbers (normalized decimals), mood (?/!), cognates
+        const pA = pMerged.anchors;
+        const sA = sMerged.anchors;
+        if (pA.numbers.length > 0 || sA.numbers.length > 0) {
+            const sNumPool = sA.numbers.slice();
+            let matchedNums = 0;
+            for (const n of pA.numbers) {
+                const idx = sNumPool.indexOf(n);
+                if (idx !== -1) {
+                    matchedNums++;
+                    sNumPool.splice(idx, 1);
+                }
+            }
+            const unmatchedNums = (pA.numbers.length - matchedNums) + sNumPool.length;
+            cost -= matchedNums * 880;
+            cost += unmatchedNums * 560;
+        }
+
+        if (pA.mood && sA.mood) {
+            if (pA.mood === sA.mood && (pA.mood === '?' || pA.mood === '!')) {
+                cost -= 360;
+            } else if ((pA.mood === '?' && sA.mood !== '?') || (sA.mood === '?' && pA.mood !== '?')) {
+                cost += 180;
+            }
+        }
+
+        if (pA.cognates.size > 0 && sA.cognates.size > 0) {
+            let sharedCogs = 0;
+            for (const c of pA.cognates) {
+                if (sA.cognates.has(c)) {
+                    sharedCogs++;
+                    if (sharedCogs >= 3) break;
+                }
+            }
+            cost -= sharedCogs * 320;
+        }
+
+        // Transition complexity penalty (1:1 strongly preferred unless 1:2 / 2:1 / 2:2 resolves a real mismatch)
+        if (di === 1 && dj === 1) {
+            // Optimal 1:1 base
+        } else if ((di === 2 && dj === 1) || (di === 1 && dj === 2)) {
+            const internalGap = di === 2 ? pMerged.internalGapMs : sMerged.internalGapMs;
+            cost += 320 + internalGap * 0.55;
+        } else if (di === 2 && dj === 2) {
+            cost += 920 + (pMerged.internalGapMs + sMerged.internalGapMs) * 0.9;
+        }
+
+        return cost;
+    }
+
+    /**
+     * Banded monotonic Dynamic Programming aligner matching primary sentence units
+     * against secondary sentence units (1:1, 2:1, 1:2, 2:2, 1:0, 0:1). Guarantees
+     * strictly monotonic order and zero secondary-text duplication across cues.
+     */
+    function alignDualSentenceUnitsDP(pUnits, sUnits, primaryProfile, secondaryProfile) {
+        const M = pUnits.length;
+        const N = sUnits.length;
+        if (M === 0) return [];
+        if (N === 0) {
+            return pUnits.map((_, i) => ({
+                di: 1,
+                dj: 0,
+                pMerged: mergeDualUnitSlice(pUnits, i, 1, primaryProfile),
+                sMerged: null
+            }));
+        }
+
+        const pIsCjk = Boolean(primaryProfile && primaryProfile.wordMode === 'cjk');
+        const sIsCjk = Boolean(secondaryProfile && secondaryProfile.wordMode === 'cjk');
+        const totalPChars = pUnits.reduce((sum, u) => sum + Math.max(1, u.text.length), 0);
+        const totalSChars = sUnits.reduce((sum, u) => sum + Math.max(1, u.text.length), 0);
+        const expectedRatio = Math.min(4.0, Math.max(0.25, totalSChars / Math.max(1, totalPChars)));
+
+        // Compute tight time-guided band [jMin[i], jMax[i]] for O(M) speed on long videos
+        const jMin = new Int32Array(M + 1);
+        const jMax = new Int32Array(M + 1);
+        const PAD_INDICES = 14;
+        const TIME_BAND_MS = 6500;
+        let lo = 0;
+        let hi = 0;
+        for (let i = 0; i < M; i++) {
+            const p = pUnits[i];
+            while (lo < N && sUnits[lo].endMs < p.startMs - TIME_BAND_MS) lo++;
+            while (hi < N && sUnits[hi].startMs <= p.endMs + TIME_BAND_MS) hi++;
+            jMin[i] = Math.max(0, lo - PAD_INDICES);
+            jMax[i] = Math.min(N, hi + PAD_INDICES);
+        }
+        jMin[M] = Math.max(0, N - PAD_INDICES);
+        jMax[M] = N;
+
+        // Ensure monotone band continuity so (0, 0) -> (M, N) is always reachable
+        jMin[0] = 0;
+        for (let i = 1; i <= M; i++) {
+            if (jMin[i] > jMax[i - 1]) jMin[i] = jMax[i - 1];
+            if (jMax[i] < jMin[i]) jMax[i] = jMin[i];
+        }
+        jMax[M] = N;
+        for (let i = M - 1; i >= 0; i--) {
+            if (jMax[i] < jMin[i + 1]) jMax[i] = jMin[i + 1];
+            if (jMin[i] > jMax[i]) jMin[i] = jMax[i];
+        }
+
+        const dp = new Array(M + 1);
+        const prevStep = new Array(M + 1);
+        for (let i = 0; i <= M; i++) {
+            const width = jMax[i] - jMin[i] + 1;
+            dp[i] = new Float64Array(width);
+            dp[i].fill(Infinity);
+            prevStep[i] = new Int8Array(width); // encoded (di << 3) | dj
+        }
+        dp[0][0] = 0;
+
+        // Precompute merged 1-unit & 2-unit descriptors once (O(M+N)) so the DP inner loop allocates zero objects
+        const pOne = new Array(M);
+        const pTwo = new Array(M);
+        for (let i = 0; i < M; i++) {
+            pOne[i] = mergeDualUnitSlice(pUnits, i, 1, primaryProfile, false);
+            if (i + 1 < M) pTwo[i] = mergeDualUnitSlice(pUnits, i, 2, primaryProfile, false);
+        }
+        const sOne = new Array(N);
+        const sTwo = new Array(N);
+        for (let j = 0; j < N; j++) {
+            sOne[j] = mergeDualUnitSlice(sUnits, j, 1, secondaryProfile, false);
+            if (j + 1 < N) sTwo[j] = mergeDualUnitSlice(sUnits, j, 2, secondaryProfile, false);
+        }
+
+        const SKIP_COST = 1850;
+        const STEPS = [
+            [1, 1],
+            [1, 2],
+            [2, 1],
+            [2, 2],
+            [1, 0],
+            [0, 1]
+        ];
+
+        for (let i = 0; i <= M; i++) {
+            const rowMin = jMin[i];
+            const rowMax = jMax[i];
+            const rowDp = dp[i];
+            for (let j = rowMin; j <= rowMax; j++) {
+                const curCost = rowDp[j - rowMin];
+                if (!Number.isFinite(curCost)) continue;
+
+                for (let st = 0; st < STEPS.length; st++) {
+                    const di = STEPS[st][0];
+                    const dj = STEPS[st][1];
+                    const ni = i + di;
+                    const nj = j + dj;
+                    if (ni > M || nj > N) continue;
+                    if (nj < jMin[ni] || nj > jMax[ni]) continue;
+
+                    let stepCost;
+                    if (di === 0 || dj === 0) {
+                        stepCost = SKIP_COST;
+                    } else {
+                        const pMerged = di === 1 ? pOne[i] : pTwo[i];
+                        const sMerged = dj === 1 ? sOne[j] : sTwo[j];
+                        if (pMerged.startMs - sMerged.endMs > 4500 || sMerged.startMs - pMerged.endMs > 4500) continue;
+                        stepCost = computeDualPairCost(pMerged, sMerged, di, dj, expectedRatio, pIsCjk, sIsCjk);
+                        if (!Number.isFinite(stepCost)) continue;
+                    }
+
+                    const nextTotal = curCost + stepCost;
+                    const off = nj - jMin[ni];
+                    if (nextTotal < dp[ni][off]) {
+                        dp[ni][off] = nextTotal;
+                        prevStep[ni][off] = (di << 3) | dj;
+                    }
+                }
+            }
+        }
+
+        // Backtrack optimal alignment path from (M, N) -> (0, 0)
+        const aligned = [];
+        let ci = M;
+        let cj = N;
+        if (!Number.isFinite(dp[M][N - jMin[M]])) {
+            // Ultra-rare fallback if timestamps were completely disjoint
+            for (let i = 0; i < M; i++) {
+                aligned.push({ di: 1, dj: 0, pMerged: mergeDualUnitSlice(pUnits, i, 1, primaryProfile), sMerged: null });
+            }
+            return aligned;
+        }
+
+        while (ci > 0 || cj > 0) {
+            const code = prevStep[ci][cj - jMin[ci]];
+            const di = code >> 3;
+            const dj = code & 7;
+            if (di === 0 && dj === 0) break;
+            const pi = ci - di;
+            const pj = cj - dj;
+            if (di > 0) {
+                const pMerged = mergeDualUnitSlice(pUnits, pi, di, primaryProfile);
+                const sMerged = dj > 0 ? mergeDualUnitSlice(sUnits, pj, dj, secondaryProfile) : null;
+                aligned.push({ di, dj, pMerged, sMerged });
+            }
+            ci = pi;
+            cj = pj;
+        }
+
+        aligned.reverse();
+        return aligned;
+    }
+
+    /**
+     * Symmetrically splits only genuinely run-on unpunctuated dual pairs (>165ch
+     * or >9s) into the exact same chunk count K across both languages, keeping
+     * normal complete sentences intact so SOV <-> SVO word order never tears.
+     */
+    function expandRunOnDualPair(pair, primaryProfile, secondaryProfile, masterStartMs, masterEndMs) {
+        const pText = pair.pMerged.text;
+        const sText = pair.sMerged ? pair.sMerged.text : '';
+        const pIsCjk = Boolean(primaryProfile && primaryProfile.wordMode === 'cjk');
+        const sIsCjk = Boolean(secondaryProfile && secondaryProfile.wordMode === 'cjk');
+        const pMax = pIsCjk ? 65 : 165;
+        const sMax = sIsCjk ? 65 : 165;
+        const dur = Math.max(200, masterEndMs - masterStartMs);
+
+        if (pText.length <= pMax && sText.length <= sMax && dur <= 9000) {
+            return [{
+                startMs: masterStartMs,
+                spokenEndMs: masterEndMs,
+                primaryText: pText,
+                secondaryText: sText,
+                tokens: pair.pMerged.tokens,
+                hasExactWords: pair.pMerged.hasExactWords
+            }];
+        }
+
+        const pTarget = pIsCjk ? 45 : 115;
+        const sTarget = sIsCjk ? 45 : 115;
+        const k = Math.min(6, Math.max(
+            2,
+            Math.ceil(pText.length / pTarget),
+            Math.ceil(sText.length / sTarget),
+            Math.ceil(dur / 7500)
+        ));
+
+        const uniformWeights = new Array(k).fill(1);
+        const pParts = splitTextIntoSyntacticParts(pText, uniformWeights, primaryProfile);
+        if (!pParts || pParts.length < 2) {
+            return [{
+                startMs: masterStartMs,
+                spokenEndMs: masterEndMs,
+                primaryText: pText,
+                secondaryText: sText,
+                tokens: pair.pMerged.tokens,
+                hasExactWords: pair.pMerged.hasExactWords
+            }];
+        }
+
+        const pWeights = pParts.map((part) => Math.max(1, part.length));
+        const sParts = sText ? splitTextIntoSyntacticParts(sText, pWeights, secondaryProfile) : null;
+        const totalW = pWeights.reduce((a, b) => a + b, 0) || 1;
+        const out = [];
+        let cursor = masterStartMs;
+        for (let idx = 0; idx < pParts.length; idx++) {
+            const share = dur * (pWeights[idx] / totalW);
+            const partStart = Math.round(cursor);
+            const partEnd = idx === pParts.length - 1 ? masterEndMs : Math.round(cursor + share);
+            cursor += share;
+            out.push({
+                startMs: partStart,
+                spokenEndMs: Math.max(partStart + 200, partEnd),
+                primaryText: pParts[idx],
+                secondaryText: (sParts && sParts[idx]) ? sParts[idx] : (idx === 0 ? sText : ''),
+                tokens: [],
+                hasExactWords: false
+            });
+        }
+        return out;
+    }
+
+    /**
+     * Dedicated Dual-Language Bilingual Engine (runs ONLY when Dual Mode is ON,
+     * leaving single-language `restructureJson3Subtitles` 100% untouched):
+     * - Extracts atomic sentence units from both languages (no mismatched micro-merges).
+     * - Aligns them globally via monotonic Gale-Church + Time + Anchor DP (zero
+     *   duplication, SOV <-> SVO sentence integrity preserved).
+     * - Locks BOTH languages to a single ground-truth audio master clock (0ms drift).
+     */
+    function buildDualSyncedTracks(primaryJson3, secondaryJson3, primaryProfile, secondaryProfile, options = {}) {
+        const stripSoundTags = options && typeof options.stripSoundTags === 'boolean' ? options.stripSoundTags : true;
+        const primaryIsSource = Boolean(options && options.primaryIsSource);
+        const secondaryIsSource = Boolean(options && options.secondaryIsSource);
+        const sourceJson3 = (options && options.sourceJson3)
+            || (primaryIsSource ? primaryJson3 : (secondaryIsSource ? secondaryJson3 : null));
+        const sourceProfile = (options && options.sourceProfile)
+            || (primaryIsSource ? primaryProfile : (secondaryIsSource ? secondaryProfile : primaryProfile));
+
+        const sourceTimeline = sourceJson3
+            ? buildSourceSpeechTimeline(sourceJson3, sourceProfile, stripSoundTags)
+            : null;
+
+        const pUnits = extractDualSentenceUnits(primaryJson3, primaryProfile, {
+            stripSoundTags,
+            sourceTimeline,
+            isTranslated: !primaryIsSource
+        });
+        const sUnits = secondaryJson3
+            ? extractDualSentenceUnits(secondaryJson3, secondaryProfile, {
+                stripSoundTags,
+                sourceTimeline,
+                isTranslated: !secondaryIsSource
+            })
+            : [];
+
+        if (pUnits.length === 0) {
+            return { cues: [], segments: [], secondaryTexts: [], srt: '' };
+        }
+
+        const alignedPairs = alignDualSentenceUnitsDP(pUnits, sUnits, primaryProfile, secondaryProfile);
+        const expanded = [];
+
+        for (let i = 0; i < alignedPairs.length; i++) {
+            const pair = alignedPairs[i];
+            let masterStartMs = pair.pMerged.startMs;
+            let masterEndMs = pair.pMerged.endMs;
+            let keepExactPrimaryWords = primaryIsSource && pair.pMerged.hasExactWords;
+
+            // Lock both languages onto the ground-truth original audio speaker timeline!
+            if (secondaryIsSource && pair.sMerged) {
+                masterStartMs = pair.sMerged.startMs;
+                masterEndMs = pair.sMerged.endMs;
+                keepExactPrimaryWords = false;
+            }
+
+            const pieces = expandRunOnDualPair(pair, primaryProfile, secondaryProfile, masterStartMs, masterEndMs);
+            for (const pc of pieces) {
+                if (!keepExactPrimaryWords) {
+                    pc.hasExactWords = false;
+                    pc.tokens = [];
+                }
+                expanded.push(pc);
+            }
+        }
+
+        const cues = [];
+        const segments = [];
+        const secondaryTexts = [];
+        const isCjk = primaryProfile && primaryProfile.wordMode === 'cjk';
+
+        for (let i = 0; i < expanded.length; i++) {
+            const item = expanded[i];
+            const nextItem = expanded[i + 1];
+            let displayEndMs = item.spokenEndMs;
+            const dur = displayEndMs - item.startMs;
+
+            // Clamp bloated silent tails when followed by silence
+            const hasSilenceAfter = !nextItem || (nextItem.startMs - item.spokenEndMs > 220);
+            if (!item.hasExactWords && hasSilenceAfter) {
+                const maxHoldMs = Math.max(1500, Math.round(item.primaryText.length * (isCjk ? 210 : 72) + 600));
+                if (dur > maxHoldMs) {
+                    const clampedEnd = item.startMs + maxHoldMs;
+                    const activeInTail = sourceTimeline
+                        ? measureCoveredSpeechMs(sourceTimeline.spans, clampedEnd, displayEndMs)
+                        : 0;
+                    if (!sourceTimeline || activeInTail < (displayEndMs - clampedEnd) * 0.5) {
+                        displayEndMs = clampedEnd;
+                    }
+                }
+            }
+
+            // Gentle minimum reading hold when silence space allows
+            const curDur = displayEndMs - item.startMs;
+            const targetMinMs = Math.min(2200, Math.max(950, item.primaryText.length * (isCjk ? 150 : 52)));
+            if (curDur < targetMinMs) {
+                const maxAllowedEnd = nextItem ? (nextItem.startMs - 50) : (displayEndMs + 550);
+                const paddedEnd = Math.min(item.startMs + targetMinMs, displayEndMs + 550, maxAllowedEnd);
+                if (paddedEnd > displayEndMs) {
+                    displayEndMs = paddedEnd;
+                }
+            }
+
+            // Guarantee crisp 20ms separation (zero overlaps, 0ms skew between languages)
+            if (nextItem && displayEndMs > nextItem.startMs - 20) {
+                displayEndMs = Math.max(item.startMs + 100, nextItem.startMs - 20);
+                if (displayEndMs > nextItem.startMs) displayEndMs = nextItem.startMs;
+            }
+
+            const startSec = Math.round(item.startMs) / 1000;
+            const displayEndSec = Math.round(displayEndMs) / 1000;
+            const spokenEndSec = Math.round(Math.min(displayEndMs, item.spokenEndMs)) / 1000;
+            const exactWords = item.hasExactWords
+                ? buildExactWordsForCue(item.tokens, item.primaryText, -1, primaryProfile)
+                : [];
+
+            cues.push({
+                index: i + 1,
+                startMs: item.startMs,
+                endMs: displayEndMs,
+                start: startSec,
+                end: displayEndSec,
+                text: item.primaryText
+            });
+
+            segments.push({
+                start: startSec,
+                end: Math.max(startSec + 0.1, spokenEndSec),
+                text: item.primaryText,
+                words: exactWords
+            });
+
+            secondaryTexts.push(item.secondaryText || '');
+        }
+
+        return { cues, segments, secondaryTexts, srt: buildSrtFromCues(cues) };
+    }
+
+    /**
+     * Aligns pre-existing primary cues (e.g. Gemini AI translated cues) against
+     * secondary cues using the same monotonic DP (zero secondary duplication).
+     */
+    function pairSecondaryCuesToPrimary(primaryCues, secondaryCues, secondaryProfile, primaryProfile) {
+        if (!Array.isArray(primaryCues) || primaryCues.length === 0) return [];
+        const result = new Array(primaryCues.length).fill('');
+        if (!Array.isArray(secondaryCues) || secondaryCues.length === 0) return result;
+
+        const pUnits = primaryCues.map((p) => {
+            const sMs = typeof p.startMs === 'number' ? p.startMs : Math.round((p.start || 0) * 1000);
+            const eMs = typeof p.endMs === 'number' ? p.endMs : Math.round((p.end || 0) * 1000);
+            const text = collapseCueNewlines(p.text, primaryProfile);
+            return { startMs: sMs, endMs: Math.max(sMs + 50, eMs), text, tokens: [], hasExactWords: false, anchors: extractDualAnchors(text) };
+        });
+
+        const sUnits = secondaryCues
+            .map((s) => {
+                const sMs = typeof s.startMs === 'number' ? s.startMs : Math.round((s.start || 0) * 1000);
+                const eMs = typeof s.endMs === 'number' ? s.endMs : Math.round((s.end || 0) * 1000);
+                const text = collapseCueNewlines(s.text, secondaryProfile);
+                return { startMs: sMs, endMs: Math.max(sMs + 50, eMs), text, tokens: [], hasExactWords: false, anchors: extractDualAnchors(text) };
+            })
+            .filter((s) => Boolean(s.text));
+
+        if (sUnits.length === 0) return result;
+
+        // Run monotonic DP allowing (1,1), (1,2), (2,1), (2,2), (1,0), (0,1); when DP pairs (2,1),
+        // split the single secondary text cleanly across those 2 fixed primary cues so zero text repeats.
+        const aligned = alignDualSentenceUnitsDP(pUnits, sUnits, primaryProfile, secondaryProfile);
+        let pCursor = 0;
+        for (const grp of aligned) {
+            const di = grp.di || 1;
+            const sText = grp.sMerged ? grp.sMerged.text : '';
+            if (di === 1) {
+                result[pCursor] = sText;
+            } else if (sText) {
+                const w0 = Math.max(1, pUnits[pCursor].text.length);
+                const w1 = Math.max(1, pUnits[pCursor + 1].text.length);
+                const parts = splitTextIntoSyntacticParts(sText, [w0, w1], secondaryProfile);
+                if (parts && parts.length === 2) {
+                    result[pCursor] = parts[0];
+                    result[pCursor + 1] = parts[1];
+                } else {
+                    result[pCursor] = sText;
+                    result[pCursor + 1] = '';
+                }
+            }
+            pCursor += di;
+        }
+        return result;
+    }
+
     const api = {
         restructureJson3Subtitles,
+        buildDualSyncedTracks,
         buildSrtFromCues,
         computeWordTimings,
         tokenizeWordsForLanguage,
         formatTwoLinesBalanced,
+        collapseCueNewlines,
+        pairSecondaryCuesToPrimary,
         repairChunkBoundaries,
         stripSoundEffectTags,
         formatSrtTime

@@ -48,59 +48,201 @@
             </div>
         </section>
 
+        <nav class="studio-tabs" role="tablist" aria-label="Settings sections">
+            <button type="button" class="studio-tab active" id="popTabGeneral" role="tab" aria-selected="true" aria-controls="tabPanelGeneral" data-tab="general">
+                <span id="popTabGeneralLabel"></span>
+            </button>
+            <button type="button" class="studio-tab" id="popTabDual" role="tab" aria-selected="false" aria-controls="tabPanelDual" data-tab="dual">
+                <span class="tab-status-dot" id="popTabDualDot" hidden></span>
+                <span id="popTabDualLabel"></span>
+            </button>
+            <button type="button" class="studio-tab" id="popTabAppearance" role="tab" aria-selected="false" aria-controls="tabPanelAppearance" data-tab="appearance">
+                <span id="popTabAppearanceLabel"></span>
+            </button>
+            <button type="button" class="studio-tab" id="popTabAi" role="tab" aria-selected="false" aria-controls="tabPanelAi" data-tab="ai">
+                <span class="tab-status-dot" id="popTabAiDot" hidden></span>
+                <span id="popTabAiLabel"></span>
+            </button>
+        </nav>
+
         <main class="editor-deck">
-            <section class="deck-section lang-section">
-                <div class="section-head">
-                    <span class="section-title" id="langSectionTitle"></span>
-                </div>
-                <button type="button" class="lang-trigger-btn" id="popLangTrigger" aria-expanded="false" aria-controls="popLangDrawer">
-                    <span class="lang-trigger-left">
-                        <span class="lang-code lang-trigger-code" id="popLangCodeBadge"></span>
-                        <span class="lang-trigger-name" id="topLangActiveName"></span>
-                    </span>
-                    <span class="lang-trigger-right">
-                        <span class="lang-trigger-action" id="popLangChangeLabel"></span>
-                        <span class="lang-trigger-chevron" aria-hidden="true">▾</span>
-                    </span>
-                </button>
-                <div class="lang-drawer" id="popLangDrawer" hidden>
-                    <p class="section-desc" id="langSectionDesc"></p>
-                    <div class="lang-grid" id="langGrid"></div>
-                </div>
-            </section>
-
-            <div class="hairline-divider"></div>
-
-            <section class="deck-section compact-row">
-                <div class="split-col">
-                    <div class="section-title" id="styleSectionTitle"></div>
-                    <div class="segmented-bar">
-                        <button type="button" class="seg-btn" data-mode="karaoke" id="popModeKaraoke"></button>
-                        <button type="button" class="seg-btn" data-mode="plain" id="popModePlain"></button>
+            <div class="tab-panel" id="tabPanelGeneral" role="tabpanel" aria-labelledby="popTabGeneral">
+                <section class="deck-section lang-section">
+                    <div class="section-head">
+                        <span class="section-title" id="langSectionTitle"></span>
                     </div>
-                </div>
-                <div class="size-col">
-                    <div class="section-title" id="sizeSectionTitle"></div>
-                    <div class="size-stepper">
-                        <button type="button" class="step-btn" id="popFontMinus">−</button>
-                        <span class="font-val" id="popFontVal">24px</span>
-                        <button type="button" class="step-btn" id="popFontPlus">+</button>
-                        <button type="button" class="step-btn reset-btn" id="popFontReset" title="24px">↺</button>
+                    <button type="button" class="lang-trigger-btn" id="popLangTrigger" aria-expanded="false" aria-controls="popLangDrawer">
+                        <span class="lang-trigger-left">
+                            <span class="lang-code lang-trigger-code" id="popLangCodeBadge"></span>
+                            <span class="lang-trigger-name" id="topLangActiveName"></span>
+                        </span>
+                        <span class="lang-trigger-right">
+                            <span class="lang-trigger-action" id="popLangChangeLabel"></span>
+                            <span class="lang-trigger-chevron" aria-hidden="true">▾</span>
+                        </span>
+                    </button>
+                    <div class="lang-drawer" id="popLangDrawer" hidden>
+                        <p class="section-desc" id="langSectionDesc"></p>
+                        <div class="lang-grid" id="langGrid"></div>
                     </div>
+                </section>
+
+                <div class="hairline-divider"></div>
+
+                <section class="deck-section compact-row">
+                    <div class="split-col">
+                        <div class="section-title" id="styleSectionTitle"></div>
+                        <div class="segmented-bar">
+                            <button type="button" class="seg-btn" data-mode="karaoke" id="popModeKaraoke"></button>
+                            <button type="button" class="seg-btn" data-mode="plain" id="popModePlain"></button>
+                        </div>
+                    </div>
+                    <div class="size-col">
+                        <div class="section-title" id="sizeSectionTitle"></div>
+                        <div class="size-stepper">
+                            <button type="button" class="step-btn" id="popFontMinus">−</button>
+                            <span class="font-val" id="popFontVal">24px</span>
+                            <button type="button" class="step-btn" id="popFontPlus">+</button>
+                            <button type="button" class="step-btn reset-btn" id="popFontReset" title="24px">↺</button>
+                        </div>
+                    </div>
+                </section>
+
+                <div class="hairline-divider"></div>
+
+                <section class="deck-section">
+                    <button type="button" class="filter-toggle-row" id="popSoundTagsToggle" role="switch" aria-checked="true">
+                        <span class="filter-toggle-copy">
+                            <span class="filter-toggle-title" id="popSoundTagsLabel"></span>
+                            <span class="filter-toggle-example" id="popSoundTagsExample"></span>
+                        </span>
+                        <span class="switch-track" aria-hidden="true">
+                            <span class="switch-thumb"></span>
+                        </span>
+                    </button>
+                </section>
+            </div>
+
+            <div class="tab-panel" id="tabPanelDual" role="tabpanel" aria-labelledby="popTabDual" hidden>
+                <section class="deck-section">
+                    <button type="button" class="filter-toggle-row" id="popDualToggle" role="switch" aria-checked="false">
+                        <span class="filter-toggle-copy dual-master-copy">
+                            <span class="filter-toggle-title" id="popDualTitle"></span>
+                            <span class="dual-pair-pill" id="popDualPairBadge">TR + EN</span>
+                        </span>
+                        <span class="switch-track" aria-hidden="true">
+                            <span class="switch-thumb"></span>
+                        </span>
+                    </button>
+                </section>
+
+                <div class="hairline-divider"></div>
+
+                <div class="dual-options-wrap" id="popDualOptionsWrap">
+                    <section class="deck-section dual-grid-row">
+                        <div class="dual-lang-col">
+                            <label class="section-title" for="popDualLangSelect" id="popDualLangLabel"></label>
+                            <div class="dual-select-wrap">
+                                <select class="dual-lang-select" id="popDualLangSelect"></select>
+                                <span class="dual-select-chevron" aria-hidden="true">▾</span>
+                            </div>
+                        </div>
+                        <div class="dual-order-col">
+                            <div class="section-title" id="popDualOrderLabel"></div>
+                            <div class="segmented-bar dual-order-bar">
+                                <button type="button" class="seg-btn dual-order-btn" id="popDualOrderPrimaryTop" data-dual-order="primary-top"></button>
+                                <button type="button" class="seg-btn dual-order-btn" id="popDualOrderSecondaryTop" data-dual-order="secondary-top"></button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div class="hairline-divider"></div>
+
+                    <section class="deck-section color-card dual-color-stack">
+                        <div class="color-row">
+                            <span class="color-row-label dual-color-label">
+                                <span class="dual-lang-tag" id="popDualPrimaryTag">TR</span>
+                                <span class="dual-color-text" id="popDualPrimaryColorLabel"></span>
+                            </span>
+                            <div class="color-controls">
+                                <div class="color-swatches dual-swatches" id="popDualPrimarySwatches"></div>
+                                <span class="color-sep" aria-hidden="true"></span>
+                                <button type="button" class="color-custom-btn" id="popDualPrimaryCustomBtn" aria-expanded="false" aria-controls="popColorDrawer">
+                                    <span class="color-custom-dot" id="popDualPrimaryCustomDot"></span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="hairline-divider"></div>
+                        <div class="color-row">
+                            <span class="color-row-label dual-color-label">
+                                <span class="dual-lang-tag is-secondary" id="popDualSecondaryTag">EN</span>
+                                <span class="dual-color-text" id="popDualSecondaryColorLabel"></span>
+                            </span>
+                            <div class="color-controls">
+                                <div class="color-swatches dual-swatches" id="popDualSecondarySwatches"></div>
+                                <span class="color-sep" aria-hidden="true"></span>
+                                <button type="button" class="color-custom-btn" id="popDualSecondaryCustomBtn" aria-expanded="false" aria-controls="popColorDrawer">
+                                    <span class="color-custom-dot" id="popDualSecondaryCustomDot"></span>
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div class="hairline-divider"></div>
+
+                    <section class="deck-section dual-scale-row">
+                        <span class="color-row-label" id="popDualSecondarySizeLabel"></span>
+                        <div class="dual-scale-controls">
+                            <div class="segmented-bar dual-scale-bar">
+                                <button type="button" class="seg-btn dual-scale-btn" data-dual-scale="75">75%</button>
+                                <button type="button" class="seg-btn dual-scale-btn" data-dual-scale="85">85%</button>
+                                <button type="button" class="seg-btn dual-scale-btn" data-dual-scale="100">100%</button>
+                            </div>
+                            <button type="button" class="color-reset-btn" id="popDualResetBtn">↺</button>
+                        </div>
+                    </section>
                 </div>
-            </section>
+            </div>
 
-            <section class="deck-section toggle-stack">
-                <button type="button" class="filter-toggle-row" id="popSoundTagsToggle" role="switch" aria-checked="true">
-                    <span class="filter-toggle-copy">
-                        <span class="filter-toggle-title" id="popSoundTagsLabel"></span>
-                        <span class="filter-toggle-example" id="popSoundTagsExample"></span>
-                    </span>
-                    <span class="switch-track" aria-hidden="true">
-                        <span class="switch-thumb"></span>
-                    </span>
-                </button>
+            <div class="tab-panel" id="tabPanelAppearance" role="tabpanel" aria-labelledby="popTabAppearance" hidden>
+                <section class="deck-section color-card" id="popColorCard">
+                    <div class="color-row">
+                        <span class="color-row-label" id="popTextColorLabel"></span>
+                        <div class="color-controls">
+                            <div class="color-swatches" id="popTextSwatches"></div>
+                            <span class="color-sep" aria-hidden="true"></span>
+                            <button type="button" class="color-custom-btn" id="popTextCustomBtn" aria-expanded="false" aria-controls="popColorDrawer">
+                                <span class="color-custom-dot" id="popTextCustomDot"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="hairline-divider"></div>
+                    <div class="color-row">
+                        <span class="color-row-label" id="popBgColorLabel"></span>
+                        <div class="color-controls">
+                            <div class="color-swatches" id="popBgSwatches"></div>
+                            <span class="color-sep" aria-hidden="true"></span>
+                            <button type="button" class="color-custom-btn" id="popBgCustomBtn" aria-expanded="false" aria-controls="popColorDrawer">
+                                <span class="color-custom-dot" id="popBgCustomDot"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="hairline-divider"></div>
+                    <div class="color-opacity-row" id="popCpAlphaWrap">
+                        <span class="color-row-label" id="popCpOpacityLabel"></span>
+                        <div class="color-opacity-controls">
+                            <div class="cp-alpha-bar" id="popCpAlphaBar">
+                                <div class="cp-alpha-fill" id="popCpAlphaFill"></div>
+                                <span class="cp-slider-thumb" id="popCpAlphaThumb"></span>
+                            </div>
+                            <span class="cp-alpha-val" id="popCpOpacityVal">80%</span>
+                            <button type="button" class="color-reset-btn" id="popAppearanceResetBtn">↺</button>
+                        </div>
+                    </div>
+                </section>
+            </div>
 
+            <div class="tab-panel" id="tabPanelAi" role="tabpanel" aria-labelledby="popTabAi" hidden>
                 <div class="ai-card" id="popAiCard">
                     <div class="ai-header-row">
                         <button type="button" class="ai-toggle-hit" id="popAiToggle" role="switch" aria-checked="false">
@@ -230,7 +372,29 @@
                         </div>
                     </div>
                 </div>
-            </section>
+            </div>
+
+            <div class="color-drawer" id="popColorDrawer" hidden>
+                <div class="color-drawer-head">
+                    <span class="color-drawer-title" id="popColorDrawerTitle"></span>
+                    <div class="color-drawer-actions">
+                        <button type="button" class="color-reset-btn" id="popColorResetBtn">↺</button>
+                        <button type="button" class="color-close-btn" id="popColorCloseBtn" aria-label="Close">✕</button>
+                    </div>
+                </div>
+                <div class="cp-sv-pad" id="popCpSvPad">
+                    <div class="cp-sv-white"></div>
+                    <div class="cp-sv-black"></div>
+                    <span class="cp-sv-cursor" id="popCpSvCursor"></span>
+                </div>
+                <div class="cp-hue-bar" id="popCpHueBar">
+                    <span class="cp-slider-thumb" id="popCpHueThumb"></span>
+                </div>
+                <div class="cp-hex-row">
+                    <span class="cp-preview-chip" id="popCpPreviewChip"></span>
+                    <input type="text" class="cp-hex-input" id="popCpHexInput" maxlength="7" autocomplete="off" spellcheck="false" />
+                </div>
+            </div>
 
             <footer class="bottom-bar" id="popBottomBar">
                 <button type="button" class="primary-cta" id="popApplyBtn" disabled></button>

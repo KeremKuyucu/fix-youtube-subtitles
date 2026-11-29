@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Fix YouTube Subtitles – 유튜브 자막 정리"
+  },
+  "extDesc": {
+    "message": "유튜브 자동 번역 자막을 브라우저 안에서 직접 언어 문맥에 맞는 깔끔하고 읽기 쉬운 문장으로 재구성합니다."
+  }
+}

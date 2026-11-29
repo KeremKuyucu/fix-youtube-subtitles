@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Fix YouTube Subtitles – YouTube 字幕整理"
+  },
+  "extDesc": {
+    "message": "YouTubeの自動翻訳字幕をブラウザ内で直接、言語構造に合った読みやすい自然な文章に整えます。"
+  }
+}

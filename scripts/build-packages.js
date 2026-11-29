@@ -174,6 +174,20 @@ function buildTarget(targetName, manifestPath, version) {
         zipEntries.push({ name: relPath, data });
     }
 
+    const localesDir = path.join(ROOT_DIR, '_locales');
+    if (fs.existsSync(localesDir)) {
+        for (const loc of fs.readdirSync(localesDir).sort()) {
+            const msgAbs = path.join(localesDir, loc, 'messages.json');
+            if (!fs.existsSync(msgAbs)) continue;
+            const relPath = `_locales/${loc}/messages.json`;
+            const destAbs = path.join(outDir, relPath);
+            fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+            const data = fs.readFileSync(msgAbs);
+            fs.writeFileSync(destAbs, data);
+            zipEntries.push({ name: relPath, data });
+        }
+    }
+
     const zipName = `Fix-YouTube-Subtitles-v${version}-${targetName}.zip`;
     const zipPath = path.join(DIST_DIR, zipName);
     const zipBuffer = buildPosixZipBuffer(zipEntries);
