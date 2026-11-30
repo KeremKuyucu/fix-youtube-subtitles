@@ -121,6 +121,27 @@
                         </span>
                     </button>
                 </section>
+
+                <div class="hairline-divider" id="popVoiceDubDivider"></div>
+
+                <section class="deck-section" id="popVoiceDubSection">
+                    <button type="button" class="filter-toggle-row" id="popVoiceDubToggle" role="switch" aria-checked="false">
+                        <span class="filter-toggle-copy">
+                            <span class="filter-toggle-title" id="popVoiceDubLabel"></span>
+                            <span class="filter-toggle-example" id="popVoiceDubHint"></span>
+                        </span>
+                        <span class="switch-track" aria-hidden="true">
+                            <span class="switch-thumb"></span>
+                        </span>
+                    </button>
+                    <div class="dub-volume-row" id="popDubVolumeRow" hidden>
+                        <div class="dub-volume-head">
+                            <span class="dub-volume-label" id="popDubVolumeLabel"></span>
+                            <span class="dub-volume-val" id="popDubVolumeVal">100%</span>
+                        </div>
+                        <input type="range" class="dub-volume-slider" id="popDubVolumeSlider" min="50" max="200" step="5" value="100">
+                    </div>
+                </section>
             </div>
 
             <div class="tab-panel" id="tabPanelDual" role="tabpanel" aria-labelledby="popTabDual" hidden>
@@ -279,6 +300,8 @@
                             </svg>
                         </button>
                     </div>
+
+                    <div class="ai-orig-lock-note" id="popAiOrigLockNote" hidden></div>
 
                     <button type="button" class="ai-onboard-cta" id="popAiOnboardBtn" hidden>
                         <span class="ai-onboard-left">

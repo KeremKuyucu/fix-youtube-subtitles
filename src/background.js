@@ -694,19 +694,235 @@
         usageStore = { version: 2, byKey: {} };
     }
 
-    function dispatchRuntimeMessage(msg) {
+    const DUB_OFFSCREEN_PATH = 'tts-offscreen.html';
+    const DUB_IDLE_UNLOAD_MS = 4 * 60 * 1000;
+    let dubOffscreenPromise = null;
+    let dubDisposePromise = null;
+    let dubIdleTimer = null;
+    let dubDispatchSeq = 0;
+    let dubSessionEpoch = 0;
+    const dubTabLatestState = new Map();
+
+    function clearDubIdleUnload() {
+        if (dubIdleTimer) {
+            clearTimeout(dubIdleTimer);
+            dubIdleTimer = null;
+        }
+    }
+
+    function scheduleDubIdleUnload(delayMs = DUB_IDLE_UNLOAD_MS) {
+        clearDubIdleUnload();
+        if (!rawExtApi || !rawExtApi.offscreen) return;
+        const scheduledEpoch = dubSessionEpoch;
+        dubIdleTimer = setTimeout(() => {
+            dubIdleTimer = null;
+            if (scheduledEpoch === dubSessionEpoch) {
+                closeDubOffscreenDocument();
+            }
+        }, delayMs);
+    }
+
+    async function hasDubOffscreenDocument() {
+        if (!rawExtApi || !rawExtApi.offscreen) return false;
+        if (typeof globalThis.chrome !== 'undefined' && globalThis.chrome.runtime && typeof globalThis.chrome.runtime.getContexts === 'function') {
+            const offUrl = globalThis.chrome.runtime.getURL(DUB_OFFSCREEN_PATH);
+            const ctxs = await globalThis.chrome.runtime.getContexts({
+                contextTypes: ['OFFSCREEN_DOCUMENT'],
+                documentUrls: [offUrl]
+            });
+            return Array.isArray(ctxs) && ctxs.length > 0;
+        }
+        if (typeof rawExtApi.offscreen.hasDocument === 'function') {
+            return rawExtApi.offscreen.hasDocument();
+        }
+        return false;
+    }
+
+    async function closeDubOffscreenDocument() {
+        clearDubIdleUnload();
+        if (!rawExtApi || !rawExtApi.offscreen || typeof rawExtApi.offscreen.closeDocument !== 'function') {
+            return { ok: true };
+        }
+        if (dubDisposePromise) return dubDisposePromise;
+        const closeEpoch = ++dubSessionEpoch;
+
+        dubDisposePromise = (async () => {
+            if (dubOffscreenPromise) {
+                try { await dubOffscreenPromise; } catch (e) { }
+            }
+            if (closeEpoch !== dubSessionEpoch) return { ok: true, aborted: true };
+            if (!(await hasDubOffscreenDocument())) return { ok: true };
+            try {
+                await Promise.race([
+                    globalThis.chrome.runtime.sendMessage({ target: 'fys-offscreen', action: 'DISPOSE' }).catch(() => { }),
+                    new Promise((resolve) => setTimeout(resolve, 600))
+                ]);
+            } catch (e) { }
+            if (closeEpoch !== dubSessionEpoch) return { ok: true, aborted: true };
+            try {
+                if (await hasDubOffscreenDocument()) {
+                    await rawExtApi.offscreen.closeDocument();
+                }
+            } catch (e) { }
+            dubTabLatestState.clear();
+            return { ok: true };
+        })();
+
+        try {
+            return await dubDisposePromise;
+        } finally {
+            dubDisposePromise = null;
+        }
+    }
+
+    async function ensureDubOffscreenDocument() {
+        if (!rawExtApi || !rawExtApi.offscreen || typeof rawExtApi.offscreen.createDocument !== 'function') {
+            return false;
+        }
+        if (dubDisposePromise) {
+            try { await dubDisposePromise; } catch (e) { }
+        }
+        if (await hasDubOffscreenDocument()) return true;
+        if (dubOffscreenPromise) return dubOffscreenPromise;
+
+        dubOffscreenPromise = (async () => {
+            try {
+                await rawExtApi.offscreen.createDocument({
+                    url: DUB_OFFSCREEN_PATH,
+                    reasons: [rawExtApi.offscreen.Reason.AUDIO_PLAYBACK],
+                    justification: 'Synthesize and play local Turkish EMA Lightning voiceover aligned to YouTube subtitle cues'
+                });
+                return true;
+            } catch (err) {
+                const msg = err && err.message ? err.message.toLowerCase() : '';
+                if (msg.includes('single offscreen document')) return true;
+                throw err;
+            } finally {
+                dubOffscreenPromise = null;
+            }
+        })();
+
+        return dubOffscreenPromise;
+    }
+
+    async function forwardToDubOffscreen(action, msg, sender) {
+        if (!rawExtApi || !rawExtApi.offscreen) {
+            return { ok: false, supported: false };
+        }
+        if (action === 'DISPOSE') {
+            return closeDubOffscreenDocument();
+        }
+        dubSessionEpoch += 1;
+        if (action === 'PLAY' || action === 'PREFETCH' || action === 'RESUME' || action === 'PREPARE') {
+            scheduleDubIdleUnload();
+        } else if (action === 'STOP' || action === 'PAUSE') {
+            scheduleDubIdleUnload();
+        }
+
+        const tabId = sender && sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : (msg && msg.tabId);
+        const stateKey = tabId !== undefined ? tabId : '__global';
+        let playSeq = 0;
+
+        if (action === 'PLAY' || action === 'PAUSE' || action === 'STOP' || action === 'RESUME') {
+            playSeq = ++dubDispatchSeq;
+            dubTabLatestState.set(stateKey, { action, seq: playSeq });
+        }
+
+        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME') {
+            if (dubOffscreenPromise) {
+                try { await dubOffscreenPromise; } catch (e) { }
+            }
+            const exists = await hasDubOffscreenDocument();
+            if (!exists) return { ok: true };
+        } else {
+            const ready = await ensureDubOffscreenDocument();
+            if (!ready) return { ok: false, supported: false };
+            if (action === 'PLAY') {
+                const latest = dubTabLatestState.get(stateKey);
+                if (latest && latest.seq !== playSeq) {
+                    return { ok: false, stale: true };
+                }
+            }
+        }
+
+        return globalThis.chrome.runtime.sendMessage({
+            target: 'fys-offscreen',
+            action,
+            tabId,
+            text: msg && msg.text,
+            cueIdx: msg && msg.cueIdx,
+            targetDurationSec: msg && msg.targetDurationSec,
+            playGeneration: msg && msg.playGeneration,
+            keepContinuation: Boolean(msg && msg.keepContinuation),
+            dubGain: msg && msg.dubGain
+        });
+    }
+
+    async function forwardDubEventToTab(msg) {
+        scheduleDubIdleUnload();
+        if (typeof msg.tabId === 'number' && rawExtApi && rawExtApi.tabs && typeof rawExtApi.tabs.sendMessage === 'function') {
+            try {
+                await rawExtApi.tabs.sendMessage(msg.tabId, {
+                    type: 'DUB_EVENT',
+                    event: msg.event,
+                    reason: msg.reason,
+                    cueIdx: msg.cueIdx,
+                    playGeneration: msg.playGeneration
+                });
+            } catch (e) { }
+        }
+        return { ok: true };
+    }
+
+    function dispatchRuntimeMessage(msg, sender) {
         if (!msg || typeof msg.type !== 'string') return undefined;
         if (msg.type === 'GEMINI_TEST_KEY') return handleTestKey(msg);
         if (msg.type === 'GEMINI_TRANSLATE_BATCH') return handleTranslateBatch(msg);
         if (msg.type === 'GEMINI_GET_USAGE') return handleGetUsage(msg);
+        if (msg.type === 'DUB_PREPARE') return forwardToDubOffscreen('PREPARE', msg, sender);
+        if (msg.type === 'DUB_PREFETCH') return forwardToDubOffscreen('PREFETCH', msg, sender);
+        if (msg.type === 'DUB_PLAY') return forwardToDubOffscreen('PLAY', msg, sender);
+        if (msg.type === 'DUB_PAUSE') return forwardToDubOffscreen('PAUSE', msg, sender);
+        if (msg.type === 'DUB_RESUME') return forwardToDubOffscreen('RESUME', msg, sender);
+        if (msg.type === 'DUB_STOP') return forwardToDubOffscreen('STOP', msg, sender);
+        if (msg.type === 'DUB_SET_VOLUME') return forwardToDubOffscreen('SET_VOLUME', msg, sender);
+        if (msg.type === 'DUB_DISPOSE') return forwardToDubOffscreen('DISPOSE', msg, sender);
+        if (msg.type === 'DUB_OFFSCREEN_EVENT') return forwardDubEventToTab(msg);
         return undefined;
+    }
+
+    // Automatically free offscreen WebGPU/ONNX RAM whenever user disables dubbing or closes all YouTube tabs
+    if (rawExtApi && rawExtApi.storage && rawExtApi.storage.onChanged) {
+        try {
+            rawExtApi.storage.onChanged.addListener((changes, area) => {
+                if (area === 'local' && changes && changes.voiceDubEnabled && changes.voiceDubEnabled.newValue === false) {
+                    closeDubOffscreenDocument();
+                }
+            });
+        } catch (e) { }
+    }
+    if (rawExtApi && rawExtApi.tabs && rawExtApi.tabs.onRemoved) {
+        try {
+            rawExtApi.tabs.onRemoved.addListener(async (tabId) => {
+                dubTabLatestState.delete(tabId);
+                if (!rawExtApi.offscreen || !(await hasDubOffscreenDocument())) return;
+                if (typeof rawExtApi.tabs.query === 'function') {
+                    rawExtApi.tabs.query({ url: ['https://www.youtube.com/*'] }, (tabs) => {
+                        if (globalThis.chrome && globalThis.chrome.runtime && globalThis.chrome.runtime.lastError) return;
+                        if (!Array.isArray(tabs) || tabs.length === 0) {
+                            closeDubOffscreenDocument();
+                        }
+                    });
+                }
+            });
+        } catch (e) { }
     }
 
     if (rawExtApi && rawExtApi.runtime && rawExtApi.runtime.onMessage) {
         if (hasBrowserApi) {
             // Firefox MV3 native Promise-return message handler
-            globalThis.browser.runtime.onMessage.addListener((msg) => {
-                const promise = dispatchRuntimeMessage(msg);
+            globalThis.browser.runtime.onMessage.addListener((msg, sender) => {
+                const promise = dispatchRuntimeMessage(msg, sender);
                 if (!promise) return undefined;
                 return promise.catch((err) => ({
                     ok: false,
@@ -716,8 +932,8 @@
             });
         } else {
             // Chromium MV3 callback message handler
-            globalThis.chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-                const promise = dispatchRuntimeMessage(msg);
+            globalThis.chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+                const promise = dispatchRuntimeMessage(msg, sender);
                 if (!promise) return;
                 promise
                     .then((resp) => sendResponse(resp))

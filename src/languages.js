@@ -334,6 +334,15 @@
             nativeLangHint: 'Seçtiğiniz dildeki YouTube altyazısı cümle yapısına göre düzenlenir.',
             langChangeBtn: 'Değiştir',
             langCloseBtn: 'Kapat',
+            langAutoName: 'Orijinal altyazıyı düzelt',
+            langAutoHint: 'Çeviri yapmaz. Videonun kendi dilindeki altyazıyı düzeltip gösterir.',
+            keepOriginalTitle: 'Orijinal altyazıyı koru',
+            keepOriginalHintOff: 'Açarsan çeviri kapanır, video kendi dilinde kalır',
+            keepOriginalHintOn: 'Çeviri kapalı · Videonun kendi dili ({lang})',
+            keepOriginalHintOnIdle: 'Çeviri kapalı · Videonun kendi dili kullanılacak',
+            aiDisabledByOrigHint: 'Orijinal dil açıkken çeviri kapalıdır',
+            aiBadgeOff: 'Kapalı',
+            aiOrigLockBanner: 'Orijinal altyazıyı koru (AUTO) açık olduğu için çeviri kapalıdır. Çevirmek için Genel sekmesinden bir dil seçin.',
             styleTitle: 'ALTYAZI STİLİ',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -341,6 +350,10 @@
             resetTitle: '24px varsayılana sıfırla',
             soundTagsTitle: 'Ses etiketlerini gizle',
             soundTagsExample: '[Müzik] [Gülme] [Alkış]',
+            voiceDubTitle: 'Sesli Dublaj (TR · Beta)',
+            voiceDubHint: 'Altyazıyı okurken videonun konuşma sesini kısar',
+            voiceDubPreparing: 'Ses modeli hazırlanıyor · İlk kullanımda 30-40 sn bekleyin...',
+            dubVolumeLabel: 'Dublaj sesi',
             textColorTitle: 'Altyazı rengi',
             bgColorTitle: 'Arka plan rengi',
             borderColorTitle: 'Sınır çizgisi',
@@ -429,6 +442,15 @@
             nativeLangHint: 'Rebuilds YouTube captions using phrasing rules tailored to your language.',
             langChangeBtn: 'Change',
             langCloseBtn: 'Close',
+            langAutoName: 'Fix original subtitles',
+            langAutoHint: 'Does not translate. Fixes captions in the video’s own language.',
+            keepOriginalTitle: 'Keep original subtitles',
+            keepOriginalHintOff: 'Turn on to stop translating & use video language',
+            keepOriginalHintOn: 'Translation off · Video language ({lang})',
+            keepOriginalHintOnIdle: 'Translation off · Uses video’s own language',
+            aiDisabledByOrigHint: 'Translation is off while keeping original',
+            aiBadgeOff: 'Off',
+            aiOrigLockBanner: 'Translation is disabled while AUTO (Fix original subtitles) is active. Choose a target language in General to translate.',
             styleTitle: 'CAPTION STYLE',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -436,6 +458,10 @@
             resetTitle: 'Reset to 24px default',
             soundTagsTitle: 'Hide sound tags',
             soundTagsExample: '[Music] [Laughing]',
+            voiceDubTitle: 'Voice Dubbing (TR · Beta)',
+            voiceDubHint: 'Reads Turkish subtitles aloud & ducks video speech',
+            voiceDubPreparing: 'Preparing voice model · First run may take 30-40s...',
+            dubVolumeLabel: 'Dubbing volume',
             textColorTitle: 'Text color',
             bgColorTitle: 'Background',
             borderColorTitle: 'Border glow',
@@ -521,6 +547,8 @@
             activeChip: 'Activo',
             nativeLangTitle: 'IDIOMA DE SUBTÍTULOS',
             nativeLangHint: 'Reorganiza los subtítulos de YouTube según la estructura de tu idioma.',
+            langAutoName: 'Corregir subtítulos originales',
+            keepOriginalTitle: 'Mantener idioma original',
             styleTitle: 'ESTILO',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -528,6 +556,9 @@
             resetTitle: 'Restablecer a 24px',
             soundTagsTitle: 'Ocultar etiquetas de sonido',
             soundTagsExample: '[Música] [Risas]',
+            voiceDubTitle: 'Doblaje de voz (TR · Beta)',
+            voiceDubHint: 'Lee subtítulos en turco y atenúa el audio del video',
+            voiceDubPreparing: 'Preparando modelo de voz · La primera vez puede tardar 30-40s...',
             textColorTitle: 'Color del texto',
             bgColorTitle: 'Fondo',
             borderColorTitle: 'Borde luminoso',
@@ -569,6 +600,8 @@
             activeChip: 'Aktiv',
             nativeLangTitle: 'UNTERTITELSPRACHE',
             nativeLangHint: 'Strukturiert YouTube-Untertitel passend zu Ihrer Sprache neu.',
+            langAutoName: 'Originale Untertitel korrigieren',
+            keepOriginalTitle: 'Originalsprache behalten',
             styleTitle: 'STIL',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -576,6 +609,9 @@
             resetTitle: 'Auf 24px zurücksetzen',
             soundTagsTitle: 'Geräusch-Tags ausblenden',
             soundTagsExample: '[Musik] [Lachen]',
+            voiceDubTitle: 'Sprachausgabe (TR · Beta)',
+            voiceDubHint: 'Liest türkische Untertitel vor & senkt Videostimme',
+            voiceDubPreparing: 'Sprachmodell wird geladen · Beim ersten Mal 30-40 Sek. warten...',
             textColorTitle: 'Textfarbe',
             bgColorTitle: 'Hintergrund',
             borderColorTitle: 'Konturleuchten',
@@ -617,6 +653,8 @@
             activeChip: 'Actif',
             nativeLangTitle: 'LANGUE DES SOUS-TITRES',
             nativeLangHint: 'Restructure les sous-titres YouTube selon les règles de votre langue.',
+            langAutoName: 'Corriger les sous-titres d’origine',
+            keepOriginalTitle: 'Garder la langue d’origine',
             styleTitle: 'STYLE',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -624,6 +662,9 @@
             resetTitle: 'Réinitialiser à 24px',
             soundTagsTitle: 'Masquer les sons',
             soundTagsExample: '[Musique] [Rires]',
+            voiceDubTitle: 'Doublage vocal (TR · Beta)',
+            voiceDubHint: 'Lit les sous-titres turcs et atténue la vidéo',
+            voiceDubPreparing: 'Préparation du modèle vocal · Patientez 30-40s au 1er lancement...',
             textColorTitle: 'Couleur du texte',
             bgColorTitle: 'Arrière-plan',
             borderColorTitle: 'Bordure lumineuse',
@@ -665,6 +706,8 @@
             activeChip: 'Ativo',
             nativeLangTitle: 'IDIOMA DA LEGENDA',
             nativeLangHint: 'Reorganiza as legendas do YouTube conforme a estrutura do seu idioma.',
+            langAutoName: 'Corrigir legendas originais',
+            keepOriginalTitle: 'Manter idioma original',
             styleTitle: 'ESTILO',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -672,6 +715,9 @@
             resetTitle: 'Redefinir para 24px',
             soundTagsTitle: 'Ocultar tags de som',
             soundTagsExample: '[Música] [Risos]',
+            voiceDubTitle: 'Dublagem por voz (TR · Beta)',
+            voiceDubHint: 'Lê legendas em turco e atenua a voz do vídeo',
+            voiceDubPreparing: 'Preparando modelo de voz · La primera vez puede tardar 30-40s...',
             textColorTitle: 'Cor do texto',
             bgColorTitle: 'Fundo',
             borderColorTitle: 'Borda luminosa',
@@ -713,6 +759,8 @@
             activeChip: 'Attivo',
             nativeLangTitle: 'LINGUA SOTTOTITOLI',
             nativeLangHint: 'Ristruttura i sottotitoli YouTube secondo le regole della tua lingua.',
+            langAutoName: 'Correggi i sottotitoli originali',
+            keepOriginalTitle: 'Mantieni lingua originale',
             styleTitle: 'STILE',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -720,6 +768,9 @@
             resetTitle: 'Ripristina a 24px',
             soundTagsTitle: 'Nascondi tag audio',
             soundTagsExample: '[Musica] [Risate]',
+            voiceDubTitle: 'Doppiaggio vocale (TR · Beta)',
+            voiceDubHint: 'Legge i sottotitoli turchi e attenua la voce video',
+            voiceDubPreparing: 'Preparazione modello vocale · La prima volta può richiedere 30-40s...',
             textColorTitle: 'Colore testo',
             bgColorTitle: 'Sfondo',
             borderColorTitle: 'Bordo luminoso',
@@ -761,6 +812,8 @@
             activeChip: 'Actief',
             nativeLangTitle: 'ONDERTITELTAAL',
             nativeLangHint: 'Herstructureert YouTube-ondertitels op basis van jouw taalregels.',
+            langAutoName: 'Originele ondertiteling herstellen',
+            keepOriginalTitle: 'Originele taal behouden',
             styleTitle: 'STIJL',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -768,6 +821,9 @@
             resetTitle: 'Herstel naar 24px',
             soundTagsTitle: 'Geluidstags verbergen',
             soundTagsExample: '[Muziek] [Gelach]',
+            voiceDubTitle: 'Stemnasynchronisatie (TR · Beta)',
+            voiceDubHint: 'Leest Turkse ondertitels voor en dempt video-spraak',
+            voiceDubPreparing: 'Stemmodel voorbereiden · Eerste keer kan 30-40s duren...',
             textColorTitle: 'Tekstkleur',
             bgColorTitle: 'Achtergrond',
             borderColorTitle: 'Randgloed',
@@ -809,6 +865,8 @@
             activeChip: 'Активно',
             nativeLangTitle: 'ЯЗЫК СУБТИТРОВ',
             nativeLangHint: 'Перестраивает субтитры YouTube под правила выбранного языка.',
+            langAutoName: 'Исправить оригинальные субтитры',
+            keepOriginalTitle: 'Сохранить язык видео',
             styleTitle: 'СТИЛЬ',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -816,6 +874,9 @@
             resetTitle: 'Сбросить на 24px',
             soundTagsTitle: 'Скрыть теги звуков',
             soundTagsExample: '[Музыка] [Смех]',
+            voiceDubTitle: 'Озвучка (TR · Beta)',
+            voiceDubHint: 'Читает турецкие субтитры и приглушает речь видео',
+            voiceDubPreparing: 'Подготовка голосовой модели · Первый запуск 30-40 сек...',
             textColorTitle: 'Цвет текста',
             bgColorTitle: 'Фон текста',
             borderColorTitle: 'Свечение рамки',
@@ -857,6 +918,8 @@
             activeChip: 'نشط',
             nativeLangTitle: 'لغة الترجمة',
             nativeLangHint: 'يعيد تنسيق ترجمة يوتيوب وفق قواعد لغتك.',
+            langAutoName: 'إصلاح الترجمة الأصلية',
+            keepOriginalTitle: 'الاحتفاظ بلغة الفيديو',
             styleTitle: 'النمط',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -864,6 +927,9 @@
             resetTitle: 'إعادة ضبط 24px',
             soundTagsTitle: 'إخفاء وسوم الصوت',
             soundTagsExample: '[موسيقى] [ضحك]',
+            voiceDubTitle: 'دبلجة صوتية (TR · Beta)',
+            voiceDubHint: 'تقرأ الترجمة التركية وتخفض صوت المتحدث بالفيديو',
+            voiceDubPreparing: 'جارٍ تجهيز نموذج الصوت · قد يستغرق 30-40 ثانية أول مرة...',
             textColorTitle: 'لون النص',
             bgColorTitle: 'لون الخلفية',
             borderColorTitle: 'توهج الإطار',
@@ -905,6 +971,8 @@
             activeChip: '有効',
             nativeLangTitle: '字幕の言語',
             nativeLangHint: '選択した言語の構造に合わせてYouTube字幕を整えます。',
+            langAutoName: '元の字幕を整える',
+            keepOriginalTitle: '動画の元の言語を保つ',
             styleTitle: 'スタイル',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -912,6 +980,9 @@
             resetTitle: '24pxに戻す',
             soundTagsTitle: '効果音タグを非表示',
             soundTagsExample: '[音楽] [笑い]',
+            voiceDubTitle: '音声吹き替え (TR · Beta)',
+            voiceDubHint: 'トルコ語字幕を読み上げ、動画の音量を自動で下げます',
+            voiceDubPreparing: '音声モデルを準備中 · 初回は30〜40秒かかる場合があります...',
             textColorTitle: '文字色',
             bgColorTitle: '背景色',
             borderColorTitle: '枠線グロー',
@@ -953,6 +1024,8 @@
             activeChip: '활성',
             nativeLangTitle: '자막 언어',
             nativeLangHint: '선택한 언어의 문장 구조에 맞게 유튜브 자막을 정리합니다.',
+            langAutoName: '원본 자막 정리하기',
+            keepOriginalTitle: '영상 원본 언어 유지',
             styleTitle: '스타일',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -960,6 +1033,9 @@
             resetTitle: '24px로 초기화',
             soundTagsTitle: '효과음 태그 숨기기',
             soundTagsExample: '[음악] [웃음]',
+            voiceDubTitle: '음성 더빙 (TR · Beta)',
+            voiceDubHint: '터키어 자막을 읽고 영상 음성을 낮춥니다',
+            voiceDubPreparing: '음성 모델 준비 중 · 첫 실행 시 30~40초 걸릴 수 있습니다...',
             textColorTitle: '글자 색',
             bgColorTitle: '배경 색',
             borderColorTitle: '테두리 빛',
@@ -1001,6 +1077,8 @@
             activeChip: '已启用',
             nativeLangTitle: '字幕语言',
             nativeLangHint: '根据所选语言的句式规律重新断句整理 YouTube 字幕。',
+            langAutoName: '整理原文字幕',
+            keepOriginalTitle: '保留视频原语言',
             styleTitle: '字幕样式',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -1008,6 +1086,9 @@
             resetTitle: '重置为 24px',
             soundTagsTitle: '隐藏音效标签',
             soundTagsExample: '[音乐] [笑声]',
+            voiceDubTitle: '语音配音 (TR · Beta)',
+            voiceDubHint: '朗读土耳其语字幕并降低原视频人声',
+            voiceDubPreparing: '正在准备语音模型 · 首次使用可能需要30-40秒，请稍候...',
             textColorTitle: '字幕颜色',
             bgColorTitle: '背景颜色',
             borderColorTitle: '边框光晕',
@@ -1049,6 +1130,8 @@
             activeChip: 'सक्रिय',
             nativeLangTitle: 'सबटाइटल भाषा',
             nativeLangHint: 'आपकी भाषा के नियमों के अनुसार YouTube सबटाइटल व्यवस्थित करता है।',
+            langAutoName: 'मूल सबटाइटल ठीक करें',
+            keepOriginalTitle: 'वीडियो की मूल भाषा रखें',
             styleTitle: 'शैली',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -1056,6 +1139,9 @@
             resetTitle: '24px पर रीसेट करें',
             soundTagsTitle: 'ध्वनि टैग छिपाएं',
             soundTagsExample: '[संगीत] [हँसी]',
+            voiceDubTitle: 'वॉइस डबिंग (TR · Beta)',
+            voiceDubHint: 'तुर्की सबटाइटल पढ़ता है और वीडियो की आवाज़ कम करता है',
+            voiceDubPreparing: 'वॉइस मॉडल तैयार हो रहा है · पहली बार 30-40 सेकंड लग सकते हैं...',
             textColorTitle: 'टेक्स्ट रंग',
             bgColorTitle: 'पृष्ठभूमि',
             borderColorTitle: 'बॉर्डर ग्लो',
@@ -1097,6 +1183,8 @@
             activeChip: 'Aktywne',
             nativeLangTitle: 'JĘZYK NAPISÓW',
             nativeLangHint: 'Porządkuje napisy YouTube według zasad Twojego języka.',
+            langAutoName: 'Popraw oryginalne napisy',
+            keepOriginalTitle: 'Zachowaj język filmu',
             styleTitle: 'STYL',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -1104,6 +1192,9 @@
             resetTitle: 'Przywróć 24px',
             soundTagsTitle: 'Ukryj tagi dźwięków',
             soundTagsExample: '[Muzyka] [Śmiech]',
+            voiceDubTitle: 'Dubbing głosowy (TR · Beta)',
+            voiceDubHint: 'Czyta tureckie napisy i ścisza głos w wideo',
+            voiceDubPreparing: 'Przygotowywanie modelu głosu · Pierwsze uruchomienie 30-40s...',
             textColorTitle: 'Kolor tekstu',
             bgColorTitle: 'Tło napisów',
             borderColorTitle: 'Poświata obramowania',
@@ -1145,6 +1236,8 @@
             activeChip: 'Активно',
             nativeLangTitle: 'МОВА СУБТИТРІВ',
             nativeLangHint: 'Упорядковує субтитри YouTube за правилами вашої мови.',
+            langAutoName: 'Виправити оригінальні субтитри',
+            keepOriginalTitle: 'Зберегти мову відео',
             styleTitle: 'СТИЛЬ',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -1152,6 +1245,9 @@
             resetTitle: 'Скинути до 24px',
             soundTagsTitle: 'Сховати теги звуків',
             soundTagsExample: '[Музика] [Сміх]',
+            voiceDubTitle: 'Озвучення (TR · Beta)',
+            voiceDubHint: 'Читає турецькі субтитри і приглушує голос відео',
+            voiceDubPreparing: 'Підготовка голосової моделі · Перший запуск 30-40 сек...',
             textColorTitle: 'Колір тексту',
             bgColorTitle: 'Фон тексту',
             borderColorTitle: 'Світіння рамки',
@@ -1193,6 +1289,8 @@
             activeChip: 'Aktiv',
             nativeLangTitle: 'UNDERTEXTSPRÅK',
             nativeLangHint: 'Strukturerar YouTube-undertexter efter ditt språks regler.',
+            langAutoName: 'Korrigera originalundertexter',
+            keepOriginalTitle: 'Behåll originalspråk',
             styleTitle: 'STIL',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -1200,6 +1298,9 @@
             resetTitle: 'Återställ till 24px',
             soundTagsTitle: 'Dölj ljudtaggar',
             soundTagsExample: '[Musik] [Skratt]',
+            voiceDubTitle: 'Röstdubbning (TR · Beta)',
+            voiceDubHint: 'Läser turkiska undertexter och dämpar videotalet',
+            voiceDubPreparing: 'Förbereder röstmodell · Första gången tar 30-40 sek...',
             textColorTitle: 'Textfärg',
             bgColorTitle: 'Bakgrund',
             borderColorTitle: 'Kantglöd',
@@ -1241,6 +1342,8 @@
             activeChip: 'Aktif',
             nativeLangTitle: 'BAHASA SUBTITLE',
             nativeLangHint: 'Menata ulang subtitle YouTube sesuai struktur bahasa Anda.',
+            langAutoName: 'Perbaiki subtitle asli',
+            keepOriginalTitle: 'Pertahankan bahasa video',
             styleTitle: 'GAYA',
             modeKaraoke: 'KARAOKE',
             modePlain: 'NORMAL',
@@ -1248,6 +1351,9 @@
             resetTitle: 'Reset ke 24px',
             soundTagsTitle: 'Sembunyikan tag suara',
             soundTagsExample: '[Musik] [Tawa]',
+            voiceDubTitle: 'Sulih Suara (TR · Beta)',
+            voiceDubHint: 'Membaca subtitle Turki & mengecilkan suara video',
+            voiceDubPreparing: 'Menyiapkan model suara · Pertama kali perlu 30-40 detik...',
             textColorTitle: 'Warna teks',
             bgColorTitle: 'Latar belakang',
             borderColorTitle: 'Cahaya tepi',
@@ -1327,12 +1433,77 @@
         return byBase ? byBase.code : 'en';
     }
 
+    const RTL_BASE_CODES = new Set(['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'sd', 'ug', 'iw']);
+
+    function isAutoLanguageCode(langCode) {
+        return String(langCode || '').trim().toLowerCase() === 'auto';
+    }
+
+    /**
+     * Resolves a raw BCP-47 caption tag (e.g. "en-US", "tr-TR", "zh-Hant", "el")
+     * into a canonical language code, mapping "auto" to fallbackCode or browser UI language.
+     */
+    function resolveLanguageCode(rawCode, fallbackCode) {
+        if (!rawCode || isAutoLanguageCode(rawCode)) {
+            const fb = fallbackCode && !isAutoLanguageCode(fallbackCode)
+                ? fallbackCode
+                : detectBrowserLanguageCode();
+            return resolveLanguageCode(fb, 'en');
+        }
+        const trimmed = String(rawCode).trim();
+        const lower = trimmed.toLowerCase();
+        const direct = POPULAR_LANGUAGES.find(l => l.code.toLowerCase() === lower);
+        if (direct) return direct.code;
+        if (lower === 'zh' || lower.startsWith('zh-') || lower.startsWith('zh_')) {
+            return 'zh-Hans';
+        }
+        let base = lower.split(/[-_]/)[0];
+        if (base === 'iw') base = 'he';
+        if (base === 'in') base = 'id';
+        const byBase = POPULAR_LANGUAGES.find(l => l.code.toLowerCase() === base);
+        if (byBase) return byBase.code;
+        if (/^[a-z]{2,3}$/.test(base)) return base;
+        return fallbackCode && !isAutoLanguageCode(fallbackCode)
+            ? resolveLanguageCode(fallbackCode, 'en')
+            : detectBrowserLanguageCode();
+    }
+
     function getLanguageMeta(langCode) {
-        return POPULAR_LANGUAGES.find(l => l.code === langCode) || POPULAR_LANGUAGES[0];
+        if (isAutoLanguageCode(langCode)) {
+            const browserUi = getBrowserUiStrings();
+            return {
+                code: 'auto',
+                short: 'AUTO',
+                name: browserUi.langAutoName || 'Fix original subtitles',
+                englishName: 'Fix original subtitles',
+                dir: 'ltr'
+            };
+        }
+        if (!langCode) return POPULAR_LANGUAGES[0];
+        const lower = String(langCode).trim().toLowerCase();
+        const exact = POPULAR_LANGUAGES.find(l => l.code.toLowerCase() === lower);
+        if (exact) return exact;
+        const resolved = resolveLanguageCode(langCode, POPULAR_LANGUAGES[0].code);
+        const matched = POPULAR_LANGUAGES.find(l => l.code === resolved);
+        if (matched) return matched;
+        const base = resolved.split(/[-_]/)[0].toLowerCase();
+        if (/^[a-z]{2,3}$/.test(base)) {
+            return {
+                code: base,
+                short: base.toUpperCase(),
+                name: base.toUpperCase(),
+                englishName: base.toUpperCase(),
+                dir: RTL_BASE_CODES.has(base) ? 'rtl' : 'ltr'
+            };
+        }
+        return POPULAR_LANGUAGES[0];
     }
 
     function getLangProfile(langCode) {
-        const meta = getLanguageMeta(langCode);
+        const effectiveCode = (!langCode || isAutoLanguageCode(langCode))
+            ? detectBrowserLanguageCode()
+            : langCode;
+        const meta = getLanguageMeta(effectiveCode);
         const specific = LANGUAGE_RULES[meta.code] || LANGUAGE_RULES.en;
         return {
             code: meta.code,
@@ -1342,7 +1513,7 @@
             maxLineChars: specific.maxLineChars || DEFAULT_LATIN_PROFILE.maxLineChars,
             maxCueChars: specific.maxCueChars || DEFAULT_LATIN_PROFILE.maxCueChars,
             targetCueChars: specific.targetCueChars || DEFAULT_LATIN_PROFILE.targetCueChars,
-            dir: specific.dir || meta.dir || 'ltr',
+            dir: meta.dir === 'rtl' ? 'rtl' : (specific.dir || meta.dir || 'ltr'),
             breakBefore: new Set(specific.breakBefore || []),
             softBreakBefore: new Set(specific.softBreakBefore || []),
             noBreakBefore: new Set(specific.noBreakBefore || []),
@@ -1352,7 +1523,8 @@
     }
 
     function getUiStrings(langCode) {
-        const code = langCode || detectBrowserLanguageCode();
+        const effectiveCode = isAutoLanguageCode(langCode) ? detectBrowserLanguageCode() : langCode;
+        const code = effectiveCode || detectBrowserLanguageCode();
         const specific = UI_STRINGS[code] || UI_STRINGS[detectBrowserLanguageCode(code)] || UI_STRINGS.en;
         return specific === UI_STRINGS.en ? UI_STRINGS.en : { ...UI_STRINGS.en, ...specific };
     }
@@ -1363,7 +1535,8 @@
 
     function getPreviewData(targetLangCode) {
         const browserCode = detectBrowserLanguageCode();
-        const targetMeta = getLanguageMeta(targetLangCode);
+        const effectiveTarget = isAutoLanguageCode(targetLangCode) ? browserCode : targetLangCode;
+        const targetMeta = getLanguageMeta(effectiveTarget);
         const uiPreview = PREVIEW_DATA[browserCode] || PREVIEW_DATA.en;
         const sample = PREVIEW_DATA[targetMeta.code] || PREVIEW_DATA.en;
         return {
@@ -1377,17 +1550,26 @@
 
     /**
      * Picks the default secondary subtitle language for dual-language mode:
-     * English for every non-English primary language (e.g. TR+EN, FR+EN),
-     * and Spanish when the primary language is already English.
+     * prefers the user's browser language when the primary language differs
+     * (e.g. EN+TR for Turkish browser, EN+DE for German browser), falls back to
+     * English for non-English primary tracks matching browser language (TR+EN),
+     * and Spanish only when both primary and browser languages are English (EN+ES).
      */
     function getDefaultSecondaryLang(primaryLangCode) {
-        const primary = getLanguageMeta(primaryLangCode || detectBrowserLanguageCode()).code;
+        const browserLang = getLanguageMeta(detectBrowserLanguageCode()).code;
+        const effectivePrimary = (!primaryLangCode || isAutoLanguageCode(primaryLangCode))
+            ? browserLang
+            : primaryLangCode;
+        const primary = getLanguageMeta(effectivePrimary).code;
+        if (primary !== browserLang) return browserLang;
         return primary === 'en' ? 'es' : 'en';
     }
 
     const api = {
         POPULAR_LANGUAGES,
         detectBrowserLanguageCode,
+        isAutoLanguageCode,
+        resolveLanguageCode,
         getDefaultSecondaryLang,
         getLanguageMeta,
         getLangProfile,

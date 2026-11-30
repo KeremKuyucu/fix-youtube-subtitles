@@ -31,6 +31,22 @@ const RUNTIME_FILES = [
     'src/overlay.css'
 ];
 
+const CHROME_EXPERIMENTAL_TTS_FILES = [
+    'tts-offscreen.html',
+    'src/ort.webgpu.min.js',
+    'src/supertonic-frontend.js',
+    'src/tts-offscreen.js',
+    'tts/ort-wasm-simd-threaded.asyncify.mjs',
+    'tts/ort-wasm-simd-threaded.asyncify.wasm',
+    'tts/supertonic3/tts.json',
+    'tts/supertonic3/unicode_indexer.json',
+    'tts/supertonic3/M1.json',
+    'tts/supertonic3/duration_predictor.onnx',
+    'tts/supertonic3/text_encoder.onnx',
+    'tts/supertonic3/vector_estimator.onnx',
+    'tts/supertonic3/vocoder.onnx'
+];
+
 // Precomputed IEEE 802.3 CRC-32 lookup table
 const CRC_TABLE = (() => {
     const table = new Uint32Array(256);
@@ -72,8 +88,9 @@ function buildPosixZipBuffer(entries) {
         const posixName = entry.name.replace(/\\/g, '/');
         const nameBuf = Buffer.from(posixName, 'utf8');
         const rawBuf = entry.data;
-        const deflated = zlib.deflateRawSync(rawBuf, { level: 9 });
-        const useDeflate = deflated.length < rawBuf.length;
+        const skipDeflate = /\.(onnx|wasm)$/i.test(posixName) && rawBuf.length > 5 * 1024 * 1024;
+        const deflated = skipDeflate ? null : zlib.deflateRawSync(rawBuf, { level: 9 });
+        const useDeflate = Boolean(deflated && deflated.length < rawBuf.length);
         const compBuf = useDeflate ? deflated : rawBuf;
         const method = useDeflate ? 8 : 0;
         const crc = crc32(rawBuf);
@@ -152,17 +169,31 @@ function validateManifestParity(chromeManifest, firefoxManifest) {
     }
 }
 
+function sanitizePlainChromeManifest(rawManifestBuffer) {
+    const parsed = JSON.parse(rawManifestBuffer.toString('utf8'));
+    if (Array.isArray(parsed.permissions)) {
+        parsed.permissions = parsed.permissions.filter((p) => p !== 'offscreen' && p !== 'tts');
+    }
+    return Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+}
+
 function buildTarget(targetName, manifestPath, version) {
     const outDir = path.join(DIST_DIR, targetName);
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(outDir, { recursive: true });
 
     const zipEntries = [];
-    const manifestData = fs.readFileSync(manifestPath);
+    const rawManifestData = fs.readFileSync(manifestPath);
+    const manifestData = targetName === 'chrome'
+        ? sanitizePlainChromeManifest(rawManifestData)
+        : rawManifestData;
     fs.writeFileSync(path.join(outDir, 'manifest.json'), manifestData);
     zipEntries.push({ name: 'manifest.json', data: manifestData });
 
-    for (const relPath of RUNTIME_FILES) {
+    const targetFiles = targetName === 'chrome-dub'
+        ? [...RUNTIME_FILES, ...CHROME_EXPERIMENTAL_TTS_FILES]
+        : RUNTIME_FILES;
+    for (const relPath of targetFiles) {
         const srcAbs = path.join(ROOT_DIR, relPath);
         if (!fs.existsSync(srcAbs)) {
             throw new Error(`Missing runtime file: ${relPath}`);
@@ -188,7 +219,8 @@ function buildTarget(targetName, manifestPath, version) {
         }
     }
 
-    const zipName = `Fix-YouTube-Subtitles-v${version}-${targetName}.zip`;
+    const zipSuffix = targetName === 'chrome-dub' ? 'Turkce-Dublaj-version' : targetName;
+    const zipName = `Fix-YouTube-Subtitles-v${version}-${zipSuffix}.zip`;
     const zipPath = path.join(DIST_DIR, zipName);
     const zipBuffer = buildPosixZipBuffer(zipEntries);
     fs.writeFileSync(zipPath, zipBuffer);
@@ -204,11 +236,18 @@ function main() {
     validateManifestParity(chromeManifest, firefoxManifest);
 
     fs.mkdirSync(DIST_DIR, { recursive: true });
-    const chromeOut = buildTarget('chrome', chromeManifestPath, chromeManifest.version);
+    const chromePlainOut = buildTarget('chrome', chromeManifestPath, chromeManifest.version);
+    const hasDubAssets = CHROME_EXPERIMENTAL_TTS_FILES.every((relPath) => fs.existsSync(path.join(ROOT_DIR, relPath)));
+    const chromeDubOut = hasDubAssets ? buildTarget('chrome-dub', chromeManifestPath, chromeManifest.version) : null;
     const firefoxOut = buildTarget('firefox', firefoxManifestPath, firefoxManifest.version);
 
-    console.log(`Built Chrome package:  ${chromeOut.zipPath} (${chromeOut.fileCount} files, ${chromeOut.bytes} bytes)`);
-    console.log(`Built Firefox package: ${firefoxOut.zipPath} (${firefoxOut.fileCount} files, ${firefoxOut.bytes} bytes)`);
+    console.log(`Built Chrome (Plain) package:   ${chromePlainOut.zipPath} (${chromePlainOut.fileCount} files, ${chromePlainOut.bytes} bytes)`);
+    if (chromeDubOut) {
+        console.log(`Built Turkish Dubbing package:  ${chromeDubOut.zipPath} (${chromeDubOut.fileCount} files, ${chromeDubOut.bytes} bytes)`);
+    } else {
+        console.log('Skipped Turkish Dubbing package (local TTS weights in tts/ not present).');
+    }
+    console.log(`Built Firefox package:          ${firefoxOut.zipPath} (${firefoxOut.fileCount} files, ${firefoxOut.bytes} bytes)`);
 }
 
 if (require.main === module) {

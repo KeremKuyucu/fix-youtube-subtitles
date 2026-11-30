@@ -5,6 +5,8 @@
     const {
         POPULAR_LANGUAGES,
         detectBrowserLanguageCode,
+        isAutoLanguageCode,
+        resolveLanguageCode,
         getDefaultSecondaryLang,
         getLanguageMeta,
         getBrowserUiStrings,
@@ -22,6 +24,7 @@
     const DEFAULT_PRIMARY_LANG = detectBrowserLanguageCode();
     const DEFAULTS = {
         targetLang: DEFAULT_PRIMARY_LANG,
+        lastManualLang: DEFAULT_PRIMARY_LANG,
         subtitleMode: 'plain',
         fontSize: 24,
         subtitleColor: '#FFFFFF',
@@ -34,6 +37,8 @@
         dualSecondaryColor: '#FFE066',
         dualSecondaryScale: 85,
         stripSoundTags: true,
+        voiceDubEnabled: false,
+        dubVolume: 100,
         aiTranslateEnabled: false,
         geminiApiKey: '',
         geminiBackupKeys: [],
@@ -46,6 +51,7 @@
     let tabStatus = null;
     let hasYoutubePermission = true;
     let activeTab = 'general'; // 'general' | 'dual' | 'appearance' | 'ai'
+    let dubLiveStatus = '';
     let langDrawerOpen = false;
     let aiDrawerOpen = false;
     let colorDrawerTarget = null; // null | 'text' | 'bg' | 'dual-primary' | 'dual-secondary'
@@ -119,9 +125,22 @@
         return Math.min(100, Math.max(0, Math.round(n)));
     }
 
+    function getEffectivePrimaryCode() {
+        if (!isAutoLanguageCode(state.targetLang)) {
+            return resolveLanguageCode(state.targetLang, DEFAULT_PRIMARY_LANG);
+        }
+        if (tabStatus && tabStatus.hasSubs && tabStatus.resolvedLang) {
+            return resolveLanguageCode(tabStatus.resolvedLang, DEFAULT_PRIMARY_LANG);
+        }
+        return DEFAULT_PRIMARY_LANG;
+    }
+
     function normalizeDualLang(raw, primaryCode) {
+        const effectivePrimary = isAutoLanguageCode(primaryCode)
+            ? getEffectivePrimaryCode()
+            : resolveLanguageCode(primaryCode || DEFAULT_PRIMARY_LANG, DEFAULT_PRIMARY_LANG);
         const valid = POPULAR_LANGUAGES.some((l) => l.code === raw);
-        if (!valid || raw === primaryCode) return getDefaultSecondaryLang(primaryCode);
+        if (!valid || raw === effectivePrimary) return getDefaultSecondaryLang(effectivePrimary);
         return raw;
     }
 
@@ -393,11 +412,13 @@
 
         document.getElementById('popDualLangLabel').textContent = ui.dualLangLabel;
         const langSelect = document.getElementById('popDualLangSelect');
-        const desiredSig = `${state.targetLang}:${secMeta.code}`;
+        const effectivePrimary = getEffectivePrimaryCode();
+        const isAuto = isAutoLanguageCode(state.targetLang);
+        const desiredSig = `${state.targetLang}:${effectivePrimary}:${secMeta.code}`;
         if (langSelect.dataset.sig !== desiredSig) {
             langSelect.textContent = '';
             for (const lang of POPULAR_LANGUAGES) {
-                if (lang.code === state.targetLang) continue;
+                if (!isAuto && lang.code === state.targetLang) continue;
                 const opt = document.createElement('option');
                 opt.value = lang.code;
                 opt.textContent = `${lang.short} · ${lang.name}`;
@@ -490,7 +511,7 @@
     }
 
     function renderPreview(ui, meta, secMeta) {
-        const preview = getPreviewData(state.targetLang);
+        const preview = getPreviewData(getEffectivePrimaryCode());
         const styleName = state.subtitleMode === 'karaoke' ? ui.modeKaraoke : ui.modePlain;
         const aiReady = Boolean(state.aiTranslateEnabled && state.geminiApiKey && state.geminiApiKey.trim());
         const isDualOn = Boolean(state.dualEnabled);
@@ -562,8 +583,12 @@
     function render() {
         const ui = getBrowserUiStrings();
         const browserMeta = getLanguageMeta(detectBrowserLanguageCode());
+        const isAuto = isAutoLanguageCode(state.targetLang);
+        const hasResolvedTabLang = Boolean(isAuto && tabStatus && tabStatus.hasSubs && tabStatus.resolvedLang);
+        const effectivePrimary = getEffectivePrimaryCode();
         const meta = getLanguageMeta(state.targetLang);
-        const secMeta = getLanguageMeta(normalizeDualLang(state.dualLang, state.targetLang));
+        const displayMeta = hasResolvedTabLang ? getLanguageMeta(effectivePrimary) : meta;
+        const secMeta = getLanguageMeta(normalizeDualLang(state.dualLang, effectivePrimary));
 
         document.documentElement.lang = browserMeta.code;
         document.documentElement.dir = browserMeta.dir || 'ltr';
@@ -571,7 +596,7 @@
         document.getElementById('popTabDualLabel').textContent = ui.tabDual;
         document.getElementById('popTabAppearanceLabel').textContent = ui.tabAppearance;
         document.getElementById('popTabAiLabel').textContent = ui.tabAi;
-        const aiActiveNow = Boolean(state.aiTranslateEnabled && state.geminiApiKey && state.geminiApiKey.trim());
+        const aiActiveNow = Boolean(!isAuto && state.aiTranslateEnabled && state.geminiApiKey && state.geminiApiKey.trim());
         document.getElementById('popTabDualDot').hidden = !state.dualEnabled;
         document.getElementById('popTabAiDot').hidden = !aiActiveNow;
         for (const tabBtn of document.querySelectorAll('.studio-tab')) {
@@ -583,11 +608,13 @@
         document.getElementById('tabPanelDual').hidden = activeTab !== 'dual';
         document.getElementById('tabPanelAppearance').hidden = activeTab !== 'appearance';
         document.getElementById('tabPanelAi').hidden = activeTab !== 'ai';
-        document.getElementById('topLangChip').textContent = state.dualEnabled ? `${meta.short}+${secMeta.short}` : meta.short;
+        document.getElementById('topLangChip').textContent = state.dualEnabled ? `${displayMeta.short}+${secMeta.short}` : displayMeta.short;
         document.getElementById('popLangCodeBadge').textContent = meta.short;
-        document.getElementById('topLangActiveName').textContent = meta.name;
+        document.getElementById('topLangActiveName').textContent = hasResolvedTabLang
+            ? `${meta.name} · ${displayMeta.name}`
+            : meta.name;
         document.getElementById('langSectionTitle').textContent = ui.nativeLangTitle;
-        document.getElementById('langSectionDesc').textContent = ui.nativeLangHint;
+        document.getElementById('langSectionDesc').textContent = (isAuto && ui.langAutoHint) ? ui.langAutoHint : ui.nativeLangHint;
         document.getElementById('popLangChangeLabel').textContent = langDrawerOpen ? ui.langCloseBtn : ui.langChangeBtn;
         const langTrigger = document.getElementById('popLangTrigger');
         const langDrawer = document.getElementById('popLangDrawer');
@@ -601,8 +628,8 @@
         document.getElementById('popFontVal').textContent = `${state.fontSize}px`;
         document.getElementById('popFontReset').title = ui.resetTitle;
 
-        renderColorSection(ui, meta, secMeta);
-        renderDualSection(ui, meta, secMeta);
+        renderColorSection(ui, displayMeta, secMeta);
+        renderDualSection(ui, displayMeta, secMeta);
 
         const soundToggle = document.getElementById('popSoundTagsToggle');
         const isStripOn = state.stripSoundTags !== false;
@@ -612,12 +639,61 @@
         document.getElementById('popSoundTagsLabel').textContent = ui.soundTagsTitle;
         document.getElementById('popSoundTagsExample').textContent = ui.soundTagsExample;
 
+        function normalizeDubVolume(val) {
+            const n = Number(val);
+            if (!Number.isFinite(n)) return 100;
+            return Math.min(200, Math.max(50, Math.round(n)));
+        }
+
+        function detectPopupDubSupport() {
+            if (typeof compat.isFirefoxRuntime === 'function' && compat.isFirefoxRuntime()) return false;
+            try {
+                if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+                    const mf = chrome.runtime.getManifest();
+                    if (mf && Array.isArray(mf.permissions)) {
+                        return mf.permissions.includes('offscreen');
+                    }
+                }
+            } catch (e) { }
+            return true;
+        }
+        const supportsDubbing = detectPopupDubSupport();
+        const dubSection = document.getElementById('popVoiceDubSection');
+        const dubDivider = document.getElementById('popVoiceDubDivider');
+        if (dubSection && dubDivider) {
+            dubSection.hidden = !supportsDubbing;
+            dubDivider.hidden = !supportsDubbing;
+            if (supportsDubbing) {
+                const dubToggle = document.getElementById('popVoiceDubToggle');
+                const isDubOn = Boolean(state.voiceDubEnabled);
+                const curDubVol = normalizeDubVolume(state.dubVolume);
+                dubToggle.classList.toggle('active', isDubOn);
+                dubToggle.setAttribute('aria-checked', String(isDubOn));
+                dubToggle.title = `${ui.voiceDubTitle}: ${ui.voiceDubHint}`;
+                document.getElementById('popVoiceDubLabel').textContent = ui.voiceDubTitle;
+                document.getElementById('popVoiceDubHint').textContent = (isDubOn && dubLiveStatus) ? dubLiveStatus : ui.voiceDubHint;
+
+                const volRow = document.getElementById('popDubVolumeRow');
+                const volSlider = document.getElementById('popDubVolumeSlider');
+                const volLabel = document.getElementById('popDubVolumeLabel');
+                const volVal = document.getElementById('popDubVolumeVal');
+                if (volRow) volRow.hidden = !isDubOn;
+                if (volLabel) volLabel.textContent = ui.dubVolumeLabel;
+                if (volVal) volVal.textContent = `${curDubVol}%`;
+                if (volSlider && Number(volSlider.value) !== curDubVol) {
+                    volSlider.value = String(curDubVol);
+                }
+            }
+        }
+
         // Render Gemini AI translation card & key drawer
         const hasKey = Boolean(state.geminiApiKey && state.geminiApiKey.trim());
-        const isAiOn = Boolean(state.aiTranslateEnabled);
+        const lockedByOrig = isAutoLanguageCode(state.targetLang);
+        const isAiOn = Boolean(!lockedByOrig && state.aiTranslateEnabled);
         const aiCard = document.getElementById('popAiCard');
         const aiToggle = document.getElementById('popAiToggle');
         const aiBadge = document.getElementById('popAiBadge');
+        const aiOrigLockNote = document.getElementById('popAiOrigLockNote');
         const aiEditBtn = document.getElementById('popAiEditKeyBtn');
         const aiOnboardBtn = document.getElementById('popAiOnboardBtn');
         const aiGuide = document.getElementById('popAiGuide');
@@ -628,14 +704,21 @@
         const aiClearBtn = document.getElementById('popAiClearBtn');
         const aiGetKeyLink = document.getElementById('popAiGetKeyLink');
 
+        aiCard.classList.toggle('is-disabled', lockedByOrig);
         aiCard.classList.toggle('active', isAiOn && hasKey);
+        aiToggle.disabled = lockedByOrig;
+        if (lockedByOrig) aiToggle.setAttribute('aria-disabled', 'true');
+        else aiToggle.removeAttribute('aria-disabled');
         aiToggle.classList.toggle('active', isAiOn && hasKey);
         aiToggle.setAttribute('aria-checked', String(isAiOn && hasKey));
         document.getElementById('popAiTitle').textContent = ui.aiTitle;
         document.getElementById('popAiOptional').textContent = ui.aiOptionalTag;
 
         aiBadge.className = 'ai-badge';
-        if (isAiOn && hasKey) {
+        if (lockedByOrig) {
+            aiBadge.hidden = false;
+            aiBadge.textContent = ui.aiBadgeOff || 'Off';
+        } else if (isAiOn && hasKey) {
             aiBadge.hidden = false;
             aiBadge.textContent = ui.aiBadgeConnected;
             aiBadge.classList.add('connected');
@@ -647,9 +730,14 @@
             aiBadge.textContent = '';
         }
 
-        const shouldShowDrawer = aiDrawerOpen || (isAiOn && !hasKey);
+        if (aiOrigLockNote) {
+            aiOrigLockNote.hidden = !lockedByOrig;
+            if (lockedByOrig) aiOrigLockNote.textContent = ui.aiOrigLockBanner;
+        }
+
+        const shouldShowDrawer = !lockedByOrig && (aiDrawerOpen || (isAiOn && !hasKey));
         aiCard.classList.toggle('drawer-open', shouldShowDrawer);
-        aiOnboardBtn.hidden = hasKey;
+        aiOnboardBtn.hidden = lockedByOrig || hasKey;
         aiOnboardBtn.classList.toggle('open', shouldShowDrawer);
         document.getElementById('popAiOnboardLabel').textContent = ui.aiGetFreeCta;
         document.getElementById('popAiNoCardPill').textContent = ui.aiNoCardTag;
@@ -796,11 +884,41 @@
 
         const grid = document.getElementById('langGrid');
         grid.textContent = '';
+
+        const autoMeta = getLanguageMeta('auto');
+        const autoBtn = document.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = `lang-btn lang-auto-btn${isAuto ? ' active' : ''}`;
+        autoBtn.title = `${autoMeta.name} (${autoMeta.englishName})`;
+        autoBtn.dataset.langCode = 'auto';
+
+        const autoCodeSpan = document.createElement('span');
+        autoCodeSpan.className = 'lang-code';
+        autoCodeSpan.textContent = autoMeta.short;
+
+        const autoNameSpan = document.createElement('span');
+        autoNameSpan.className = 'lang-label';
+        autoNameSpan.textContent = autoMeta.name;
+
+        autoBtn.appendChild(autoCodeSpan);
+        autoBtn.appendChild(autoNameSpan);
+        autoBtn.addEventListener('click', () => {
+            langDrawerOpen = false;
+            aiDrawerOpen = false;
+            const patch = { targetLang: 'auto', aiTranslateEnabled: false };
+            if (!isAutoLanguageCode(state.targetLang) && state.targetLang) {
+                patch.lastManualLang = state.targetLang;
+            }
+            savePatch(patch);
+        });
+        grid.appendChild(autoBtn);
+
         for (const lang of POPULAR_LANGUAGES) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = `lang-btn${lang.code === state.targetLang ? ' active' : ''}`;
             btn.title = `${lang.name} (${lang.englishName})`;
+            btn.dataset.langCode = lang.code;
 
             const codeSpan = document.createElement('span');
             codeSpan.className = 'lang-code';
@@ -814,10 +932,13 @@
             btn.appendChild(nameSpan);
             btn.addEventListener('click', () => {
                 langDrawerOpen = false;
-                const patch = { targetLang: lang.code };
+                const patch = { targetLang: lang.code, lastManualLang: lang.code };
                 if (lang.code === state.dualLang) {
-                    patch.dualLang = state.targetLang && state.targetLang !== lang.code
+                    const swapCandidate = !isAutoLanguageCode(state.targetLang)
                         ? state.targetLang
+                        : effectivePrimary;
+                    patch.dualLang = swapCandidate && swapCandidate !== lang.code
+                        ? swapCandidate
                         : getDefaultSecondaryLang(lang.code);
                 }
                 savePatch(patch);
@@ -829,7 +950,7 @@
             btn.classList.toggle('active', btn.dataset.mode === state.subtitleMode);
         }
 
-        renderPreview(ui, meta, secMeta);
+        renderPreview(ui, displayMeta, secMeta);
 
         const statusChip = document.getElementById('topStatusChip');
         const bottomBar = document.getElementById('popBottomBar');
@@ -1109,8 +1230,69 @@
         document.getElementById('popSoundTagsToggle').addEventListener('click', () => {
             savePatch({ stripSoundTags: !(state.stripSoundTags !== false) });
         });
+        let popDubVolSaveTimer = null;
+        function applyPopupDubVolume(rawVal, flushSave) {
+            const num = Number(rawVal);
+            const vol = Number.isFinite(num) ? Math.min(200, Math.max(50, Math.round(num))) : 100;
+            state.dubVolume = vol;
+            const volValEl = document.getElementById('popDubVolumeVal');
+            if (volValEl) volValEl.textContent = `${vol}%`;
+            if (activeTabId) {
+                compat.tabsSendMessage(activeTabId, { type: 'SYNC_DUB_VOLUME', dubVolume: vol });
+            } else {
+                compat.runtimeSendMessage({ type: 'DUB_SET_VOLUME', dubGain: Number((vol / 100).toFixed(4)) });
+            }
+            if (popDubVolSaveTimer) {
+                clearTimeout(popDubVolSaveTimer);
+                popDubVolSaveTimer = null;
+            }
+            if (flushSave) {
+                savePatch({ dubVolume: vol });
+            } else {
+                popDubVolSaveTimer = setTimeout(() => {
+                    popDubVolSaveTimer = null;
+                    savePatch({ dubVolume: vol });
+                }, 120);
+            }
+        }
+
+        const popDubVolSlider = document.getElementById('popDubVolumeSlider');
+        if (popDubVolSlider) {
+            popDubVolSlider.addEventListener('input', (e) => applyPopupDubVolume(e.target.value, false));
+            popDubVolSlider.addEventListener('change', (e) => applyPopupDubVolume(e.target.value, true));
+        }
+
+        document.getElementById('popVoiceDubToggle').addEventListener('click', () => {
+            const nextVal = !state.voiceDubEnabled;
+            savePatch({ voiceDubEnabled: nextVal });
+            if (nextVal) {
+                const ui = getBrowserUiStrings();
+                dubLiveStatus = ui.voiceDubPreparing;
+                render();
+                compat.runtimeSendMessage({ type: 'DUB_PREPARE' }).then((res) => {
+                    if (!state.voiceDubEnabled) {
+                        dubLiveStatus = '';
+                        render();
+                        return;
+                    }
+                    if (res && res.ok) {
+                        dubLiveStatus = res.ep === 'webgpu' ? 'Alex · WebGPU hazır' : (res.ep === 'wasm' ? 'Alex · CPU modu' : ui.voiceDubHint);
+                    } else if (res && (res.message || res.error)) {
+                        dubLiveStatus = String(res.message || res.error);
+                    } else {
+                        dubLiveStatus = '';
+                    }
+                    render();
+                });
+            } else {
+                dubLiveStatus = '';
+                compat.runtimeSendMessage({ type: 'DUB_DISPOSE' });
+                render();
+            }
+        });
 
         document.getElementById('popAiToggle').addEventListener('click', () => {
+            if (isAutoLanguageCode(state.targetLang)) return;
             const hasKey = Boolean(state.geminiApiKey && state.geminiApiKey.trim());
             if (!hasKey) {
                 aiDrawerOpen = !aiDrawerOpen;
@@ -1329,6 +1511,10 @@
 
         compat.storageGet({ ...DEFAULTS, dualLang: '' }).then((stored) => {
             if (stored) Object.assign(state, stored);
+            state.targetLang = String(state.targetLang || DEFAULT_PRIMARY_LANG).trim() || DEFAULT_PRIMARY_LANG;
+            state.lastManualLang = (!isAutoLanguageCode(state.targetLang))
+                ? state.targetLang
+                : ((!isAutoLanguageCode(state.lastManualLang) && state.lastManualLang) ? String(state.lastManualLang).trim() : DEFAULT_PRIMARY_LANG);
             if (!['karaoke', 'plain'].includes(state.subtitleMode)) state.subtitleMode = 'plain';
             state.subtitleColor = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
             state.subtitleBgColor = normalizeBgColor(state.subtitleBgColor);
@@ -1340,6 +1526,8 @@
             state.dualSecondaryColor = normalizeHexColor(state.dualSecondaryColor, DEFAULTS.dualSecondaryColor);
             state.dualSecondaryScale = normalizeDualScale(state.dualSecondaryScale);
             state.stripSoundTags = state.stripSoundTags !== false;
+            state.voiceDubEnabled = Boolean(state.voiceDubEnabled);
+            state.dubVolume = Math.min(200, Math.max(50, Math.round(Number(state.dubVolume) || 100)));
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');
             state.geminiBackupKeys = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
@@ -1350,9 +1538,33 @@
         });
 
         compat.onStorageChanged((changes, area) => {
-            if (area === 'local' && changes.fysGeminiUsage) {
+            if (area !== 'local' || !changes) return;
+            let shouldRender = false;
+            if (changes.fysGeminiUsage) {
                 fetchGeminiUsage();
             }
+            if (changes.targetLang && changes.targetLang.newValue !== undefined) {
+                state.targetLang = String(changes.targetLang.newValue || DEFAULT_PRIMARY_LANG).trim() || DEFAULT_PRIMARY_LANG;
+                shouldRender = true;
+            }
+            if (changes.lastManualLang && changes.lastManualLang.newValue !== undefined) {
+                state.lastManualLang = String(changes.lastManualLang.newValue || DEFAULT_PRIMARY_LANG).trim() || DEFAULT_PRIMARY_LANG;
+                shouldRender = true;
+            }
+            if (changes.aiTranslateEnabled && changes.aiTranslateEnabled.newValue !== undefined) {
+                state.aiTranslateEnabled = Boolean(changes.aiTranslateEnabled.newValue);
+                shouldRender = true;
+            }
+            if (changes.voiceDubEnabled && changes.voiceDubEnabled.newValue !== undefined) {
+                state.voiceDubEnabled = Boolean(changes.voiceDubEnabled.newValue);
+                if (!state.voiceDubEnabled) dubLiveStatus = '';
+                shouldRender = true;
+            }
+            if (changes.dubVolume && changes.dubVolume.newValue !== undefined) {
+                state.dubVolume = Math.min(200, Math.max(50, Math.round(Number(changes.dubVolume.newValue) || 100)));
+                shouldRender = true;
+            }
+            if (shouldRender) render();
         });
     });
 })();

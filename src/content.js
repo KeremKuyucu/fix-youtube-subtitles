@@ -5,6 +5,8 @@
     const {
         POPULAR_LANGUAGES,
         detectBrowserLanguageCode,
+        isAutoLanguageCode,
+        resolveLanguageCode,
         getDefaultSecondaryLang,
         getLanguageMeta,
         getLangProfile,
@@ -32,6 +34,7 @@
     const DEFAULT_PRIMARY_LANG = detectBrowserLanguageCode();
     const STORAGE_DEFAULTS = {
         targetLang: DEFAULT_PRIMARY_LANG,
+        lastManualLang: DEFAULT_PRIMARY_LANG,
         subtitleMode: 'plain', // 'karaoke' | 'plain'
         fontSize: 24,
         subtitleColor: '#FFFFFF',
@@ -44,6 +47,8 @@
         dualSecondaryColor: '#FFE066',
         dualSecondaryScale: 85,
         stripSoundTags: true,
+        voiceDubEnabled: false,
+        dubVolume: 100,
         aiTranslateEnabled: false,
         geminiApiKey: '',
         geminiBackupKeys: [],
@@ -82,6 +87,7 @@
     let isGenerating = false;
     let currentVideoId = '';
     let loadedLang = '';
+    let loadedResolvedLang = '';
     let loadedDualLang = '';
     const PLAYER_CAPTION_WARMUP_MS = 8500;
     let lastTimedTextUrl = '';
@@ -187,16 +193,32 @@
         syncAdPlaybackState(player);
     }
 
+    const ownTimedTextFetchUrls = new Set();
+
     function fetchYouTubeResource(url) {
+        if (url && typeof url === 'string' && url.includes('/api/timedtext')) {
+            ownTimedTextFetchUrls.add(url);
+            if (ownTimedTextFetchUrls.size > 60) {
+                ownTimedTextFetchUrls.delete(ownTimedTextFetchUrls.values().next().value);
+            }
+        }
         return fetch(url, { credentials: 'include' });
     }
 
     function recordObservedTimedTextUrl(rawUrl) {
         if (!rawUrl || !rawUrl.includes('/api/timedtext')) return;
+        if (ownTimedTextFetchUrls.has(rawUrl)) return;
         try {
             const parsed = new URL(rawUrl);
             const vid = parsed.searchParams.get('v') || getCurrentVideoId();
             if (!vid) return;
+            const existingUrl = observedTimedTextByVideoId.get(vid);
+            if (existingUrl && parsed.searchParams.has('tlang')) {
+                try {
+                    const existingParsed = new URL(existingUrl);
+                    if (!existingParsed.searchParams.has('tlang')) return;
+                } catch (e) { }
+            }
             if (observedTimedTextByVideoId.has(vid)) observedTimedTextByVideoId.delete(vid);
             observedTimedTextByVideoId.set(vid, rawUrl);
             while (observedTimedTextByVideoId.size > 20) {
@@ -247,6 +269,10 @@
         getter.then((stored) => {
             if (stored) {
                 Object.assign(settings, stored);
+                settings.targetLang = String(settings.targetLang || DEFAULT_PRIMARY_LANG).trim() || DEFAULT_PRIMARY_LANG;
+                settings.lastManualLang = (!isAutoLanguageCode(settings.targetLang))
+                    ? settings.targetLang
+                    : ((!isAutoLanguageCode(settings.lastManualLang) && settings.lastManualLang) ? String(settings.lastManualLang).trim() : DEFAULT_PRIMARY_LANG);
                 settings.fontSize = Math.min(56, Math.max(14, Number(settings.fontSize) || 24));
                 if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
                     settings.subtitleMode = 'plain';
@@ -256,11 +282,16 @@
                 settings.subtitleBgOpacity = normalizeOpacity(settings.subtitleBgOpacity);
                 settings.subtitleBorderColor = normalizeBorderColor(settings.subtitleBorderColor);
                 settings.dualEnabled = Boolean(settings.dualEnabled);
-                settings.dualLang = normalizeDualLang(settings.dualLang, settings.targetLang);
+                settings.dualLang = normalizeDualLang(settings.dualLang, getEffectivePrimaryLang());
                 settings.dualOrder = normalizeDualOrder(settings.dualOrder);
                 settings.dualSecondaryColor = normalizeHexColor(settings.dualSecondaryColor, STORAGE_DEFAULTS.dualSecondaryColor);
                 settings.dualSecondaryScale = normalizeDualScale(settings.dualSecondaryScale);
                 settings.stripSoundTags = settings.stripSoundTags !== false;
+                settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
+                settings.dubVolume = normalizeDubVolume(settings.dubVolume);
+                if (settings.voiceDubEnabled && supportsVoiceDubbing) {
+                    prepareDubEngine(false);
+                }
                 settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
                 settings.geminiApiKey = String(settings.geminiApiKey || '');
                 settings.geminiBackupKeys = sanitizeBackupKeys(settings.geminiBackupKeys, settings.geminiApiKey);
@@ -316,9 +347,12 @@
             else if (k === 'textContent') node.textContent = v;
             else if (k === 'title') node.title = v;
             else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
-            else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'id' || k === 'type' || k === 'dir' || k === 'role') {
+            else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'id' || k === 'type' || k === 'dir' || k === 'role' || k === 'min' || k === 'max' || k === 'step') {
                 node.setAttribute(k, String(v));
             }
+        }
+        if (Object.prototype.hasOwnProperty.call(attrs, 'value')) {
+            node.value = String(attrs.value);
         }
         for (const child of children) {
             if (child !== null && child !== undefined) {
@@ -384,7 +418,12 @@
     }
 
     function isAiModeReady() {
-        return Boolean(settings.aiTranslateEnabled && settings.geminiApiKey && settings.geminiApiKey.trim());
+        return Boolean(
+            !isAutoLanguageCode(settings.targetLang) &&
+            settings.aiTranslateEnabled &&
+            settings.geminiApiKey &&
+            settings.geminiApiKey.trim()
+        );
     }
 
     function getVideoTitleText() {
@@ -430,9 +469,26 @@
         return Math.min(100, Math.max(0, Math.round(n)));
     }
 
+    /**
+     * Returns the concrete active language code: when "auto" is selected,
+     * uses the detected video/caption track language once loaded, or browser UI language beforehand.
+     */
+    function getEffectivePrimaryLang(langOverride) {
+        const code = langOverride !== undefined ? langOverride : settings.targetLang;
+        if (!isAutoLanguageCode(code)) {
+            return resolveLanguageCode(code, DEFAULT_PRIMARY_LANG);
+        }
+        if (loadedResolvedLang) return loadedResolvedLang;
+        if (lastSourceLang) return resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG);
+        return DEFAULT_PRIMARY_LANG;
+    }
+
     function normalizeDualLang(raw, primaryCode) {
+        const effectivePrimary = isAutoLanguageCode(primaryCode)
+            ? getEffectivePrimaryLang(primaryCode)
+            : resolveLanguageCode(primaryCode || DEFAULT_PRIMARY_LANG, DEFAULT_PRIMARY_LANG);
         const valid = Array.isArray(POPULAR_LANGUAGES) && POPULAR_LANGUAGES.some((l) => l.code === raw);
-        if (!valid || raw === primaryCode) return getDefaultSecondaryLang(primaryCode);
+        if (!valid || isSameLangCode(raw, effectivePrimary)) return getDefaultSecondaryLang(effectivePrimary);
         return raw;
     }
 
@@ -511,7 +567,7 @@
 
     function showText(elNode, content) {
         if (!elNode) return;
-        const profile = getLangProfile(settings.targetLang);
+        const profile = getLangProfile(getEffectivePrimaryLang());
         elNode.classList.remove('fys-is-dual');
         if (elNode.parentElement) elNode.parentElement.classList.remove('fys-dual-wide');
         elNode.dir = profile.dir;
@@ -528,7 +584,7 @@
 
     function showTextEl(elNode, isDual = false) {
         if (!elNode) return;
-        const profile = getLangProfile(settings.targetLang);
+        const profile = getLangProfile(getEffectivePrimaryLang());
         const dualFlag = Boolean(isDual);
         elNode.classList.toggle('fys-is-dual', dualFlag);
         if (elNode.parentElement) elNode.parentElement.classList.toggle('fys-dual-wide', dualFlag);
@@ -709,6 +765,11 @@
         lastVideoActivatedAt = Date.now();
         clearNoCaptionsVisualAlert();
         hideMiniControlNotice();
+        stopVoiceDubbing(document.querySelector('video'));
+        dubPrefetchedKeys.clear();
+        cachedDubSourceCues = null;
+        cachedDubUnits = [];
+        cleanupDetachedVocalDuckers();
         isJustSynced = false;
         if (justSyncedTimer) {
             clearTimeout(justSyncedTimer);
@@ -733,6 +794,7 @@
         lastKaraokeKey = '';
         lastDualRenderKey = '';
         loadedLang = '';
+        loadedResolvedLang = '';
         loadedDualLang = '';
         lastTimedTextUrl = '';
         lastTimedTextVideoId = '';
@@ -833,6 +895,24 @@
             ])
         ]);
 
+        // Clear switch in-player to keep the video's original language (disables translation)
+        const origLangToggleBtn = el('button', {
+            id: 'fysOriginalLangToggle',
+            className: 'fys-toggle-row fys-orig-toggle',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(isAutoLanguageCode(settings.targetLang))
+        }, [
+            el('span', { className: 'fys-toggle-copy' }, [
+                el('span', { id: 'fysOrigLangLabel', className: 'fys-toggle-title' }),
+                el('span', { id: 'fysOrigLangHint', className: 'fys-toggle-example fys-orig-hint' })
+            ]),
+            el('span', { className: 'fys-switch-track' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        origLangToggleBtn.addEventListener('click', handleOriginalLangToggle);
+
         // Quick borderless toggle for Dual-Language subtitles (TR + EN, FR + EN, etc.)
         const dualToggleBtn = el('button', {
             id: 'fysDualToggle',
@@ -891,12 +971,68 @@
         ]);
         aiToggleBtn.addEventListener('click', handleInPlayerAiToggle);
 
+        const voiceDubBtn = el('button', {
+            id: 'fysVoiceDubToggle',
+            className: 'fys-toggle-row fys-dub-toggle',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(Boolean(settings.voiceDubEnabled))
+        }, [
+            el('span', { className: 'fys-toggle-copy' }, [
+                el('span', { id: 'fysVoiceDubLabel', className: 'fys-toggle-title' }),
+                el('span', { id: 'fysVoiceDubHint', className: 'fys-toggle-example fys-dub-hint' })
+            ]),
+            el('span', { className: 'fys-switch-track' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        voiceDubBtn.addEventListener('click', handleVoiceDubToggle);
+
+        const voiceDubDivider = el('div', { id: 'fysVoiceDubDivider', className: 'fys-hairline' });
+        const initialDubVisible = Boolean(supportsVoiceDubbing && settings.voiceDubEnabled);
+        const dubVolumeRow = el('div', {
+            id: 'fysDubVolumeRow',
+            className: 'fys-dub-vol-row',
+            style: { display: initialDubVisible ? 'flex' : 'none' }
+        }, [
+            el('div', { className: 'fys-dub-vol-head' }, [
+                el('span', { id: 'fysDubVolumeLabel', className: 'fys-dub-vol-label' }),
+                el('span', { id: 'fysDubVolumeVal', className: 'fys-dub-vol-val', textContent: `${normalizeDubVolume(settings.dubVolume)}%` })
+            ]),
+            el('input', {
+                id: 'fysDubVolumeSlider',
+                className: 'fys-dub-vol-slider',
+                type: 'range',
+                min: '50',
+                max: '200',
+                step: '5',
+                value: String(normalizeDubVolume(settings.dubVolume))
+            })
+        ]);
+        dubVolumeRow.hidden = !initialDubVisible;
+        const dubVolSliderEl = dubVolumeRow.querySelector('#fysDubVolumeSlider');
+        dubVolumeRow.addEventListener('click', (e) => e.stopPropagation());
+        dubVolSliderEl.addEventListener('input', (e) => {
+            e.stopPropagation();
+            handleInPlayerDubVolumeInput(e.target.value, false);
+        });
+        dubVolSliderEl.addEventListener('change', (e) => {
+            e.stopPropagation();
+            handleInPlayerDubVolumeInput(e.target.value, true);
+        });
+        dubVolSliderEl.addEventListener('keydown', (e) => e.stopPropagation());
+
         const filterSection = el('div', { className: 'fys-section fys-toggle-stack' }, [
+            origLangToggleBtn,
+            el('div', { className: 'fys-hairline' }),
             dualToggleBtn,
             el('div', { className: 'fys-hairline' }),
             soundTagsBtn,
             el('div', { className: 'fys-hairline' }),
-            aiToggleBtn
+            aiToggleBtn,
+            voiceDubDivider,
+            voiceDubBtn,
+            dubVolumeRow
         ]);
 
         // Compact footer buttons (Generate when empty; Download .SRT when loaded)
@@ -940,9 +1076,14 @@
 
     function updateUI() {
         const ui = getBrowserUiStrings();
-        const langMeta = getLanguageMeta(settings.targetLang);
-        const secMeta = getLanguageMeta(normalizeDualLang(settings.dualLang, settings.targetLang));
         const hasSubs = activeCues.length > 0;
+        const isAuto = isAutoLanguageCode(settings.targetLang);
+        const effectivePrimary = getEffectivePrimaryLang();
+        const langMeta = (isAuto && hasSubs && loadedResolvedLang)
+            ? getLanguageMeta(loadedResolvedLang)
+            : getLanguageMeta(settings.targetLang);
+        const autoMeta = getLanguageMeta('auto');
+        const secMeta = getLanguageMeta(normalizeDualLang(settings.dualLang, effectivePrimary));
         const adPlaying = isYouTubeAdPlaying();
 
         const mainBtn = document.getElementById('fysMainBtn');
@@ -960,7 +1101,11 @@
 
         const menuBtn = document.getElementById('fysMenuBtn');
         const pillLang = document.getElementById('fysPillLang');
-        if (menuBtn) menuBtn.title = ui.tipMenu;
+        if (menuBtn) {
+            menuBtn.title = (isAuto && hasSubs && loadedResolvedLang)
+                ? `${ui.tipMenu} (${autoMeta.name}: ${langMeta.name})`
+                : ui.tipMenu;
+        }
         if (pillLang) pillLang.textContent = settings.dualEnabled ? `${langMeta.short}+${secMeta.short}` : langMeta.short;
 
         const statusPill = document.getElementById('fysCardStatusPill');
@@ -997,6 +1142,22 @@
         if (fontVal) fontVal.textContent = `${settings.fontSize}px`;
         if (fontReset) fontReset.title = ui.resetTitle;
 
+        const origBtn = document.getElementById('fysOriginalLangToggle');
+        const origLabel = document.getElementById('fysOrigLangLabel');
+        const origHint = document.getElementById('fysOrigLangHint');
+        const origHintText = isAuto
+            ? ((hasSubs && loadedResolvedLang)
+                ? (ui.keepOriginalHintOn || 'Translation off ({lang})').replace('{lang}', langMeta.short)
+                : ui.keepOriginalHintOnIdle)
+            : ui.keepOriginalHintOff;
+        if (origBtn) {
+            origBtn.classList.toggle('active', isAuto);
+            origBtn.setAttribute('aria-checked', String(isAuto));
+            origBtn.title = `${ui.keepOriginalTitle}: ${origHintText}`;
+        }
+        if (origLabel) origLabel.textContent = ui.keepOriginalTitle;
+        if (origHint) origHint.textContent = origHintText;
+
         const dualBtn = document.getElementById('fysDualToggle');
         const dualLabel = document.getElementById('fysDualLabel');
         const dualHint = document.getElementById('fysDualHint');
@@ -1029,19 +1190,64 @@
         const aiOptional = document.getElementById('fysAiOptional');
         const aiHint = document.getElementById('fysAiHint');
         const hasAiKey = Boolean(settings.geminiApiKey && settings.geminiApiKey.trim());
-        const aiActive = Boolean(settings.aiTranslateEnabled && hasAiKey);
+        const aiActive = Boolean(!isAuto && settings.aiTranslateEnabled && hasAiKey);
         if (aiBtn) {
+            aiBtn.disabled = isAuto;
+            if (isAuto) {
+                aiBtn.setAttribute('aria-disabled', 'true');
+            } else {
+                aiBtn.removeAttribute('aria-disabled');
+            }
+            aiBtn.classList.toggle('is-disabled', isAuto);
             aiBtn.classList.toggle('active', aiActive);
-            aiBtn.classList.toggle('no-key', !hasAiKey);
+            aiBtn.classList.toggle('no-key', !isAuto && !hasAiKey);
             aiBtn.setAttribute('aria-checked', String(aiActive));
-            aiBtn.title = !hasAiKey ? ui.aiHintNeedKey : ui.aiTitle;
+            aiBtn.title = isAuto
+                ? ui.aiDisabledByOrigHint
+                : (!hasAiKey ? ui.aiHintNeedKey : ui.aiTitle);
         }
         if (aiLabel) aiLabel.textContent = ui.aiTitle;
         if (aiOptional) aiOptional.textContent = ui.aiOptionalTag;
         if (aiHint) {
-            if (!hasAiKey) aiHint.textContent = ui.aiGetFreeCta;
+            if (isAuto) aiHint.textContent = ui.aiDisabledByOrigHint;
+            else if (!hasAiKey) aiHint.textContent = ui.aiGetFreeCta;
             else if (aiActive) aiHint.textContent = ui.aiHintActive;
             else aiHint.textContent = ui.aiHintYoutube;
+        }
+
+        const dubBtn = document.getElementById('fysVoiceDubToggle');
+        const dubDiv = document.getElementById('fysVoiceDubDivider');
+        const dubLabel = document.getElementById('fysVoiceDubLabel');
+        const dubHint = document.getElementById('fysVoiceDubHint');
+        const dubVolRow = document.getElementById('fysDubVolumeRow');
+        const dubVolLabel = document.getElementById('fysDubVolumeLabel');
+        const dubVolVal = document.getElementById('fysDubVolumeVal');
+        const dubVolSlider = document.getElementById('fysDubVolumeSlider');
+        if (dubBtn && dubDiv) {
+            const isDubOn = Boolean(settings.voiceDubEnabled);
+            const showDubVol = Boolean(supportsVoiceDubbing && isDubOn);
+            dubBtn.style.display = supportsVoiceDubbing ? 'flex' : 'none';
+            dubDiv.style.display = supportsVoiceDubbing ? 'block' : 'none';
+            if (dubVolRow) {
+                dubVolRow.hidden = !showDubVol;
+                dubVolRow.style.display = showDubVol ? 'flex' : 'none';
+            }
+            if (supportsVoiceDubbing) {
+                const curDubVol = normalizeDubVolume(settings.dubVolume);
+                dubBtn.classList.toggle('active', isDubOn);
+                dubBtn.setAttribute('aria-checked', String(isDubOn));
+                dubBtn.title = `${ui.voiceDubTitle}: ${ui.voiceDubHint}`;
+                if (dubLabel) dubLabel.textContent = ui.voiceDubTitle;
+                if (dubHint) {
+                    if (isDubOn && dubEnginePreparing) dubHint.textContent = ui.voiceDubPreparing;
+                    else dubHint.textContent = (isDubOn && dubReadyLabel) ? dubReadyLabel : ui.voiceDubHint;
+                }
+                if (dubVolLabel) dubVolLabel.textContent = ui.dubVolumeLabel;
+                if (dubVolVal) dubVolVal.textContent = `${curDubVol}%`;
+                if (dubVolSlider && Number(dubVolSlider.value) !== curDubVol) {
+                    dubVolSlider.value = String(curDubVol);
+                }
+            }
         }
 
         const genBtn = document.getElementById('fysGenBtn');
@@ -1088,8 +1294,9 @@
      * alignment when pairing with a third language).
      */
     function syncLockedSecondaryTexts() {
-        const dualLang = normalizeDualLang(settings.dualLang, settings.targetLang);
-        if (!settings.dualEnabled || !dualLang || dualLang === settings.targetLang || activeCues.length === 0) {
+        const effectivePrimary = getEffectivePrimaryLang();
+        const dualLang = normalizeDualLang(settings.dualLang, effectivePrimary);
+        if (!settings.dualEnabled || !dualLang || isSameLangCode(dualLang, effectivePrimary) || activeCues.length === 0) {
             clearDualTrackState();
             return;
         }
@@ -1097,7 +1304,7 @@
             rebuildSecondaryFromCache();
             return;
         }
-        const primaryProfile = getLangProfile(settings.targetLang);
+        const primaryProfile = getLangProfile(effectivePrimary);
         const dualProfile = getLangProfile(dualLang);
         if (activeUsingAi && isSameLangCode(lastSourceLang, dualLang) && lastAiSourceCues.length === activeCues.length) {
             dualCues = activeCues;
@@ -1127,17 +1334,18 @@
      * in-memory cached json3 without altering the untouched single-language cues.
      */
     function rebuildSecondaryFromCache() {
-        const dualLang = normalizeDualLang(settings.dualLang, settings.targetLang);
-        if (!settings.dualEnabled || !dualLang || dualLang === settings.targetLang) {
+        const effectivePrimary = getEffectivePrimaryLang();
+        const dualLang = normalizeDualLang(settings.dualLang, effectivePrimary);
+        if (!settings.dualEnabled || !dualLang || isSameLangCode(dualLang, effectivePrimary)) {
             clearDualTrackState();
             return false;
         }
 
         const origJson3 = lastSourceJson3 || (!lastIsTranslated ? lastRawJson3 : null);
         const origProfile = lastSourceLang
-            ? getLangProfile(detectBrowserLanguageCode(lastSourceLang))
+            ? getLangProfile(resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG))
             : getLangProfile('en');
-        const primaryProfile = getLangProfile(settings.targetLang);
+        const primaryProfile = getLangProfile(effectivePrimary);
         const dualProfile = getLangProfile(dualLang);
         const stripSoundTags = settings.stripSoundTags !== false;
 
@@ -1196,8 +1404,9 @@
         }
         if (rebuildSecondaryFromCache()) return true;
 
-        const dualLang = normalizeDualLang(settings.dualLang, settings.targetLang);
-        if (!dualLang || dualLang === settings.targetLang || !lastTimedTextUrl) return false;
+        const effectivePrimary = getEffectivePrimaryLang();
+        const dualLang = normalizeDualLang(settings.dualLang, effectivePrimary);
+        if (!dualLang || isSameLangCode(dualLang, effectivePrimary) || !lastTimedTextUrl) return false;
 
         const token = ++activeDualRunToken;
         const startVid = getCurrentVideoId();
@@ -1256,9 +1465,10 @@
      * whenever the user toggles sound-tag filtering, avoiding any network refetch.
      */
     function rebuildActiveSubtitlesFromCache() {
+        const effectivePrimary = getEffectivePrimaryLang();
         if (activeUsingAi && lastSourceJson3 && isAiModeReady() && lastIsTranslated) {
             const vid = getCurrentVideoId();
-            const sourceProfile = lastSourceLang ? getLangProfile(detectBrowserLanguageCode(lastSourceLang)) : getLangProfile('en');
+            const sourceProfile = lastSourceLang ? getLangProfile(resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG)) : getLangProfile('en');
             const srcResult = restructureJson3Subtitles(lastSourceJson3, sourceProfile, {
                 stripSoundTags: settings.stripSoundTags !== false
             });
@@ -1269,6 +1479,7 @@
                     sourceCues: srcResult.cues,
                     sourceSegments: srcResult.segments,
                     targetLang: settings.targetLang,
+                    resolvedTargetLang: effectivePrimary,
                     stripSoundTags: settings.stripSoundTags !== false,
                     allowFallbackFetch: true
                 });
@@ -1277,8 +1488,8 @@
         }
 
         if (!lastRawJson3 || loadedLang !== settings.targetLang) return;
-        const profile = getLangProfile(settings.targetLang);
-        const sourceProfile = lastSourceLang ? getLangProfile(detectBrowserLanguageCode(lastSourceLang)) : profile;
+        const profile = getLangProfile(effectivePrimary);
+        const sourceProfile = lastSourceLang ? getLangProfile(resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG)) : profile;
         const { cues, segments, srt } = restructureJson3Subtitles(lastRawJson3, profile, {
             stripSoundTags: settings.stripSoundTags !== false,
             sourceJson3: lastSourceJson3,
@@ -1308,8 +1519,37 @@
         updateUI();
     }
 
+    function handleOriginalLangToggle() {
+        const currentlyOrig = isAutoLanguageCode(settings.targetLang);
+        if (!currentlyOrig) {
+            const manualFallback = (!isAutoLanguageCode(settings.targetLang) && settings.targetLang)
+                ? settings.targetLang
+                : (settings.lastManualLang || DEFAULT_PRIMARY_LANG);
+            saveSettings({
+                lastManualLang: manualFallback,
+                targetLang: 'auto',
+                aiTranslateEnabled: false
+            });
+            activeUsingAi = false;
+        } else {
+            const restoreLang = (!isAutoLanguageCode(settings.lastManualLang) && settings.lastManualLang)
+                ? settings.lastManualLang
+                : DEFAULT_PRIMARY_LANG;
+            saveSettings({ targetLang: restoreLang });
+        }
+        updateUI();
+        if ((activeCues.length > 0 || lastRawJson3 || lastSourceJson3) && loadedLang !== settings.targetLang && !isGenerating) {
+            generateNativeSubtitles(false);
+        }
+    }
+
     function handleInPlayerAiToggle() {
         const ui = getBrowserUiStrings();
+        if (isAutoLanguageCode(settings.targetLang)) {
+            showStatusBanner(`ℹ️ ${ui.aiDisabledByOrigHint}`, 2800);
+            updateUI();
+            return;
+        }
         const hasKey = Boolean(settings.geminiApiKey && settings.geminiApiKey.trim());
         if (!hasKey) {
             showStatusBanner(`🔑 ${ui.aiHintNeedKey}`, 3000);
@@ -1329,7 +1569,7 @@
         }
         if (isAiModeReady() && lastIsTranslated && lastSourceJson3) {
             const vid = getCurrentVideoId();
-            const sourceProfile = lastSourceLang ? getLangProfile(detectBrowserLanguageCode(lastSourceLang)) : getLangProfile('en');
+            const sourceProfile = lastSourceLang ? getLangProfile(resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG)) : getLangProfile('en');
             const srcResult = restructureJson3Subtitles(lastSourceJson3, sourceProfile, {
                 stripSoundTags: settings.stripSoundTags !== false
             });
@@ -1339,6 +1579,7 @@
                     sourceCues: srcResult.cues,
                     sourceSegments: srcResult.segments,
                     targetLang: settings.targetLang,
+                    resolvedTargetLang: getEffectivePrimaryLang(),
                     stripSoundTags: settings.stripSoundTags !== false,
                     allowFallbackFetch: true
                 });
@@ -1387,7 +1628,7 @@
         const safeTitle = titleEl
             ? titleEl.textContent.trim().replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_').slice(0, 80)
             : (currentVideoId || 'youtube_subtitles');
-        const langMeta = getLanguageMeta(settings.targetLang);
+        const langMeta = getLanguageMeta(getEffectivePrimaryLang());
         a.download = `${safeTitle}_${langMeta.short}.srt`;
         document.body.appendChild(a);
         a.click();
@@ -1582,21 +1823,28 @@
     }
 
     function getMatchingTimedTextUrl(entries, videoId) {
+        let translatedFallback = null;
         for (let i = entries.length - 1; i >= 0; i--) {
             const name = entries[i].name;
             if (!name || !name.includes('/api/timedtext')) continue;
-            if (videoId) {
-                try {
-                    const parsed = new URL(name);
+            if (ownTimedTextFetchUrls.has(name)) continue;
+            try {
+                const parsed = new URL(name);
+                if (videoId) {
                     const entryVid = parsed.searchParams.get('v');
                     if (entryVid && entryVid !== videoId) continue;
-                } catch (e) {
-                    continue;
                 }
+                if (!parsed.searchParams.has('tlang')) {
+                    return name;
+                }
+                if (!translatedFallback) {
+                    translatedFallback = name;
+                }
+            } catch (e) {
+                continue;
             }
-            return name;
         }
-        return null;
+        return translatedFallback;
     }
 
     function sleepMs(ms) {
@@ -1651,45 +1899,164 @@
     }
 
     /**
-     * Reads embedded ytInitialPlayerResponse on initial watch page loads so videos that
-     * genuinely have zero captionTracks fail fast without waiting for YouTube's warmup window.
-     * Returns 'present' | 'absent' | 'unknown'.
+     * Identifies the creator's original spoken/caption track from ytInitialPlayerResponse,
+     * distinguishing true original tracks from YouTube auto-dubbed tracks (e.g. en-US.10).
      */
-    function getPageCaptionPresence(videoId) {
-        if (!videoId) return 'unknown';
+    function extractOriginalTrackFromPlayerResponse(pr) {
+        try {
+            const cap = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+            const tracks = cap && Array.isArray(cap.captionTracks) ? cap.captionTracks : [];
+            if (tracks.length === 0) return null;
+
+            const formats = [
+                ...((pr.streamingData && Array.isArray(pr.streamingData.adaptiveFormats)) ? pr.streamingData.adaptiveFormats : []),
+                ...((pr.streamingData && Array.isArray(pr.streamingData.formats)) ? pr.streamingData.formats : [])
+            ];
+            let origAudioTrack = null;
+            let fallbackNonDubbed = null;
+            for (const f of formats) {
+                const at = f && f.audioTrack;
+                if (!at) continue;
+                if (!at.isAutoDubbed) {
+                    if (at.audioIsDefault) {
+                        origAudioTrack = at;
+                        break;
+                    }
+                    if (/original/i.test(String(at.displayName || ''))) {
+                        origAudioTrack = origAudioTrack || at;
+                    } else if (!fallbackNonDubbed) {
+                        fallbackNonDubbed = at;
+                    }
+                }
+            }
+            if (!origAudioTrack) origAudioTrack = fallbackNonDubbed;
+
+            const audioCapTracks = Array.isArray(cap.audioTracks) ? cap.audioTracks : [];
+            let chosen = null;
+
+            if (origAudioTrack && origAudioTrack.id) {
+                const audioLang = String(origAudioTrack.id).split('.')[0];
+                const matchingAudioCap = audioCapTracks.find(a => a && a.audioTrackId === origAudioTrack.id);
+                if (matchingAudioCap && Number.isInteger(matchingAudioCap.defaultCaptionTrackIndex)) {
+                    const candidate = tracks[matchingAudioCap.defaultCaptionTrackIndex];
+                    if (candidate && (!audioLang || isSameLangCode(candidate.languageCode, audioLang))) {
+                        chosen = candidate;
+                    }
+                }
+                if (!chosen && audioLang) {
+                    chosen = tracks.find(t => !t.kind && t.languageCode && isSameLangCode(t.languageCode, audioLang))
+                        || tracks.find(t => t.languageCode && isSameLangCode(t.languageCode, audioLang));
+                }
+            }
+
+            if (!chosen && audioCapTracks.length > 0) {
+                const defAudioIdx = Number.isInteger(cap.defaultAudioTrackIndex) ? cap.defaultAudioTrackIndex : 0;
+                const ac = audioCapTracks[defAudioIdx] || audioCapTracks[0];
+                if (ac && Number.isInteger(ac.defaultCaptionTrackIndex) && tracks[ac.defaultCaptionTrackIndex]) {
+                    chosen = tracks[ac.defaultCaptionTrackIndex];
+                }
+            }
+
+            if (!chosen) chosen = tracks[0];
+            if (!chosen || !chosen.languageCode) return null;
+            return {
+                languageCode: String(chosen.languageCode),
+                kind: chosen.kind ? String(chosen.kind) : '',
+                baseUrl: chosen.baseUrl ? String(chosen.baseUrl) : ''
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function parsePlayerResponseMetaObject(parsed) {
+        const parsedVid = parsed && parsed.videoDetails && parsed.videoDetails.videoId;
+        if (!parsedVid) return null;
+        const playStatus = parsed.playabilityStatus && parsed.playabilityStatus.status;
+        if (playStatus && playStatus !== 'OK') {
+            return { videoId: parsedVid, presence: 'unknown', origTrack: null };
+        }
+        const tracks = parsed.captions
+            && parsed.captions.playerCaptionsTracklistRenderer
+            && parsed.captions.playerCaptionsTracklistRenderer.captionTracks;
+        const presence = Array.isArray(tracks) && tracks.length > 0 ? 'present' : 'absent';
+        return {
+            videoId: parsedVid,
+            presence,
+            origTrack: presence === 'present' ? extractOriginalTrackFromPlayerResponse(parsed) : null
+        };
+    }
+
+    function extractPlayerResponseMetaFromHtml(htmlText, expectedVideoId) {
+        if (!htmlText || !htmlText.includes('ytInitialPlayerResponse')) return null;
+        const match = /(?:var\s+ytInitialPlayerResponse|window\[['"]ytInitialPlayerResponse['"]\])\s*=\s*\{/.exec(htmlText);
+        if (!match) return null;
+        const jsonStr = extractJsonObjectAt(htmlText, match.index + match[0].length - 1);
+        if (!jsonStr) return null;
+        const parsed = JSON.parse(jsonStr);
+        const meta = parsePlayerResponseMetaObject(parsed);
+        if (!meta) return null;
+        if (expectedVideoId && meta.videoId !== expectedVideoId) return null;
+        return meta;
+    }
+
+    function getPagePlayerMeta(videoId) {
+        if (!videoId) return null;
         if (cachedPlayerResponseMeta && cachedPlayerResponseMeta.videoId === videoId) {
-            return cachedPlayerResponseMeta.presence;
+            return cachedPlayerResponseMeta;
         }
         try {
             const scripts = document.scripts || [];
             for (let i = 0; i < scripts.length; i++) {
                 const s = scripts[i];
                 if (!s || s.src) continue;
-                const text = s.textContent;
-                if (!text || !text.includes('ytInitialPlayerResponse')) continue;
-                const match = /(?:var\s+ytInitialPlayerResponse|window\[['"]ytInitialPlayerResponse['"]\])\s*=\s*\{/.exec(text);
-                if (!match) continue;
-                const jsonStr = extractJsonObjectAt(text, match.index + match[0].length - 1);
-                if (!jsonStr) continue;
-                const parsed = JSON.parse(jsonStr);
-                const parsedVid = parsed && parsed.videoDetails && parsed.videoDetails.videoId;
-                if (!parsedVid) continue;
-                const playStatus = parsed.playabilityStatus && parsed.playabilityStatus.status;
-                if (playStatus && playStatus !== 'OK') {
-                    cachedPlayerResponseMeta = { videoId: parsedVid, presence: 'unknown' };
-                } else {
-                    const tracks = parsed.captions
-                        && parsed.captions.playerCaptionsTracklistRenderer
-                        && parsed.captions.playerCaptionsTracklistRenderer.captionTracks;
-                    const presence = Array.isArray(tracks) && tracks.length > 0 ? 'present' : 'absent';
-                    cachedPlayerResponseMeta = { videoId: parsedVid, presence };
-                }
-                if (cachedPlayerResponseMeta.videoId === videoId) {
-                    return cachedPlayerResponseMeta.presence;
+                const meta = extractPlayerResponseMetaFromHtml(s.textContent, videoId);
+                if (meta) {
+                    cachedPlayerResponseMeta = meta;
+                    return meta;
                 }
             }
         } catch (e) { }
-        return 'unknown';
+        return null;
+    }
+
+    async function resolvePlayerResponseMetaAsync(videoId) {
+        if (!videoId) return null;
+        const syncMeta = getPagePlayerMeta(videoId);
+        if (syncMeta && syncMeta.presence !== 'unknown') return syncMeta;
+        if (typeof window === 'undefined' || window.location.origin !== 'https://www.youtube.com') {
+            return syncMeta;
+        }
+        try {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
+            try {
+                const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`, {
+                    credentials: 'include',
+                    signal: ctrl ? ctrl.signal : undefined
+                });
+                if (!res || !res.ok) return syncMeta;
+                const htmlText = await res.text();
+                const meta = extractPlayerResponseMetaFromHtml(htmlText, videoId);
+                if (meta) {
+                    cachedPlayerResponseMeta = meta;
+                    return meta;
+                }
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        } catch (e) { }
+        return syncMeta;
+    }
+
+    /**
+     * Reads embedded ytInitialPlayerResponse on initial watch page loads so videos that
+     * genuinely have zero captionTracks fail fast without waiting for YouTube's warmup window.
+     * Returns 'present' | 'absent' | 'unknown'.
+     */
+    function getPageCaptionPresence(videoId) {
+        const meta = getPagePlayerMeta(videoId);
+        return meta ? meta.presence : 'unknown';
     }
 
     async function pollForTimedTextOrAbort(videoId, timeoutMs, stopPredicate) {
@@ -1842,10 +2209,60 @@
         }
     }
 
-    function buildTargetTimedTextUrl(rawUrl, targetLang) {
+    function buildTargetTimedTextUrl(rawUrl, targetLang, playerMeta) {
         const url = new URL(rawUrl);
         const origLang = (url.searchParams.get('lang') || '').toLowerCase();
-        const targetLower = targetLang.toLowerCase();
+        const targetLower = String(targetLang || '').toLowerCase();
+
+        if (isAutoLanguageCode(targetLower)) {
+            // "Auto (Video Language)" must always preserve the video's true native/ASR language
+            // and strip any leftover YouTube session tlang= translation override or auto-dub substitution.
+            url.searchParams.delete('tlang');
+            const origTrack = playerMeta && playerMeta.origTrack;
+            if (origTrack && origTrack.languageCode) {
+                const trackLangLower = origTrack.languageCode.toLowerCase();
+                if (!origLang || !isSameLangCode(origLang, trackLangLower)) {
+                    if (origTrack.baseUrl) {
+                        try {
+                            const trackUrl = new URL(origTrack.baseUrl);
+                            for (const authKey of ['pot', 'potc']) {
+                                if (url.searchParams.has(authKey) && !trackUrl.searchParams.has(authKey)) {
+                                    trackUrl.searchParams.set(authKey, url.searchParams.get(authKey));
+                                }
+                            }
+                            trackUrl.searchParams.delete('tlang');
+                            trackUrl.searchParams.set('fmt', 'json3');
+                            return {
+                                url: trackUrl.toString(),
+                                isTranslated: false,
+                                origLang: trackLangLower,
+                                resolvedLang: resolveLanguageCode(trackLangLower, DEFAULT_PRIMARY_LANG)
+                            };
+                        } catch (e) { }
+                    } else {
+                        url.searchParams.set('lang', origTrack.languageCode);
+                        if (origTrack.kind) url.searchParams.set('kind', origTrack.kind);
+                        else url.searchParams.delete('kind');
+                        url.searchParams.set('fmt', 'json3');
+                        return {
+                            url: url.toString(),
+                            isTranslated: false,
+                            origLang: trackLangLower,
+                            resolvedLang: resolveLanguageCode(trackLangLower, DEFAULT_PRIMARY_LANG)
+                        };
+                    }
+                }
+            }
+            url.searchParams.set('fmt', 'json3');
+            return {
+                url: url.toString(),
+                isTranslated: false,
+                origLang,
+                resolvedLang: origLang
+                    ? resolveLanguageCode(origLang, DEFAULT_PRIMARY_LANG)
+                    : DEFAULT_PRIMARY_LANG
+            };
+        }
 
         const isSameLang = origLang === targetLower ||
             (!targetLower.startsWith('zh') && origLang.startsWith(`${targetLower.split('-')[0]}-`));
@@ -1856,7 +2273,12 @@
             url.searchParams.set('tlang', targetLang);
         }
         url.searchParams.set('fmt', 'json3');
-        return { url: url.toString(), isTranslated: !isSameLang, origLang };
+        return {
+            url: url.toString(),
+            isTranslated: !isSameLang,
+            origLang,
+            resolvedLang: targetLang
+        };
     }
 
     function buildSourceTimedTextUrl(rawUrl) {
@@ -1866,11 +2288,28 @@
         return url.toString();
     }
 
-    async function fetchCaptionPair(timedTextUrl, targetLang) {
-        const targetInfo = buildTargetTimedTextUrl(timedTextUrl, targetLang);
-        const targetRes = await fetchYouTubeResource(targetInfo.url);
-        if (!targetInfo.isTranslated || !targetRes.ok) {
-            return { targetRes, sourceJson3: null, origLang: targetInfo.origLang, isTranslated: targetInfo.isTranslated };
+    async function fetchCaptionPair(timedTextUrl, targetLang, playerMeta) {
+        const targetInfo = buildTargetTimedTextUrl(timedTextUrl, targetLang, playerMeta);
+        let targetRes = await fetchYouTubeResource(targetInfo.url);
+        let usedFallbackCaptured = false;
+        if (!targetRes.ok && isAutoLanguageCode(targetLang) && targetInfo.url !== buildTargetTimedTextUrl(timedTextUrl, targetLang, null).url) {
+            const fallbackInfo = buildTargetTimedTextUrl(timedTextUrl, targetLang, null);
+            const fallbackRes = await fetchYouTubeResource(fallbackInfo.url);
+            if (fallbackRes.ok) {
+                targetRes = fallbackRes;
+                usedFallbackCaptured = true;
+                targetInfo.origLang = fallbackInfo.origLang;
+                targetInfo.resolvedLang = fallbackInfo.resolvedLang;
+            }
+        }
+        if (!targetInfo.isTranslated || !targetRes.ok || usedFallbackCaptured) {
+            return {
+                targetRes,
+                sourceJson3: null,
+                origLang: targetInfo.origLang,
+                resolvedLang: targetInfo.resolvedLang,
+                isTranslated: targetInfo.isTranslated
+            };
         }
 
         // Fetch original-language timing track sequentially after targetRes to avoid
@@ -1897,6 +2336,7 @@
             targetRes,
             sourceJson3,
             origLang: targetInfo.origLang,
+            resolvedLang: targetInfo.resolvedLang,
             isTranslated: true
         };
     }
@@ -2078,7 +2518,9 @@
 
         if (!lastTimedTextUrl) return;
         try {
-            const targetInfo = buildTargetTimedTextUrl(lastTimedTextUrl, settings.targetLang);
+            const vidNow = getCurrentVideoId();
+            const metaNow = cachedPlayerResponseMeta && cachedPlayerResponseMeta.videoId === vidNow ? cachedPlayerResponseMeta : null;
+            const targetInfo = buildTargetTimedTextUrl(lastTimedTextUrl, settings.targetLang, metaNow);
             const res = await fetchYouTubeResource(targetInfo.url);
             if (!res.ok) return;
             const textBody = await res.text();
@@ -2086,8 +2528,11 @@
             const json3Data = JSON.parse(textBody);
             lastRawJson3 = json3Data;
             loadedLang = settings.targetLang;
-            const profile = getLangProfile(settings.targetLang);
-            const sourceProfile = lastSourceLang ? getLangProfile(detectBrowserLanguageCode(lastSourceLang)) : profile;
+            loadedResolvedLang = isAutoLanguageCode(settings.targetLang)
+                ? resolveLanguageCode(targetInfo.resolvedLang || targetInfo.origLang, DEFAULT_PRIMARY_LANG)
+                : resolveLanguageCode(settings.targetLang, DEFAULT_PRIMARY_LANG);
+            const profile = getLangProfile(loadedResolvedLang);
+            const sourceProfile = lastSourceLang ? getLangProfile(resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG)) : profile;
             const { cues, segments, srt } = restructureJson3Subtitles(json3Data, profile, {
                 stripSoundTags: settings.stripSoundTags !== false,
                 sourceJson3: lastSourceJson3,
@@ -2110,13 +2555,16 @@
         }
     }
 
-    async function runGeminiProgressiveTranslation({ videoId, sourceCues, sourceSegments, targetLang, stripSoundTags, allowFallbackFetch }) {
+    async function runGeminiProgressiveTranslation({ videoId, sourceCues, sourceSegments, targetLang, resolvedTargetLang, stripSoundTags, allowFallbackFetch }) {
         const runToken = ++activeAiRunToken;
         aiWaitingSec = 0;
         const ui = getBrowserUiStrings();
-        const langMeta = getLanguageMeta(targetLang);
-        const targetProfile = getLangProfile(targetLang);
-        const cacheKey = `${videoId}|${targetLang}|${stripSoundTags ? '1' : '0'}`;
+        const concreteTargetLang = resolvedTargetLang || (isAutoLanguageCode(targetLang)
+            ? getEffectivePrimaryLang(targetLang)
+            : resolveLanguageCode(targetLang, DEFAULT_PRIMARY_LANG));
+        const langMeta = getLanguageMeta(concreteTargetLang);
+        const targetProfile = getLangProfile(concreteTargetLang);
+        const cacheKey = `${videoId}|${concreteTargetLang}|${stripSoundTags ? '1' : '0'}`;
 
         await loadPersistentAiCache();
         if (runToken !== activeAiRunToken || (videoId && getCurrentVideoId() !== videoId)) return false;
@@ -2126,6 +2574,7 @@
             applyTranslatedMapToActiveState(sourceCues, sourceSegments, cached.map, targetProfile);
             activeUsingAi = true;
             loadedLang = targetLang;
+            loadedResolvedLang = concreteTargetLang;
             turnOffNativeYouTubeCC();
             showMiniControlNotice(ui.aiStatusLoaded, true, langMeta.short);
             updateUI();
@@ -2154,6 +2603,7 @@
             applyTranslatedMapToActiveState(sourceCues, sourceSegments, translatedMap, targetProfile);
             activeUsingAi = true;
             loadedLang = targetLang;
+            loadedResolvedLang = concreteTargetLang;
             isGenerating = false;
             turnOffNativeYouTubeCC();
             rememberAiCache(cacheKey, { map: translatedMap, complete: true }, true);
@@ -2172,7 +2622,7 @@
                 apiKeys: orderedKeys,
                 model: settings.geminiModel || DEFAULT_GEMINI_MODEL,
                 targetLangName: langMeta.englishName,
-                targetLangCode: targetLang,
+                targetLangCode: concreteTargetLang,
                 sourceLangCode: lastSourceLang,
                 videoTitle,
                 prevContext,
@@ -2235,6 +2685,7 @@
 
         activeUsingAi = true;
         loadedLang = targetLang;
+        loadedResolvedLang = concreteTargetLang;
         applyTranslatedMapToActiveState(sourceCues, sourceSegments, translatedMap, targetProfile);
         turnOffNativeYouTubeCC();
         isGenerating = false;
@@ -2382,9 +2833,17 @@
                 return;
             }
 
-            const targetInfo = buildTargetTimedTextUrl(timedTextResult, settings.targetLang);
+            const playerMeta = isAutoLanguageCode(settings.targetLang)
+                ? await resolvePlayerResponseMetaAsync(startVideoId)
+                : getPagePlayerMeta(startVideoId);
+            if (startVideoId && getCurrentVideoId() !== startVideoId) return;
+
+            const targetInfo = buildTargetTimedTextUrl(timedTextResult, settings.targetLang, playerMeta);
             lastIsTranslated = targetInfo.isTranslated;
             lastSourceLang = targetInfo.origLang || '';
+            const resolvedInitialLang = isAutoLanguageCode(settings.targetLang)
+                ? resolveLanguageCode(targetInfo.resolvedLang || targetInfo.origLang, DEFAULT_PRIMARY_LANG)
+                : resolveLanguageCode(settings.targetLang, DEFAULT_PRIMARY_LANG);
 
             // Optional Gemini AI path: translate clean original-language cues while keeping 100% original ms timing
             if (isAiModeReady() && targetInfo.isTranslated) {
@@ -2412,7 +2871,7 @@
                 lastRawJson3 = null;
 
                 const sourceProfile = targetInfo.origLang
-                    ? getLangProfile(detectBrowserLanguageCode(targetInfo.origLang))
+                    ? getLangProfile(resolveLanguageCode(targetInfo.origLang, DEFAULT_PRIMARY_LANG))
                     : getLangProfile('en');
                 const srcResult = restructureJson3Subtitles(sourceJson3, sourceProfile, {
                     stripSoundTags: settings.stripSoundTags !== false
@@ -2424,6 +2883,7 @@
                 }
 
                 // Hand off generating state cleanly to progressive Gemini runner (with automatic YouTube fallback)
+                loadedResolvedLang = resolvedInitialLang;
                 isGenerating = false;
                 if (settings.dualEnabled) {
                     ensureSecondaryTrackLoaded();
@@ -2435,6 +2895,7 @@
                     sourceCues: srcResult.cues,
                     sourceSegments: srcResult.segments,
                     targetLang: settings.targetLang,
+                    resolvedTargetLang: resolvedInitialLang,
                     stripSoundTags: settings.stripSoundTags !== false,
                     allowFallbackFetch: true
                 });
@@ -2442,7 +2903,7 @@
             }
 
             // Standard built-in YouTube translation + source-aligned path (zero API key needed)
-            let fetched = await fetchCaptionPair(timedTextResult, settings.targetLang);
+            let fetched = await fetchCaptionPair(timedTextResult, settings.targetLang, playerMeta);
             if (!fetched.targetRes.ok) {
                 // Retry fresh capture once in case cached PO token expired
                 timedTextResult = await captureTimedTextUrl(startVideoId, true);
@@ -2450,7 +2911,7 @@
                     showStatusBanner(`❌ ${ui.statusNoNetwork}`, 4500);
                     return;
                 }
-                fetched = await fetchCaptionPair(timedTextResult, settings.targetLang);
+                fetched = await fetchCaptionPair(timedTextResult, settings.targetLang, playerMeta);
                 if (!fetched.targetRes.ok) throw new Error(`HTTP ${fetched.targetRes.status}`);
             }
 
@@ -2468,10 +2929,13 @@
             lastIsTranslated = fetched.isTranslated;
             activeUsingAi = false;
             loadedLang = settings.targetLang;
+            loadedResolvedLang = isAutoLanguageCode(settings.targetLang)
+                ? resolveLanguageCode(fetched.resolvedLang || fetched.origLang, DEFAULT_PRIMARY_LANG)
+                : resolveLanguageCode(settings.targetLang, DEFAULT_PRIMARY_LANG);
 
-            const profile = getLangProfile(settings.targetLang);
+            const profile = getLangProfile(loadedResolvedLang);
             const sourceProfile = fetched.origLang
-                ? getLangProfile(detectBrowserLanguageCode(fetched.origLang))
+                ? getLangProfile(resolveLanguageCode(fetched.origLang, DEFAULT_PRIMARY_LANG))
                 : profile;
             const { cues, segments, srt } = restructureJson3Subtitles(json3Data, profile, {
                 stripSoundTags: settings.stripSoundTags !== false,
@@ -2483,6 +2947,7 @@
             console.info('[Fix YouTube Subtitles]', {
                 origLang: fetched.origLang,
                 targetLang: settings.targetLang,
+                resolvedLang: loadedResolvedLang,
                 isTranslated: fetched.isTranslated,
                 hasSourceTimeline: Boolean(fetched.sourceJson3),
                 targetEvents: (json3Data && json3Data.events && json3Data.events.length) || 0,
@@ -2513,7 +2978,11 @@
 
             turnOffNativeYouTubeCC();
 
-            showMiniControlNotice(ui.statusLoaded, false, langMeta.short);
+            const resolvedMeta = getLanguageMeta(loadedResolvedLang);
+            const noticeBadge = isAutoLanguageCode(settings.targetLang)
+                ? `${langMeta.short} · ${resolvedMeta.short}`
+                : langMeta.short;
+            showMiniControlNotice(ui.statusLoaded, false, noticeBadge);
         } catch (err) {
             console.error('[Fix YouTube Subtitles]', err);
             showStatusBanner(`❌ ${err.message}`, 4500);
@@ -2863,6 +3332,644 @@
         showTextEl(textEl, true);
     }
 
+    //----------------------------------------
+    // EXPERIMENTAL TURKISH NEURAL VOICE DUBBING & VOCAL-POCKET DUCKING
+    //----------------------------------------
+    function detectVoiceDubSupport() {
+        if (typeof compat.isFirefoxRuntime === 'function' && compat.isFirefoxRuntime()) return false;
+        try {
+            if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+                const mf = chrome.runtime.getManifest();
+                if (mf && Array.isArray(mf.permissions)) {
+                    return mf.permissions.includes('offscreen');
+                }
+            }
+        } catch (e) { }
+        return true;
+    }
+
+    const supportsVoiceDubbing = detectVoiceDubSupport();
+    const videoAudioGraphMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    const activeVocalDuckGraphs = new Set();
+    const dubHookedVideos = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+    let dubPlayGen = 0;
+    let lastSpokenCueIdx = -1;
+    let lastDubLoopTime = -1;
+    let wasDubVideoPaused = false;
+    let dubClipPlaying = false;
+    let dubEngineReady = false;
+    let dubEnginePreparing = false;
+    let dubReadyLabel = '';
+    let dubDuckReleaseTimer = null;
+    let dubVolSaveTimer = null;
+    const dubPrefetchedKeys = new Set();
+    let cachedDubSourceCues = null;
+    let cachedDubUnits = [];
+
+    function normalizeDubVolume(val) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return 100;
+        return Math.min(200, Math.max(50, Math.round(n)));
+    }
+
+    function getUserVideoVolumeFactor(video) {
+        if (!video) return 1;
+        if (video.muted) return 0;
+        const g = videoAudioGraphMap && videoAudioGraphMap.get(video);
+        if (g && g.mode === 'volume' && g.isDucked) {
+            return Math.max(0, Math.min(1, Number.isFinite(g.baseVolume) ? g.baseVolume : 1));
+        }
+        return Math.max(0, Math.min(1, Number.isFinite(video.volume) ? video.volume : 1));
+    }
+
+    function getEffectiveDubGain(video) {
+        const sliderScale = normalizeDubVolume(settings.dubVolume) / 100;
+        return Number((sliderScale * getUserVideoVolumeFactor(video)).toFixed(4));
+    }
+
+    function syncLiveDubGain(video) {
+        if (!supportsVoiceDubbing || !settings.voiceDubEnabled) return;
+        const vid = video || document.querySelector('video');
+        sendDubMessage({ type: 'DUB_SET_VOLUME', dubGain: getEffectiveDubGain(vid) });
+    }
+
+    function handleInPlayerDubVolumeInput(rawVal, flushSave) {
+        const vol = normalizeDubVolume(rawVal);
+        settings.dubVolume = vol;
+        const valEl = document.getElementById('fysDubVolumeVal');
+        if (valEl) valEl.textContent = `${vol}%`;
+        syncLiveDubGain(document.querySelector('video'));
+        if (dubVolSaveTimer) {
+            clearTimeout(dubVolSaveTimer);
+            dubVolSaveTimer = null;
+        }
+        if (flushSave) {
+            saveSettings({ dubVolume: vol });
+        } else {
+            dubVolSaveTimer = setTimeout(() => {
+                dubVolSaveTimer = null;
+                saveSettings({ dubVolume: vol });
+            }, 120);
+        }
+    }
+
+    function cleanupDetachedVocalDuckers() {
+        for (const entry of activeVocalDuckGraphs) {
+            if (!entry.video || entry.video.isConnected === false) {
+                activeVocalDuckGraphs.delete(entry);
+                if (entry.ctx && typeof entry.ctx.close === 'function') {
+                    entry.ctx.close().catch(() => { });
+                }
+            }
+        }
+    }
+
+    function sendDubMessage(payload) {
+        if (!supportsVoiceDubbing) return Promise.resolve({ ok: false });
+        if (typeof compat.runtimeSendMessage === 'function') {
+            return compat.runtimeSendMessage(payload);
+        }
+        return Promise.resolve({ ok: false });
+    }
+
+    function prepareDubEngine(showNotice) {
+        if (!supportsVoiceDubbing) return;
+        const ui = getBrowserUiStrings();
+        if (dubEngineReady) {
+            if (showNotice) {
+                const readyMsg = dubReadyLabel || 'Alex · WebGPU hazır';
+                showMiniControlNotice(readyMsg, false, readyMsg.includes('CPU') ? 'CPU' : 'GPU', 1800);
+            }
+            return;
+        }
+        if (dubEnginePreparing) {
+            if (showNotice) showMiniControlNotice(ui.voiceDubPreparing, false, 'BETA', 45000);
+            return;
+        }
+        dubEnginePreparing = true;
+        dubReadyLabel = '';
+        if (showNotice) {
+            showMiniControlNotice(ui.voiceDubPreparing, false, 'BETA', 45000);
+        }
+        sendDubMessage({ type: 'DUB_PREPARE' }).then((res) => {
+            dubEnginePreparing = false;
+            if (!settings.voiceDubEnabled) {
+                hideMiniControlNotice();
+                return;
+            }
+            if (res && res.ok) {
+                dubEngineReady = true;
+                lastSpokenCueIdx = -1;
+                dubPrefetchedKeys.clear();
+                dubReadyLabel = res.ep === 'webgpu' ? 'Alex · WebGPU hazır' : (res.ep === 'wasm' ? 'Alex · CPU modu' : `${ui.voiceDubTitle} hazır`);
+                syncLiveDubGain(document.querySelector('video'));
+                updateUI();
+                if (showNotice) {
+                    const epBadge = res.ep === 'webgpu' ? 'GPU' : (res.ep === 'wasm' ? 'CPU' : 'BETA');
+                    showMiniControlNotice(dubReadyLabel, false, epBadge, 2200);
+                }
+                return;
+            }
+            dubEngineReady = false;
+            dubReadyLabel = '';
+            const errMsg = String((res && (res.message || res.error)) || '');
+            if (errMsg.toLowerCase().includes('context invalidated')) {
+                showMiniControlNotice('Eklenti güncellendi — F5 ile sayfayı yenileyin', true, '!', 5000);
+            } else {
+                showMiniControlNotice(errMsg || 'Ses motoru başlatılamadı', true, '!', 4500);
+                saveSettings({ voiceDubEnabled: false });
+                updateUI();
+            }
+        });
+    }
+
+    /**
+     * Attaches a zero-CPU speech-band peaking attenuator (~1350 Hz) and gain stage to same-origin
+     * YouTube MSE streams so background English dialogue ducks cleanly when Turkish dubbing speaks,
+     * falling back safely to smooth video.volume ducking if Web Audio cannot attach.
+     */
+    function ensureVideoVocalDucker(video) {
+        if (!video || !videoAudioGraphMap) return null;
+        if (videoAudioGraphMap.has(video)) {
+            const existing = videoAudioGraphMap.get(video);
+            if (existing && existing.ctx && existing.ctx.state === 'suspended') {
+                existing.ctx.resume().catch(() => { });
+            }
+            return existing;
+        }
+        const srcUrl = String(video.currentSrc || video.src || '');
+        const expectedPrefix = `blob:${(typeof location !== 'undefined' && location.origin) || 'https://www.youtube.com'}`;
+        const isSameOriginBlob = srcUrl.startsWith(expectedPrefix);
+        const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
+        if (isSameOriginBlob && AudioCtx) {
+            try {
+                const ctx = new AudioCtx();
+                const source = ctx.createMediaElementSource(video);
+                const vocalFilter = ctx.createBiquadFilter();
+                vocalFilter.type = 'peaking';
+                vocalFilter.frequency.value = 1350;
+                vocalFilter.Q.value = 0.62;
+                vocalFilter.gain.value = 0;
+
+                const duckGain = ctx.createGain();
+                duckGain.gain.value = 1.0;
+
+                source.connect(vocalFilter);
+                vocalFilter.connect(duckGain);
+                duckGain.connect(ctx.destination);
+
+                if (ctx.state === 'suspended') {
+                    ctx.resume().catch(() => { });
+                }
+                cleanupDetachedVocalDuckers();
+                const graph = { mode: 'webaudio', ctx, vocalFilter, duckGain, isDucked: false };
+                videoAudioGraphMap.set(video, graph);
+                activeVocalDuckGraphs.add({ video, ctx });
+                return graph;
+            } catch (e) { }
+        }
+        const fallback = {
+            mode: 'volume',
+            baseVolume: Number.isFinite(video.volume) ? video.volume : 1,
+            programmaticWrites: [],
+            lastProgrammaticTarget: null,
+            lastProgrammaticAt: 0,
+            isDucked: false
+        };
+        videoAudioGraphMap.set(video, fallback);
+        return fallback;
+    }
+
+    function recordProgrammaticVolWrite(g, targetVol) {
+        const now = Date.now();
+        g.lastProgrammaticTarget = targetVol;
+        g.lastProgrammaticAt = now;
+        g.programmaticWrites.push({ vol: targetVol, expAt: now + 1500 });
+        while (g.programmaticWrites.length > 16) g.programmaticWrites.shift();
+    }
+
+    function consumeProgrammaticVolMatch(g, actualVol) {
+        if (!g || g.mode !== 'volume') return false;
+        const now = Date.now();
+        while (g.programmaticWrites.length > 0 && g.programmaticWrites[0].expAt < now) {
+            g.programmaticWrites.shift();
+        }
+        const matchIdx = g.programmaticWrites.findIndex((item) => Math.abs(item.vol - actualVol) < 0.008);
+        if (matchIdx !== -1) {
+            g.programmaticWrites.splice(0, matchIdx + 1);
+            return true;
+        }
+        if (g.lastProgrammaticTarget !== null && now - g.lastProgrammaticAt < 250 && Math.abs(g.lastProgrammaticTarget - actualVol) < 0.008) {
+            return true;
+        }
+        return false;
+    }
+
+    function setVideoDubDucking(video, shouldDuck) {
+        if (!video || !videoAudioGraphMap) return;
+        if (!shouldDuck && !videoAudioGraphMap.has(video)) return;
+        const g = ensureVideoVocalDucker(video);
+        if (!g || g.isDucked === Boolean(shouldDuck)) return;
+        g.isDucked = Boolean(shouldDuck);
+
+        if (g.mode === 'webaudio' && g.ctx) {
+            try {
+                if (g.ctx.state === 'suspended') g.ctx.resume().catch(() => { });
+                const now = g.ctx.currentTime;
+                const ramp = shouldDuck ? 0.06 : 0.24;
+                g.duckGain.gain.cancelScheduledValues(now);
+                g.duckGain.gain.setValueAtTime(g.duckGain.gain.value, now);
+                g.duckGain.gain.linearRampToValueAtTime(shouldDuck ? 0.12 : 1.0, now + ramp);
+
+                g.vocalFilter.gain.cancelScheduledValues(now);
+                g.vocalFilter.gain.setValueAtTime(g.vocalFilter.gain.value, now);
+                g.vocalFilter.gain.linearRampToValueAtTime(shouldDuck ? -10.0 : 0, now + ramp);
+            } catch (e) { }
+            return;
+        }
+
+        if (shouldDuck) {
+            g.baseVolume = Math.max(0.05, Number.isFinite(video.volume) ? video.volume : 1);
+            const nextDuckVol = Math.max(0.03, Math.min(1, g.baseVolume * 0.14));
+            recordProgrammaticVolWrite(g, nextDuckVol);
+            video.volume = nextDuckVol;
+        } else {
+            const nextRestoredVol = Math.max(0, Math.min(1, g.baseVolume));
+            recordProgrammaticVolWrite(g, nextRestoredVol);
+            video.volume = nextRestoredVol;
+        }
+    }
+
+    function scheduleDubDuckRelease(video, delayMs = 160) {
+        if (dubDuckReleaseTimer) clearTimeout(dubDuckReleaseTimer);
+        dubDuckReleaseTimer = setTimeout(() => {
+            dubDuckReleaseTimer = null;
+            setVideoDubDucking(video || document.querySelector('video'), false);
+        }, delayMs);
+    }
+
+    function pauseVoiceDubbing(video) {
+        if (dubDuckReleaseTimer) {
+            clearTimeout(dubDuckReleaseTimer);
+            dubDuckReleaseTimer = null;
+        }
+        wasDubVideoPaused = true;
+        dubClipPlaying = false;
+        sendDubMessage({ type: 'DUB_PAUSE', playGeneration: dubPlayGen });
+        setVideoDubDucking(video || document.querySelector('video'), false);
+    }
+
+    function resumeVoiceDubbing(video) {
+        if (!wasDubVideoPaused) return;
+        wasDubVideoPaused = false;
+        if (!settings.voiceDubEnabled || !settings.subtitlesVisible) return;
+        const units = cachedDubUnits.length > 0 ? cachedDubUnits : activeCues;
+        if (lastSpokenCueIdx >= 0 && lastSpokenCueIdx < units.length) {
+            const cue = units[lastSpokenCueIdx];
+            const t = video ? video.currentTime : 0;
+            if (t >= cue.start - 0.14 && t <= cue.end + 0.35) {
+                dubClipPlaying = true;
+                setVideoDubDucking(video, true);
+                const resumeGen = dubPlayGen;
+                sendDubMessage({ type: 'DUB_RESUME', cueIdx: lastSpokenCueIdx, playGeneration: resumeGen })
+                    .then((res) => {
+                        if (res && res.needsReplay && resumeGen === dubPlayGen && video && !video.paused && settings.voiceDubEnabled) {
+                            dubClipPlaying = false;
+                            lastSpokenCueIdx = -1;
+                        }
+                    });
+                return;
+            }
+        }
+        dubClipPlaying = false;
+    }
+
+    function stopVoiceDubbing(video) {
+        if (dubDuckReleaseTimer) {
+            clearTimeout(dubDuckReleaseTimer);
+            dubDuckReleaseTimer = null;
+        }
+        const hadActive = lastSpokenCueIdx !== -1 || wasDubVideoPaused || dubClipPlaying;
+        lastSpokenCueIdx = -1;
+        lastDubLoopTime = -1;
+        wasDubVideoPaused = false;
+        dubClipPlaying = false;
+        dubPlayGen += 1;
+        if (hadActive || settings.voiceDubEnabled) {
+            sendDubMessage({ type: 'DUB_STOP', playGeneration: dubPlayGen });
+        }
+        setVideoDubDucking(video || document.querySelector('video'), false);
+    }
+
+    function hookDubVideoEvents(video) {
+        if (!video || !dubHookedVideos || dubHookedVideos.has(video)) return;
+        dubHookedVideos.add(video);
+
+        video.addEventListener('pause', () => {
+            if (!supportsVoiceDubbing || !settings.voiceDubEnabled) return;
+            pauseVoiceDubbing(video);
+        });
+        video.addEventListener('play', () => {
+            if (!supportsVoiceDubbing || !settings.voiceDubEnabled) return;
+            resumeVoiceDubbing(video);
+        });
+        video.addEventListener('seeking', () => {
+            if (!supportsVoiceDubbing) return;
+            if (lastSpokenCueIdx !== -1 || wasDubVideoPaused || dubClipPlaying) {
+                stopVoiceDubbing(video);
+            }
+        });
+        video.addEventListener('ratechange', () => {
+            dubPrefetchedKeys.clear();
+        });
+        video.addEventListener('volumechange', () => {
+            if (!supportsVoiceDubbing) return;
+            const g = videoAudioGraphMap && videoAudioGraphMap.get(video);
+            const actualVol = Number.isFinite(video.volume) ? video.volume : 1;
+            if (g && consumeProgrammaticVolMatch(g, actualVol)) {
+                return;
+            }
+            if (g && g.mode === 'volume') {
+                g.baseVolume = actualVol;
+            }
+            syncLiveDubGain(video);
+        });
+        const handleEnd = () => {
+            if (lastSpokenCueIdx !== -1 || wasDubVideoPaused || dubClipPlaying) {
+                stopVoiceDubbing(video);
+            }
+        };
+        video.addEventListener('ended', handleEnd);
+        video.addEventListener('emptied', handleEnd);
+    }
+
+    function disposeDubEngine(video) {
+        stopVoiceDubbing(video);
+        dubEngineReady = false;
+        dubEnginePreparing = false;
+        dubReadyLabel = '';
+        cachedDubSourceCues = null;
+        cachedDubUnits = [];
+        dubPrefetchedKeys.clear();
+        cleanupDetachedVocalDuckers();
+        sendDubMessage({ type: 'DUB_DISPOSE' });
+    }
+
+    function handleVoiceDubToggle() {
+        if (!supportsVoiceDubbing) return;
+        const nextVal = !settings.voiceDubEnabled;
+        saveSettings({ voiceDubEnabled: nextVal });
+        if (nextVal) {
+            const vid = document.querySelector('video');
+            hookDubVideoEvents(vid);
+            ensureVideoVocalDucker(vid);
+            prepareDubEngine(true);
+        } else {
+            hideMiniControlNotice();
+            disposeDubEngine(document.querySelector('video'));
+        }
+        updateUI();
+    }
+
+    const DUB_INTERJECTION_ITEM_RE = /^(?:vay\s+can[ıi]na|vay\s+be|vay\s+arkada[şs]|v+a+y+|v+a+h+(?:\s+v+a+h+)?|o+h+\s+my\s+god|o\.?m\.?g\.?|w+h+o+a+|w+o+w+|a+h+|a{3,}|o+h+|o{3,}|u+h+(?:-?huh+)?|u+m+|h+m+|m+h*m+|e+h+|e{3,}|h[ıi]h[ıi]|h[ıi]\s+h[ıi]|a?(?:ha){1,6}h*|h(?:e){1,6}h*|(?:ha)+h+|(?:he)+h+|o+o+f+|o+f+|ö+f+|u+f+|u+g+h+|e+w+|y+i+k+e+s+|y+u+h+|o+h+a+)$/;
+
+    function isPureDubInterjectionClause(clauseText) {
+        const lower = String(clauseText || '')
+            .replace(/[\u0307]/g, '')
+            .toLocaleLowerCase('tr-TR')
+            .replace(/["'“”‘’()«»*]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!lower) return true;
+        if (DUB_INTERJECTION_ITEM_RE.test(lower)) return true;
+
+        // Also catch stacked identical/mixed reactions inside one clause (e.g. "Ahh ohh", "Vay canına")
+        const words = lower.split(/\s+/).filter(Boolean);
+        if (words.length <= 1 || words.length > 6) return false;
+        let idx = 0;
+        while (idx < words.length) {
+            const pair = idx + 1 < words.length ? `${words[idx]} ${words[idx + 1]}` : '';
+            if (pair && DUB_INTERJECTION_ITEM_RE.test(pair)) {
+                idx += 2;
+                continue;
+            }
+            if (DUB_INTERJECTION_ITEM_RE.test(words[idx])) {
+                idx += 1;
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    function stripUniversalDubInterjections(text) {
+        const tokens = String(text || '').split(/([.,!?;:…–—-]+)/);
+        const kept = [];
+        for (let i = 0; i < tokens.length; i += 2) {
+            const rawClause = (tokens[i] || '').trim();
+            const delim = tokens[i + 1] || '';
+            if (!rawClause) continue;
+            if (isPureDubInterjectionClause(rawClause)) continue;
+            kept.push(`${rawClause}${delim}`);
+        }
+        return kept.join(' ').replace(/\s+/g, ' ').replace(/^[\s.,!?;:…–—-]+/, '').trim();
+    }
+
+    function extractDubSpeakableText(rawText, profile) {
+        const cleaned = collapseCueNewlines(rawText, profile)
+            .replace(/\[[^\]]+\]/g, ' ')
+            .replace(/[♪♫]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!cleaned) return '';
+        return stripUniversalDubInterjections(cleaned);
+    }
+
+    /**
+     * Merges rapid micro-cues ("Herkese selam." 0.28s + next line) into fluent natural phrases
+     * so short utterances never get chopped mid-word while keeping exact visual sync.
+     */
+    function buildDubUnits(cues, profile) {
+        const items = [];
+        for (let i = 0; i < cues.length; i++) {
+            const text = extractDubSpeakableText(cues[i].text, profile);
+            if (!text) continue;
+            items.push({ start: cues[i].start, end: cues[i].end, text });
+        }
+        const units = [];
+        let i = 0;
+        while (i < items.length) {
+            let start = items[i].start;
+            let end = items[i].end;
+            let text = items[i].text;
+            let merges = 0;
+
+            while (i + 1 < items.length && merges < 2) {
+                const nxt = items[i + 1];
+                const gap = nxt.start - end;
+                if (gap > 0.28) break;
+                const curDur = end - start;
+                const nxtDur = nxt.end - nxt.start;
+                const combinedDur = nxt.end - start;
+                const combinedLen = text.length + 1 + nxt.text.length;
+                const curEndsSent = /[.!?…]["')\]»]*$/.test(text);
+
+                const shouldMerge =
+                    (curDur < 1.15 && combinedLen <= 145 && combinedDur <= 6.8) ||
+                    (nxtDur < 0.90 && nxt.text.length <= 28 && combinedLen <= 135 && combinedDur <= 5.2) ||
+                    (!curEndsSent && curDur < 2.2 && combinedLen <= 130 && combinedDur <= 3.8);
+
+                if (!shouldMerge) break;
+                if (!/[.!?,;:…]["')\]»]*$/.test(text)) {
+                    text += ',';
+                }
+                text += ' ' + nxt.text;
+                end = Math.max(end, nxt.end);
+                i += 1;
+                merges += 1;
+            }
+
+            units.push({ unitIdx: units.length, start, end, text });
+            i += 1;
+        }
+
+        for (let u = 0; u < units.length; u++) {
+            const cur = units[u];
+            const nxt = u + 1 < units.length ? units[u + 1] : null;
+            const endsSent = /[.!?…]["')\]»]*$/.test(cur.text);
+            const gapAfter = nxt ? (nxt.start - cur.end) : 99;
+            cur.keepContinuation = Boolean(!endsSent && nxt && gapAfter <= 0.25);
+
+            let hardEnd = cur.end;
+            if (nxt) {
+                if (nxt.start < cur.end) {
+                    hardEnd = nxt.start;
+                } else {
+                    hardEnd = Math.min(cur.end + 0.25, Math.max(cur.end, nxt.start - 0.04));
+                }
+            }
+            cur.baseWindowSec = Math.min(11.5, Math.max(0.55, hardEnd - cur.start));
+        }
+        return units;
+    }
+
+    function getActiveDubUnits(profile) {
+        if (cachedDubSourceCues !== activeCues) {
+            cachedDubSourceCues = activeCues;
+            cachedDubUnits = buildDubUnits(activeCues, profile);
+        }
+        return cachedDubUnits;
+    }
+
+    function findUpcomingCueIdx(cues, t) {
+        for (let i = 0; i < cues.length; i++) {
+            if (cues[i].start > t) return i;
+        }
+        return -1;
+    }
+
+    function processVoiceDubbing(video, t, adNow, profile) {
+        if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.subtitlesVisible || adNow || !video || activeCues.length === 0) {
+            if (lastSpokenCueIdx !== -1 || dubDuckReleaseTimer || wasDubVideoPaused || dubClipPlaying) {
+                stopVoiceDubbing(video);
+            }
+            return;
+        }
+
+        hookDubVideoEvents(video);
+
+        // Wait at 100% normal volume until WebGPU/ONNX engine finishes initializing
+        if (!dubEngineReady) {
+            if (!dubEnginePreparing) prepareDubEngine(true);
+            return;
+        }
+
+        if (lastDubLoopTime >= 0 && Math.abs(t - lastDubLoopTime) > 0.55) {
+            stopVoiceDubbing(video);
+        }
+        lastDubLoopTime = t;
+
+        if (video.paused) {
+            if (!wasDubVideoPaused) {
+                pauseVoiceDubbing(video);
+            }
+            return;
+        }
+        if (wasDubVideoPaused) {
+            resumeVoiceDubbing(video);
+        }
+
+        const units = getActiveDubUnits(profile);
+        if (units.length === 0) return;
+
+        const rate = Math.max(0.5, video.playbackRate || 1);
+        let targetUnitIdx = findActiveCueIndex(units, t);
+        if (dubClipPlaying && targetUnitIdx === -1 && lastSpokenCueIdx >= 0 && lastSpokenCueIdx < units.length && t > units[lastSpokenCueIdx].end + 1.8) {
+            dubClipPlaying = false;
+            setVideoDubDucking(video, false);
+        }
+        if (targetUnitIdx === -1 && !dubClipPlaying) {
+            const nextIdx = findUpcomingCueIdx(units, t);
+            if (nextIdx !== -1 && (units[nextIdx].start - t) / rate <= 0.10) {
+                targetUnitIdx = nextIdx;
+            }
+        }
+
+        // Dispatch active dub unit PLAY first so background prefetches never block live speech onset
+        if (targetUnitIdx !== -1 && targetUnitIdx !== lastSpokenCueIdx) {
+            const unit = units[targetUnitIdx];
+            const fullWinSec = unit.baseWindowSec / rate;
+            const lateOffsetSec = Math.max(0, (t - unit.start) / rate);
+            if (lateOffsetSec <= Math.max(1.2, fullWinSec * 0.75)) {
+                lastSpokenCueIdx = targetUnitIdx;
+                if (dubDuckReleaseTimer) {
+                    clearTimeout(dubDuckReleaseTimer);
+                    dubDuckReleaseTimer = null;
+                }
+                const remSec = Math.max(0.45, fullWinSec - lateOffsetSec);
+                dubClipPlaying = true;
+                setVideoDubDucking(video, true);
+                dubPlayGen += 1;
+                const playGenSent = dubPlayGen;
+                sendDubMessage({
+                    type: 'DUB_PLAY',
+                    cueIdx: targetUnitIdx,
+                    text: unit.text,
+                    targetDurationSec: remSec,
+                    keepContinuation: unit.keepContinuation,
+                    playGeneration: playGenSent,
+                    dubGain: getEffectiveDubGain(video)
+                }).then((res) => {
+                    if (playGenSent === dubPlayGen && (!res || (!res.ok && !res.pausedDeferred))) {
+                        dubClipPlaying = false;
+                        setVideoDubDucking(video, false);
+                    }
+                });
+            }
+        }
+
+        // Pre-synthesize the next 2 upcoming dub units at low priority using identical unit keys
+        const prefetchStart = targetUnitIdx !== -1 ? targetUnitIdx + 1 : findUpcomingCueIdx(units, t);
+        if (prefetchStart >= 0) {
+            for (let k = prefetchStart; k < Math.min(units.length, prefetchStart + 2); k++) {
+                const u = units[k];
+                const winSec = u.baseWindowSec / rate;
+                const pfKey = `${currentVideoId}|${k}|${Math.round(winSec * 5)}`;
+                if (!dubPrefetchedKeys.has(pfKey)) {
+                    dubPrefetchedKeys.add(pfKey);
+                    if (dubPrefetchedKeys.size > 160) dubPrefetchedKeys.clear();
+                    sendDubMessage({
+                        type: 'DUB_PREFETCH',
+                        cueIdx: k,
+                        text: u.text,
+                        targetDurationSec: winSec,
+                        keepContinuation: u.keepContinuation
+                    });
+                }
+            }
+        }
+    }
+
     function subtitleLoop() {
         const vid = getCurrentVideoId();
         if (vid && vid !== currentVideoId) {
@@ -2877,17 +3984,22 @@
 
         if (video && textEl && !isStatusLock && !isGenerating) {
             textEl.style.fontSize = `${settings.fontSize}px`;
-            const profile = getLangProfile(settings.targetLang);
+            const effectivePrimary = getEffectivePrimaryLang();
+            const profile = getLangProfile(effectivePrimary);
 
             if (adNow || !settings.subtitlesVisible || activeCues.length === 0) {
                 hideText(textEl);
                 lastDualRenderKey = '';
                 lastKaraokeKey = '';
+                if (lastSpokenCueIdx !== -1 || dubDuckReleaseTimer || wasDubVideoPaused) {
+                    stopVoiceDubbing(video);
+                }
             } else {
                 const t = video.currentTime;
+                processVoiceDubbing(video, t, adNow, profile);
                 const isDualActive = Boolean(settings.dualEnabled && hasDualTracks && dualCues.length > 0 && dualSecondaryTexts.length === dualCues.length);
                 if (isDualActive) {
-                    const dualProfile = getLangProfile(normalizeDualLang(settings.dualLang, settings.targetLang));
+                    const dualProfile = getLangProfile(normalizeDualLang(settings.dualLang, effectivePrimary));
                     renderDualSubtitle(textEl, profile, dualProfile, t, player);
                 } else {
                     lastDualRenderKey = '';
@@ -2947,6 +4059,10 @@
                 if (k === 'aiTranslateEnabled' || k === 'geminiApiKey' || k === 'geminiModel') aiChanged = true;
                 if (k === 'dualEnabled' || k === 'dualLang') dualTrackChanged = true;
             }
+            settings.targetLang = String(settings.targetLang || DEFAULT_PRIMARY_LANG).trim() || DEFAULT_PRIMARY_LANG;
+            settings.lastManualLang = (!isAutoLanguageCode(settings.targetLang))
+                ? settings.targetLang
+                : ((!isAutoLanguageCode(settings.lastManualLang) && settings.lastManualLang) ? String(settings.lastManualLang).trim() : DEFAULT_PRIMARY_LANG);
             if (!['karaoke', 'plain'].includes(settings.subtitleMode)) {
                 settings.subtitleMode = 'plain';
             }
@@ -2955,11 +4071,27 @@
             settings.subtitleBgOpacity = normalizeOpacity(settings.subtitleBgOpacity);
             settings.subtitleBorderColor = normalizeBorderColor(settings.subtitleBorderColor);
             settings.dualEnabled = Boolean(settings.dualEnabled);
-            settings.dualLang = normalizeDualLang(settings.dualLang, settings.targetLang);
+            settings.dualLang = normalizeDualLang(settings.dualLang, getEffectivePrimaryLang());
             settings.dualOrder = normalizeDualOrder(settings.dualOrder);
             settings.dualSecondaryColor = normalizeHexColor(settings.dualSecondaryColor, STORAGE_DEFAULTS.dualSecondaryColor);
             settings.dualSecondaryScale = normalizeDualScale(settings.dualSecondaryScale);
             settings.stripSoundTags = settings.stripSoundTags !== false;
+            settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
+            settings.dubVolume = normalizeDubVolume(settings.dubVolume);
+            if (changes.dubVolume) {
+                syncLiveDubGain(document.querySelector('video'));
+            }
+            if (changes.voiceDubEnabled) {
+                if (settings.voiceDubEnabled) {
+                    const vid = document.querySelector('video');
+                    hookDubVideoEvents(vid);
+                    ensureVideoVocalDucker(vid);
+                    prepareDubEngine(true);
+                } else {
+                    hideMiniControlNotice();
+                    disposeDubEngine(document.querySelector('video'));
+                }
+            }
             settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
             settings.geminiApiKey = String(settings.geminiApiKey || '');
             settings.geminiBackupKeys = sanitizeBackupKeys(settings.geminiBackupKeys, settings.geminiApiKey);
@@ -2998,12 +4130,14 @@
         compat.onRuntimeMessage((msg) => {
             if (!msg || typeof msg.type !== 'string') return undefined;
             if (msg.type === 'GET_STATUS') {
+                const resolvedLang = loadedResolvedLang || (lastSourceLang ? resolveLanguageCode(lastSourceLang, DEFAULT_PRIMARY_LANG) : '');
                 return {
                     onWatchPage: Boolean(getCurrentVideoId()),
                     videoId: getCurrentVideoId(),
                     targetLang: settings.targetLang,
+                    resolvedLang,
                     dualEnabled: Boolean(settings.dualEnabled),
-                    dualLang: normalizeDualLang(settings.dualLang, settings.targetLang),
+                    dualLang: normalizeDualLang(settings.dualLang, getEffectivePrimaryLang()),
                     subtitleMode: settings.subtitleMode,
                     fontSize: settings.fontSize,
                     stripSoundTags: settings.stripSoundTags !== false,
@@ -3017,6 +4151,31 @@
             }
             if (msg.type === 'RUN_GENERATE') {
                 generateNativeSubtitles(true);
+                return { ok: true };
+            }
+            if (msg.type === 'SYNC_DUB_VOLUME') {
+                settings.dubVolume = normalizeDubVolume(msg.dubVolume);
+                const valEl = document.getElementById('fysDubVolumeVal');
+                const sliderEl = document.getElementById('fysDubVolumeSlider');
+                if (valEl) valEl.textContent = `${settings.dubVolume}%`;
+                if (sliderEl) sliderEl.value = String(settings.dubVolume);
+                syncLiveDubGain(document.querySelector('video'));
+                return { ok: true };
+            }
+            if (msg.type === 'DUB_EVENT') {
+                if (msg.event === 'ended' && msg.playGeneration === dubPlayGen) {
+                    dubClipPlaying = false;
+                    const video = document.querySelector('video');
+                    if (!video || video.paused || !settings.voiceDubEnabled) {
+                        if (dubDuckReleaseTimer) {
+                            clearTimeout(dubDuckReleaseTimer);
+                            dubDuckReleaseTimer = null;
+                        }
+                        setVideoDubDucking(video, false);
+                    } else {
+                        scheduleDubDuckRelease(video, 160);
+                    }
+                }
                 return { ok: true };
             }
             return undefined;
@@ -3055,17 +4214,30 @@
     document.addEventListener('yt-navigate-finish', handleYouTubeNavigate);
     window.addEventListener('yt-navigate-finish', handleYouTubeNavigate);
 
+    let initDomScheduled = false;
     function initDom() {
         createButtons();
         createOverlay();
         ensureAdStateObserver();
     }
 
+    function scheduleInitDom() {
+        if (initDomScheduled) return;
+        const grp = document.getElementById('fysGroup');
+        const txt = document.getElementById('fysText');
+        if (grp && txt && observedAdPlayerEl && observedAdPlayerEl.isConnected) return;
+        initDomScheduled = true;
+        requestAnimationFrame(() => {
+            initDomScheduled = false;
+            initDom();
+        });
+    }
+
     initTimedTextObserver();
     loadSettings(() => {
         currentVideoId = getCurrentVideoId();
         initDom();
-        const obs = new MutationObserver(initDom);
+        const obs = new MutationObserver(scheduleInitDom);
         if (document.body) {
             obs.observe(document.body, { childList: true, subtree: true });
         }
