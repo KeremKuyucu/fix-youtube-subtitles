@@ -813,7 +813,7 @@
             return closeDubOffscreenDocument();
         }
         dubSessionEpoch += 1;
-        if (action === 'PLAY' || action === 'PREFETCH' || action === 'RESUME' || action === 'PREPARE') {
+        if (action === 'PLAY' || action === 'PREFETCH' || action === 'RESUME' || action === 'PREPARE' || action === 'SET_VOICE') {
             scheduleDubIdleUnload();
         } else if (action === 'STOP' || action === 'PAUSE') {
             scheduleDubIdleUnload();
@@ -828,7 +828,7 @@
             dubTabLatestState.set(stateKey, { action, seq: playSeq });
         }
 
-        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME') {
+        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME' || action === 'SET_VOICE') {
             if (dubOffscreenPromise) {
                 try { await dubOffscreenPromise; } catch (e) { }
             }
@@ -854,7 +854,8 @@
             targetDurationSec: msg && msg.targetDurationSec,
             playGeneration: msg && msg.playGeneration,
             keepContinuation: Boolean(msg && msg.keepContinuation),
-            dubGain: msg && msg.dubGain
+            dubGain: msg && msg.dubGain,
+            voice: msg && msg.voice
         });
     }
 
@@ -886,6 +887,7 @@
         if (msg.type === 'DUB_RESUME') return forwardToDubOffscreen('RESUME', msg, sender);
         if (msg.type === 'DUB_STOP') return forwardToDubOffscreen('STOP', msg, sender);
         if (msg.type === 'DUB_SET_VOLUME') return forwardToDubOffscreen('SET_VOLUME', msg, sender);
+        if (msg.type === 'DUB_SET_VOICE') return forwardToDubOffscreen('SET_VOICE', msg, sender);
         if (msg.type === 'DUB_DISPOSE') return forwardToDubOffscreen('DISPOSE', msg, sender);
         if (msg.type === 'DUB_OFFSCREEN_EVENT') return forwardDubEventToTab(msg);
         return undefined;

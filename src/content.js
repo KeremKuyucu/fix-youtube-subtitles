@@ -4,6 +4,10 @@
     const compat = globalThis.FixYtSubCompat || {};
     const {
         POPULAR_LANGUAGES,
+        DUB_VOICES,
+        normalizeDubVoiceId,
+        getDubVoiceMeta,
+        formatDubReadyLabel,
         detectBrowserLanguageCode,
         isAutoLanguageCode,
         resolveLanguageCode,
@@ -48,6 +52,7 @@
         dualSecondaryScale: 85,
         stripSoundTags: true,
         voiceDubEnabled: false,
+        dubVoice: 'm1',
         dubVolume: 100,
         aiTranslateEnabled: false,
         geminiApiKey: '',
@@ -288,6 +293,8 @@
                 settings.dualSecondaryScale = normalizeDualScale(settings.dualSecondaryScale);
                 settings.stripSoundTags = settings.stripSoundTags !== false;
                 settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
+                settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
+                appliedDubVoice = settings.dubVoice;
                 settings.dubVolume = normalizeDubVolume(settings.dubVolume);
                 if (settings.voiceDubEnabled && supportsVoiceDubbing) {
                     prepareDubEngine(false);
@@ -768,7 +775,9 @@
         stopVoiceDubbing(document.querySelector('video'));
         dubPrefetchedKeys.clear();
         cachedDubSourceCues = null;
+        cachedDubUnitsProfileKey = '';
         cachedDubUnits = [];
+        lastSpokenUnitText = '';
         cleanupDetachedVocalDuckers();
         isJustSynced = false;
         if (justSyncedTimer) {
@@ -988,6 +997,37 @@
         ]);
         voiceDubBtn.addEventListener('click', handleVoiceDubToggle);
 
+        const curVoiceId = normalizeDubVoiceId(settings.dubVoice);
+        function buildInPlayerVoiceBtn(voiceEntry, spanClass) {
+            const btn = el('button', {
+                id: `fysDubVoice${voiceEntry.id.toUpperCase()}`,
+                className: `fys-dub-voice-pill ${spanClass}${curVoiceId === voiceEntry.id ? ' active' : ''}`,
+                type: 'button',
+                'data-dub-voice': voiceEntry.id,
+                textContent: voiceEntry.name,
+                'aria-pressed': String(curVoiceId === voiceEntry.id)
+            });
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                handleInPlayerDubVoiceSelect(voiceEntry.id);
+            });
+            return btn;
+        }
+        const maleVoiceBtns = [
+            buildInPlayerVoiceBtn(DUB_VOICES.m1, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m2, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m3, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m4, 'span-3'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m5, 'span-3')
+        ];
+        const femaleVoiceBtns = [
+            buildInPlayerVoiceBtn(DUB_VOICES.f1, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f2, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f3, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f4, 'span-3'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f5, 'span-3')
+        ];
+
         const voiceDubDivider = el('div', { id: 'fysVoiceDubDivider', className: 'fys-hairline' });
         const initialDubVisible = Boolean(supportsVoiceDubbing && settings.voiceDubEnabled);
         const dubVolumeRow = el('div', {
@@ -995,6 +1035,16 @@
             className: 'fys-dub-vol-row',
             style: { display: initialDubVisible ? 'flex' : 'none' }
         }, [
+            el('div', { className: 'fys-dub-voice-grid' }, [
+                el('div', { className: 'fys-dub-voice-row' }, [
+                    el('span', { id: 'fysDubMaleLabel', className: 'fys-dub-gender-tag' }),
+                    el('div', { className: 'fys-dub-voice-tray', role: 'group' }, maleVoiceBtns)
+                ]),
+                el('div', { className: 'fys-dub-voice-row' }, [
+                    el('span', { id: 'fysDubFemaleLabel', className: 'fys-dub-gender-tag' }),
+                    el('div', { className: 'fys-dub-voice-tray', role: 'group' }, femaleVoiceBtns)
+                ])
+            ]),
             el('div', { className: 'fys-dub-vol-head' }, [
                 el('span', { id: 'fysDubVolumeLabel', className: 'fys-dub-vol-label' }),
                 el('span', { id: 'fysDubVolumeVal', className: 'fys-dub-vol-val', textContent: `${normalizeDubVolume(settings.dubVolume)}%` })
@@ -1220,11 +1270,15 @@
         const dubLabel = document.getElementById('fysVoiceDubLabel');
         const dubHint = document.getElementById('fysVoiceDubHint');
         const dubVolRow = document.getElementById('fysDubVolumeRow');
+        const dubMaleLabel = document.getElementById('fysDubMaleLabel');
+        const dubFemaleLabel = document.getElementById('fysDubFemaleLabel');
         const dubVolLabel = document.getElementById('fysDubVolumeLabel');
         const dubVolVal = document.getElementById('fysDubVolumeVal');
         const dubVolSlider = document.getElementById('fysDubVolumeSlider');
         if (dubBtn && dubDiv) {
             const isDubOn = Boolean(settings.voiceDubEnabled);
+            const curVoiceMeta = getDubVoiceMeta(settings.dubVoice);
+            settings.dubVoice = curVoiceMeta.id;
             const showDubVol = Boolean(supportsVoiceDubbing && isDubOn);
             dubBtn.style.display = supportsVoiceDubbing ? 'flex' : 'none';
             dubDiv.style.display = supportsVoiceDubbing ? 'block' : 'none';
@@ -1241,6 +1295,18 @@
                 if (dubHint) {
                     if (isDubOn && dubEnginePreparing) dubHint.textContent = ui.voiceDubPreparing;
                     else dubHint.textContent = (isDubOn && dubReadyLabel) ? dubReadyLabel : ui.voiceDubHint;
+                }
+                if (dubMaleLabel) dubMaleLabel.textContent = ui.dubVoiceMale || 'ERKEK';
+                if (dubFemaleLabel) dubFemaleLabel.textContent = ui.dubVoiceFemale || 'KADIN';
+                for (const voiceMetaEntry of Object.values(DUB_VOICES)) {
+                    const btn = document.getElementById(`fysDubVoice${voiceMetaEntry.id.toUpperCase()}`);
+                    if (!btn) continue;
+                    const isVoiceActive = curVoiceMeta.id === voiceMetaEntry.id;
+                    const gWord = voiceMetaEntry.gender === 'female' ? (ui.dubVoiceFemaleShort || 'Kadın') : (ui.dubVoiceMaleShort || 'Erkek');
+                    btn.textContent = voiceMetaEntry.name;
+                    btn.title = `${voiceMetaEntry.name} (${gWord})`;
+                    btn.classList.toggle('active', isVoiceActive);
+                    btn.setAttribute('aria-pressed', String(isVoiceActive));
                 }
                 if (dubVolLabel) dubVolLabel.textContent = ui.dubVolumeLabel;
                 if (dubVolVal) dubVolVal.textContent = `${curDubVol}%`;
@@ -3354,22 +3420,60 @@
     const dubHookedVideos = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
     let dubPlayGen = 0;
     let lastSpokenCueIdx = -1;
+    let lastSpokenUnitText = '';
     let lastDubLoopTime = -1;
+    let lastDubLoopWallMs = 0;
     let wasDubVideoPaused = false;
     let dubClipPlaying = false;
     let dubEngineReady = false;
     let dubEnginePreparing = false;
+    let dubReadyEp = '';
     let dubReadyLabel = '';
+    let appliedDubVoice = 'm1';
     let dubDuckReleaseTimer = null;
     let dubVolSaveTimer = null;
+    const MAX_DUB_PREFETCH_KEYS = 48;
     const dubPrefetchedKeys = new Set();
     let cachedDubSourceCues = null;
+    let cachedDubUnitsProfileKey = '';
     let cachedDubUnits = [];
 
     function normalizeDubVolume(val) {
         const n = Number(val);
         if (!Number.isFinite(n)) return 100;
         return Math.min(200, Math.max(50, Math.round(n)));
+    }
+
+    function applyDubVoiceSwitch(nextVoiceRaw, showToast) {
+        const nextVoice = normalizeDubVoiceId(nextVoiceRaw);
+        const ui = getBrowserUiStrings();
+        settings.dubVoice = nextVoice;
+        if (appliedDubVoice === nextVoice) {
+            updateUI();
+            return;
+        }
+        appliedDubVoice = nextVoice;
+        dubPrefetchedKeys.clear();
+        if (dubReadyEp) {
+            dubReadyLabel = formatDubReadyLabel(dubReadyEp, nextVoice, ui);
+        }
+        const vid = document.querySelector('video');
+        if (supportsVoiceDubbing && settings.voiceDubEnabled) {
+            stopVoiceDubbing(vid);
+            sendDubMessage({ type: 'DUB_SET_VOICE', voice: nextVoice });
+            if (showToast) {
+                const epBadge = dubReadyEp === 'wasm' ? 'CPU' : (dubReadyEp === 'webgpu' ? 'GPU' : 'BETA');
+                showMiniControlNotice(formatDubReadyLabel('', nextVoice, ui), false, epBadge, 1800);
+            }
+        }
+        updateUI();
+    }
+
+    function handleInPlayerDubVoiceSelect(nextVoiceRaw) {
+        const nextVoice = normalizeDubVoiceId(nextVoiceRaw);
+        if (normalizeDubVoiceId(settings.dubVoice) === nextVoice) return;
+        saveSettings({ dubVoice: nextVoice });
+        applyDubVoiceSwitch(nextVoice, true);
     }
 
     function getUserVideoVolumeFactor(video) {
@@ -3437,7 +3541,7 @@
         const ui = getBrowserUiStrings();
         if (dubEngineReady) {
             if (showNotice) {
-                const readyMsg = dubReadyLabel || 'Alex · WebGPU hazır';
+                const readyMsg = dubReadyLabel || formatDubReadyLabel(dubReadyEp || 'webgpu', settings.dubVoice, ui);
                 showMiniControlNotice(readyMsg, false, readyMsg.includes('CPU') ? 'CPU' : 'GPU', 1800);
             }
             return;
@@ -3447,11 +3551,13 @@
             return;
         }
         dubEnginePreparing = true;
+        dubReadyEp = '';
         dubReadyLabel = '';
         if (showNotice) {
             showMiniControlNotice(ui.voiceDubPreparing, false, 'BETA', 45000);
         }
-        sendDubMessage({ type: 'DUB_PREPARE' }).then((res) => {
+        const activeVoice = normalizeDubVoiceId(settings.dubVoice);
+        sendDubMessage({ type: 'DUB_PREPARE', voice: activeVoice }).then((res) => {
             dubEnginePreparing = false;
             if (!settings.voiceDubEnabled) {
                 hideMiniControlNotice();
@@ -3459,9 +3565,11 @@
             }
             if (res && res.ok) {
                 dubEngineReady = true;
+                dubReadyEp = res.ep || '';
                 lastSpokenCueIdx = -1;
+                lastSpokenUnitText = '';
                 dubPrefetchedKeys.clear();
-                dubReadyLabel = res.ep === 'webgpu' ? 'Alex · WebGPU hazır' : (res.ep === 'wasm' ? 'Alex · CPU modu' : `${ui.voiceDubTitle} hazır`);
+                dubReadyLabel = formatDubReadyLabel(dubReadyEp, settings.dubVoice, ui);
                 syncLiveDubGain(document.querySelector('video'));
                 updateUI();
                 if (showNotice) {
@@ -3471,6 +3579,7 @@
                 return;
             }
             dubEngineReady = false;
+            dubReadyEp = '';
             dubReadyLabel = '';
             const errMsg = String((res && (res.message || res.error)) || '');
             if (errMsg.toLowerCase().includes('context invalidated')) {
@@ -3492,10 +3601,20 @@
         if (!video || !videoAudioGraphMap) return null;
         if (videoAudioGraphMap.has(video)) {
             const existing = videoAudioGraphMap.get(video);
-            if (existing && existing.ctx && existing.ctx.state === 'suspended') {
-                existing.ctx.resume().catch(() => { });
+            if (existing && existing.mode === 'volume' && !existing.hadSrcUrl && !existing.isDucked) {
+                const liveSrc = String(video.currentSrc || video.src || '');
+                const expectedPrefix = `blob:${(typeof location !== 'undefined' && location.origin) || 'https://www.youtube.com'}`;
+                if (liveSrc.startsWith(expectedPrefix)) {
+                    videoAudioGraphMap.delete(video);
+                } else {
+                    return existing;
+                }
+            } else {
+                if (existing && existing.ctx && existing.ctx.state === 'suspended') {
+                    existing.ctx.resume().catch(() => { });
+                }
+                return existing;
             }
-            return existing;
         }
         const srcUrl = String(video.currentSrc || video.src || '');
         const expectedPrefix = `blob:${(typeof location !== 'undefined' && location.origin) || 'https://www.youtube.com'}`;
@@ -3530,6 +3649,7 @@
         }
         const fallback = {
             mode: 'volume',
+            hadSrcUrl: Boolean(srcUrl),
             baseVolume: Number.isFinite(video.volume) ? video.volume : 1,
             programmaticWrites: [],
             lastProgrammaticTarget: null,
@@ -3636,6 +3756,7 @@
                         if (res && res.needsReplay && resumeGen === dubPlayGen && video && !video.paused && settings.voiceDubEnabled) {
                             dubClipPlaying = false;
                             lastSpokenCueIdx = -1;
+                            lastSpokenUnitText = '';
                         }
                     });
                 return;
@@ -3651,7 +3772,9 @@
         }
         const hadActive = lastSpokenCueIdx !== -1 || wasDubVideoPaused || dubClipPlaying;
         lastSpokenCueIdx = -1;
+        lastSpokenUnitText = '';
         lastDubLoopTime = -1;
+        lastDubLoopWallMs = 0;
         wasDubVideoPaused = false;
         dubClipPlaying = false;
         dubPlayGen += 1;
@@ -3707,9 +3830,12 @@
         stopVoiceDubbing(video);
         dubEngineReady = false;
         dubEnginePreparing = false;
+        dubReadyEp = '';
         dubReadyLabel = '';
         cachedDubSourceCues = null;
+        cachedDubUnitsProfileKey = '';
         cachedDubUnits = [];
+        lastSpokenUnitText = '';
         dubPrefetchedKeys.clear();
         cleanupDetachedVocalDuckers();
         sendDubMessage({ type: 'DUB_DISPOSE' });
@@ -3731,19 +3857,26 @@
         updateUI();
     }
 
-    const DUB_INTERJECTION_ITEM_RE = /^(?:vay\s+can[ıi]na|vay\s+be|vay\s+arkada[şs]|v+a+y+|v+a+h+(?:\s+v+a+h+)?|o+h+\s+my\s+god|o\.?m\.?g\.?|w+h+o+a+|w+o+w+|a+h+|a{3,}|o+h+|o{3,}|u+h+(?:-?huh+)?|u+m+|h+m+|m+h*m+|e+h+|e{3,}|h[ıi]h[ıi]|h[ıi]\s+h[ıi]|a?(?:ha){1,6}h*|h(?:e){1,6}h*|(?:ha)+h+|(?:he)+h+|o+o+f+|o+f+|ö+f+|u+f+|u+g+h+|e+w+|y+i+k+e+s+|y+u+h+|o+h+a+)$/;
+    const DUB_INTERJECTION_ITEM_RE = /^(?:vay\s+can[ıi]na|vay\s+be|vay\s+arkada[şs]|v+a+y+|v+a+h+(?:\s+v+a+h+)?|o+h+\s+my\s+god|o\.?m\.?g\.?|w+h+o+a+|w+o+w+|a+h+e+m+|a+h+|a{3,}|o+h+|o{3,}|u+h+(?:\s*-?\s*(?:h+u+h+|o+h+))?|u+m+|h+(?:[ıi]+m+|m+|i+m{2,})|h+u+h+|k+h+m+|m+[hı]*m+(?:\s*-?\s*h+m+)?|m{2,}|ı{2,}[hm]*|ı+h+[ıhm]*|ı+m{2,}|ö+h+(?:ö+m*|ü+m*|m+)|e{2,}h*m*|e+h+|e+h+m+|e+r+m+|e+m{2,}|n+u+h+\s*-?\s*u+h+|p+f+|p+ü+f+|p+h+e+w+|p+s+h+|ü+f+|ö+o*f+|t+ü+h+|t+s+k+|ş+ş+t*|s+h+h+|b+r{2,}|z{3,}|g+r{2,}|a+r+g+h+|g+a+h+|g+a+s+p+|s+i+g+h+|h[ıi]+h[ıi]+|h[ıi]\s+h[ıi]|a?(?:ha){1,6}h*|h(?:e){1,6}h*|(?:ha)+h+|(?:he)+h+|o+o+f+|o+f+|u+f+|u+g+h+|e+w+|y+i+k+e+s+|y+u+h+|o+h+a+)$/;
+    // Pure non-lexical filled pauses safe to strip even without trailing punctuation ("Hımm bence..." -> "Bence...")
+    const DUB_UNAMBIGUOUS_FILLER_TOKEN_RE = /^(?:h+(?:ı+m+|m{2,}|i+m{2,})|ı{2,}[hm]*|ı+h+[ıhm]*|e{2,}h*m*|m{2,}|m+[hı]*m+|u+h{2,}|u+m{2,}|e+r+m+|ö+h+(?:ö+m*|ü+m*|m+)|a+h+e+m+|p+f{2,})$/;
+    const DUB_PAREN_SDH_RE = /^(?:güler|gülüyor|gülüşmeler|kahkaha(?:lar)?|alkış(?:lar)?|müzik|mırıldanır|iç\s*çeker|boğaz(?:ını)?\s*temizler|nefes(?:\s*alır)?|öksürür|fısıldar|bağırır|ağlar|horlar|esner|sessizlik|hıçkırır|music|laughs?|laughter|applause|sighs?|chuckles?|coughs?|clears\s*throat|groans?|grunts?|gasps?|snorts?|hums?|panting|breathing|cheering|murmurs?|whispers?|scoffs?)$/i;
 
-    function isPureDubInterjectionClause(clauseText) {
-        const lower = String(clauseText || '')
+    function normalizeDubFilterToken(str) {
+        return String(str || '')
             .replace(/[\u0307]/g, '')
             .toLocaleLowerCase('tr-TR')
             .replace(/["'“”‘’()«»*]/g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
+    }
+
+    function isPureDubInterjectionClause(clauseText) {
+        const lower = normalizeDubFilterToken(clauseText);
         if (!lower) return true;
         if (DUB_INTERJECTION_ITEM_RE.test(lower)) return true;
 
-        // Also catch stacked identical/mixed reactions inside one clause (e.g. "Ahh ohh", "Vay canına")
+        // Also catch stacked identical/mixed reactions inside one clause (e.g. "Ahh ohh", "Hımm ah")
         const words = lower.split(/\s+/).filter(Boolean);
         if (words.length <= 1 || words.length > 6) return false;
         let idx = 0;
@@ -3762,25 +3895,81 @@
         return true;
     }
 
+    function trimLeadingUnambiguousFillers(clause) {
+        const rawWords = String(clause || '').trim().split(/\s+/).filter(Boolean);
+        let startIdx = 0;
+        while (startIdx < rawWords.length) {
+            const tok = normalizeDubFilterToken(rawWords[startIdx]);
+            if (tok && DUB_UNAMBIGUOUS_FILLER_TOKEN_RE.test(tok)) {
+                startIdx += 1;
+                continue;
+            }
+            break;
+        }
+        if (startIdx === 0) return clause;
+        return rawWords.slice(startIdx).join(' ');
+    }
+
     function stripUniversalDubInterjections(text) {
-        const tokens = String(text || '').split(/([.,!?;:…–—-]+)/);
+        // Keep intra-word hyphens ("uh-huh", "mm-hmm", "30-40") intact while splitting clause delimiters
+        const tokens = String(text || '').split(/([.,!?;:…]+|[–—]+|\s+-\s+|(?:^|\s)-(?=\s))/);
         const kept = [];
+        let strippedLeading = false;
         for (let i = 0; i < tokens.length; i += 2) {
             const rawClause = (tokens[i] || '').trim();
-            const delim = tokens[i + 1] || '';
+            const delim = (tokens[i + 1] || '').trim();
             if (!rawClause) continue;
-            if (isPureDubInterjectionClause(rawClause)) continue;
-            kept.push(`${rawClause}${delim}`);
+            if (isPureDubInterjectionClause(rawClause)) {
+                if (kept.length === 0) {
+                    strippedLeading = true;
+                } else if (/^[.!?…]+$/.test(delim) && /^[,;:\-–—]+$/.test(kept[kept.length - 1].delim)) {
+                    kept[kept.length - 1].delim = delim;
+                }
+                continue;
+            }
+            const trimmedClause = trimLeadingUnambiguousFillers(rawClause);
+            if (!trimmedClause) {
+                if (kept.length === 0) strippedLeading = true;
+                continue;
+            }
+            if (trimmedClause !== rawClause && kept.length === 0) {
+                strippedLeading = true;
+            }
+            kept.push({ clause: trimmedClause, delim });
         }
-        return kept.join(' ').replace(/\s+/g, ' ').replace(/^[\s.,!?;:…–—-]+/, '').trim();
+        let joined = kept
+            .map((item) => {
+                if (!item.delim) return item.clause;
+                if (item.delim === '-' || item.delim === '–' || item.delim === '—') {
+                    return `${item.clause} ${item.delim}`;
+                }
+                return `${item.clause}${item.delim}`;
+            })
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .replace(/^[\s.,!?;:…–—-]+/, '')
+            .trim();
+        if (strippedLeading && joined && /^[a-zçğıöşü]/.test(joined) && !/^[a-zçğıöşü][A-ZÇĞIİÖŞÜ]/.test(joined)) {
+            joined = joined[0].toLocaleUpperCase('tr-TR') + joined.slice(1);
+        }
+        return joined;
     }
 
     function extractDubSpeakableText(rawText, profile) {
-        const cleaned = collapseCueNewlines(rawText, profile)
+        let cleaned = collapseCueNewlines(rawText, profile)
             .replace(/\[[^\]]+\]/g, ' ')
-            .replace(/[♪♫]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
+            .replace(/\*[^*\n]{1,40}\*/g, ' ')
+            .replace(/(?:^|\s)>>+(?=\s|$)/g, ' ')
+            .replace(/[♪♫♬]+/g, ' ');
+        cleaned = cleaned.replace(/\(([^)\n]{1,45})\)/g, (full, inner) => {
+            const trimmedInner = String(inner || '').trim();
+            if (!trimmedInner) return ' ';
+            if (isPureDubInterjectionClause(trimmedInner) || DUB_PAREN_SDH_RE.test(trimmedInner)) {
+                return ' ';
+            }
+            return full;
+        });
+        cleaned = cleaned.replace(/\s+/g, ' ').trim();
         if (!cleaned) return '';
         return stripUniversalDubInterjections(cleaned);
     }
@@ -3821,7 +4010,10 @@
 
                 if (!shouldMerge) break;
                 if (!/[.!?,;:…]["')\]»]*$/.test(text)) {
-                    text += ',';
+                    const nextStartsUpper = /^[A-ZÇĞIİÖŞÜ]/.test(nxt.text);
+                    if (gap >= 0.14 || nextStartsUpper) {
+                        text += ',';
+                    }
                 }
                 text += ' ' + nxt.text;
                 end = Math.max(end, nxt.end);
@@ -3854,11 +4046,24 @@
     }
 
     function getActiveDubUnits(profile) {
-        if (cachedDubSourceCues !== activeCues) {
+        const profileKey = (profile && profile.code) || '';
+        if (cachedDubSourceCues !== activeCues || cachedDubUnitsProfileKey !== profileKey) {
             cachedDubSourceCues = activeCues;
+            cachedDubUnitsProfileKey = profileKey;
             cachedDubUnits = buildDubUnits(activeCues, profile);
         }
         return cachedDubUnits;
+    }
+
+    function rememberDubPrefetchKey(pfKey) {
+        if (dubPrefetchedKeys.has(pfKey)) {
+            dubPrefetchedKeys.delete(pfKey);
+        }
+        dubPrefetchedKeys.add(pfKey);
+        while (dubPrefetchedKeys.size > MAX_DUB_PREFETCH_KEYS) {
+            const oldest = dubPrefetchedKeys.keys().next().value;
+            dubPrefetchedKeys.delete(oldest);
+        }
     }
 
     function findUpcomingCueIdx(cues, t) {
@@ -3884,10 +4089,20 @@
             return;
         }
 
-        if (lastDubLoopTime >= 0 && Math.abs(t - lastDubLoopTime) > 0.55) {
-            stopVoiceDubbing(video);
+        const rate = Math.max(0.5, video.playbackRate || 1);
+        const nowWallMs = Date.now();
+        if (lastDubLoopTime >= 0) {
+            const mediaDelta = t - lastDubLoopTime;
+            const wallDeltaSec = lastDubLoopWallMs > 0 ? Math.max(0, (nowWallMs - lastDubLoopWallMs) / 1000) : 0;
+            // Distinguish genuine user seeks from background-tab rAF throttling where mediaDelta tracks wall time
+            const isBackwardSeek = mediaDelta < -0.18;
+            const isForwardSeek = mediaDelta > 0.55 && Math.abs(mediaDelta - wallDeltaSec * rate) > 0.72;
+            if (isBackwardSeek || isForwardSeek) {
+                stopVoiceDubbing(video);
+            }
         }
         lastDubLoopTime = t;
+        lastDubLoopWallMs = nowWallMs;
 
         if (video.paused) {
             if (!wasDubVideoPaused) {
@@ -3902,9 +4117,9 @@
         const units = getActiveDubUnits(profile);
         if (units.length === 0) return;
 
-        const rate = Math.max(0.5, video.playbackRate || 1);
         let targetUnitIdx = findActiveCueIndex(units, t);
-        if (dubClipPlaying && targetUnitIdx === -1 && lastSpokenCueIdx >= 0 && lastSpokenCueIdx < units.length && t > units[lastSpokenCueIdx].end + 1.8) {
+        const hangoverSec = Math.max(1.2, 1.8 * rate);
+        if (dubClipPlaying && targetUnitIdx === -1 && lastSpokenCueIdx >= 0 && lastSpokenCueIdx < units.length && t > units[lastSpokenCueIdx].end + hangoverSec) {
             dubClipPlaying = false;
             setVideoDubDucking(video, false);
         }
@@ -3915,13 +4130,15 @@
             }
         }
 
-        // Dispatch active dub unit PLAY first so background prefetches never block live speech onset
-        if (targetUnitIdx !== -1 && targetUnitIdx !== lastSpokenCueIdx) {
+        // Dispatch active dub unit PLAY first (also re-sync if unit text updated dynamically via progressive AI)
+        if (targetUnitIdx !== -1 && (targetUnitIdx !== lastSpokenCueIdx || units[targetUnitIdx].text !== lastSpokenUnitText)) {
             const unit = units[targetUnitIdx];
             const fullWinSec = unit.baseWindowSec / rate;
             const lateOffsetSec = Math.max(0, (t - unit.start) / rate);
-            if (lateOffsetSec <= Math.max(1.2, fullWinSec * 0.75)) {
+            const maxLateSec = Math.min(1.5, Math.max(0.50, fullWinSec * 0.55));
+            if (lateOffsetSec <= maxLateSec) {
                 lastSpokenCueIdx = targetUnitIdx;
+                lastSpokenUnitText = unit.text;
                 if (dubDuckReleaseTimer) {
                     clearTimeout(dubDuckReleaseTimer);
                     dubDuckReleaseTimer = null;
@@ -3931,6 +4148,7 @@
                 setVideoDubDucking(video, true);
                 dubPlayGen += 1;
                 const playGenSent = dubPlayGen;
+                const activeVoice = normalizeDubVoiceId(settings.dubVoice);
                 sendDubMessage({
                     type: 'DUB_PLAY',
                     cueIdx: targetUnitIdx,
@@ -3938,7 +4156,8 @@
                     targetDurationSec: remSec,
                     keepContinuation: unit.keepContinuation,
                     playGeneration: playGenSent,
-                    dubGain: getEffectiveDubGain(video)
+                    dubGain: getEffectiveDubGain(video),
+                    voice: activeVoice
                 }).then((res) => {
                     if (playGenSent === dubPlayGen && (!res || (!res.ok && !res.pausedDeferred))) {
                         dubClipPlaying = false;
@@ -3951,19 +4170,20 @@
         // Pre-synthesize the next 2 upcoming dub units at low priority using identical unit keys
         const prefetchStart = targetUnitIdx !== -1 ? targetUnitIdx + 1 : findUpcomingCueIdx(units, t);
         if (prefetchStart >= 0) {
+            const activeVoice = normalizeDubVoiceId(settings.dubVoice);
             for (let k = prefetchStart; k < Math.min(units.length, prefetchStart + 2); k++) {
                 const u = units[k];
                 const winSec = u.baseWindowSec / rate;
-                const pfKey = `${currentVideoId}|${k}|${Math.round(winSec * 5)}`;
+                const pfKey = `${currentVideoId}|${activeVoice}|${k}|${u.text}|${Math.round(winSec * 5)}`;
                 if (!dubPrefetchedKeys.has(pfKey)) {
-                    dubPrefetchedKeys.add(pfKey);
-                    if (dubPrefetchedKeys.size > 160) dubPrefetchedKeys.clear();
+                    rememberDubPrefetchKey(pfKey);
                     sendDubMessage({
                         type: 'DUB_PREFETCH',
                         cueIdx: k,
                         text: u.text,
                         targetDurationSec: winSec,
-                        keepContinuation: u.keepContinuation
+                        keepContinuation: u.keepContinuation,
+                        voice: activeVoice
                     });
                 }
             }
@@ -4077,7 +4297,11 @@
             settings.dualSecondaryScale = normalizeDualScale(settings.dualSecondaryScale);
             settings.stripSoundTags = settings.stripSoundTags !== false;
             settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
+            settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
             settings.dubVolume = normalizeDubVolume(settings.dubVolume);
+            if (changes.dubVoice) {
+                applyDubVoiceSwitch(settings.dubVoice, false);
+            }
             if (changes.dubVolume) {
                 syncLiveDubGain(document.querySelector('video'));
             }
@@ -4161,6 +4385,10 @@
                 if (sliderEl) sliderEl.value = String(settings.dubVolume);
                 syncLiveDubGain(document.querySelector('video'));
                 return { ok: true };
+            }
+            if (msg.type === 'SYNC_DUB_VOICE') {
+                applyDubVoiceSwitch(msg.dubVoice, true);
+                return { ok: true, dubVoice: settings.dubVoice };
             }
             if (msg.type === 'DUB_EVENT') {
                 if (msg.event === 'ended' && msg.playGeneration === dubPlayGen) {

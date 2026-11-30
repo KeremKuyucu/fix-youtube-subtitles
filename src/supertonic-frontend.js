@@ -8,17 +8,30 @@
      */
     const ONES_TR = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz'];
     const TENS_TR = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş', 'seksen', 'doksan'];
-    const ORDINALS_TR = {
-        1: 'birinci',
-        2: 'ikinci',
-        3: 'üçüncü',
-        4: 'dördüncü',
-        5: 'beşinci',
-        6: 'altıncı',
-        7: 'yedinci',
-        8: 'sekizinci',
-        9: 'dokuzuncu',
-        10: 'onuncu'
+    const ORDINAL_SUFFIX_TR = {
+        sıfır: 'sıfırıncı',
+        bir: 'birinci',
+        iki: 'ikinci',
+        üç: 'üçüncü',
+        dört: 'dördüncü',
+        beş: 'beşinci',
+        altı: 'altıncı',
+        yedi: 'yedinci',
+        sekiz: 'sekizinci',
+        dokuz: 'dokuzuncu',
+        on: 'onuncu',
+        yirmi: 'yirminci',
+        otuz: 'otuzuncu',
+        kırk: 'kırkıncı',
+        elli: 'ellinci',
+        altmış: 'altmışıncı',
+        yetmiş: 'yetmişinci',
+        seksen: 'sekseninci',
+        doksan: 'doksanıncı',
+        yüz: 'yüzüncü',
+        bin: 'bininci',
+        milyon: 'milyonuncu',
+        milyar: 'milyarıncı'
     };
 
     const AVAILABLE_LANGS = new Set([
@@ -36,21 +49,8 @@
     const MAX_WSOLA_SPEED = 1.38;
     const MAX_CHUNK_CHARS = 220;
 
-    function turkishIntToWords(n) {
-        if (!Number.isFinite(n) || n < 0) return '';
-        const intVal = Math.floor(n);
-        if (intVal === 0) return 'sıfır';
-        if (intVal >= 1000000) return String(intVal);
-
+    function turkishIntBelowThousand(rem) {
         const parts = [];
-        const thousands = Math.floor(intVal / 1000);
-        const rem = intVal % 1000;
-
-        if (thousands > 0) {
-            if (thousands === 1) parts.push('bin');
-            else parts.push(turkishIntToWords(thousands), 'bin');
-        }
-
         const hundreds = Math.floor(rem / 100);
         const tensUnit = rem % 100;
         if (hundreds > 0) {
@@ -60,29 +60,172 @@
         const ones = tensUnit % 10;
         if (tens > 0) parts.push(TENS_TR[tens]);
         if (ones > 0) parts.push(ONES_TR[ones]);
+        return parts;
+    }
+
+    function turkishIntToWords(n) {
+        if (!Number.isFinite(n) || n < 0) return '';
+        let intVal = Math.floor(n);
+        if (intVal === 0) return 'sıfır';
+        if (intVal >= 1e12) return String(intVal);
+
+        const parts = [];
+        const billions = Math.floor(intVal / 1e9);
+        intVal %= 1e9;
+        if (billions > 0) {
+            parts.push(turkishIntToWords(billions), 'milyar');
+        }
+
+        const millions = Math.floor(intVal / 1e6);
+        intVal %= 1e6;
+        if (millions > 0) {
+            parts.push(turkishIntToWords(millions), 'milyon');
+        }
+
+        const thousands = Math.floor(intVal / 1000);
+        const rem = intVal % 1000;
+        if (thousands > 0) {
+            if (thousands === 1) parts.push('bin');
+            else parts.push(turkishIntToWords(thousands), 'bin');
+        }
+
+        if (rem > 0) {
+            parts.push(...turkishIntBelowThousand(rem));
+        }
 
         return parts.join(' ').trim();
     }
 
+    function turkishOrdinalToWords(n) {
+        const base = turkishIntToWords(n);
+        if (!base) return '';
+        const words = base.split(/\s+/);
+        const last = words[words.length - 1];
+        if (Object.prototype.hasOwnProperty.call(ORDINAL_SUFFIX_TR, last)) {
+            words[words.length - 1] = ORDINAL_SUFFIX_TR[last];
+        }
+        return words.join(' ');
+    }
+
+    function parseTurkishNumberString(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return null;
+        // Grouped thousands like 1.250.000
+        if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+            return { intStr: s.replace(/\./g, ''), fracStr: '', sepWord: '' };
+        }
+        const m = s.match(/^(\d+)([.,])(\d+)$/);
+        if (m) {
+            return { intStr: m[1], fracStr: m[3], sepWord: m[2] === ',' ? 'virgül' : 'nokta' };
+        }
+        if (/^\d+$/.test(s)) {
+            return { intStr: s, fracStr: '', sepWord: '' };
+        }
+        return null;
+    }
+
+    function formatTurkishFracWords(fracStr) {
+        const s = String(fracStr || '');
+        if (!s) return '';
+        let zeros = '';
+        let i = 0;
+        while (i < s.length && s[i] === '0') {
+            zeros += (zeros ? ' ' : '') + 'sıfır';
+            i += 1;
+        }
+        const rem = s.slice(i);
+        if (!rem) return zeros;
+        const remWords = turkishIntToWords(Number(rem));
+        return zeros ? `${zeros} ${remWords}` : remWords;
+    }
+
+    function turkishQuantityToWords(raw) {
+        const parsed = parseTurkishNumberString(raw);
+        if (!parsed) return String(raw || '');
+        const intWords = turkishIntToWords(Number(parsed.intStr));
+        if (!parsed.fracStr) return intWords;
+        return `${intWords} ${parsed.sepWord} ${formatTurkishFracWords(parsed.fracStr)}`;
+    }
+
     function expandTurkishNumbers(text) {
-        return String(text || '')
-            .replace(/%\s*(\d{1,6})/g, (_, d) => `yüzde ${turkishIntToWords(Number(d))}`)
-            .replace(/(\d{1,6})\s*%/g, (_, d) => `yüzde ${turkishIntToWords(Number(d))}`)
-            .replace(/\b(\d{1,2}):(\d{2})\b/g, (_, h, m) => {
-                const mNum = Number(m);
-                if (mNum === 0) return turkishIntToWords(Number(h));
-                if (mNum < 10) return `${turkishIntToWords(Number(h))} sıfır ${turkishIntToWords(mNum)}`;
-                return `${turkishIntToWords(Number(h))} ${turkishIntToWords(mNum)}`;
+        const numExpr = '\\d{1,3}(?:\\.\\d{3})+|\\d+(?:[.,]\\d{1,4})?';
+        const replaceCurrency = (str, symRe, unitWord) => {
+            const preRe = new RegExp(`(?:^|(?<=[\\s(["'„«-]))${symRe}\\s*(${numExpr})(?!\\d|[.,]\\d)`, 'g');
+            const postRe = new RegExp(`(${numExpr})\\s*${symRe}(?=$|[\\s.,!?;:)"'»])`, 'g');
+            return str
+                .replace(preRe, (_, n) => `${turkishQuantityToWords(n)} ${unitWord}`)
+                .replace(postRe, (_, n) => `${turkishQuantityToWords(n)} ${unitWord}`);
+        };
+
+        let out = String(text || '');
+        // Separate letter+digit prefixes like "v2.5" -> "v 2.5" cleanly while keeping alphanumeric words valid
+        out = out.replace(/([a-zA-ZçğıöşüÇĞIİÖŞÜ])(\d+(?:[.,]\d+)?)\b/g, '$1 $2');
+
+        // Expand temperatures first only when sign is unary (after start/space/paren), preserving ranges like "20-30°C"
+        out = out
+            .replace(/(^|[\s(])(-?)\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*°\s*([CFcf])\b/g, (_, pre, neg, n, scale) => {
+                const sign = neg ? 'eksi ' : '';
+                const unit = scale.toLowerCase() === 'f' ? 'derece fahrenayt' : 'derece';
+                return `${pre}${sign}${turkishQuantityToWords(n)} ${unit}`;
             })
-            .replace(/\b(\d{1,3})\.(\d{3})\b/g, (_, a, b) => turkishIntToWords(Number(`${a}${b}`)))
-            .replace(/\b(\d{1,4}),(\d{1,2})\b/g, (_, a, b) => `${turkishIntToWords(Number(a))} virgül ${turkishIntToWords(Number(b))}`)
-            .replace(/\b([1-9]|10)\.(?=\s+[a-zçğıöşü])/gi, (_, d) => ORDINALS_TR[Number(d)] || turkishIntToWords(Number(d)))
-            .replace(/\b\d{1,6}\b/g, (d) => turkishIntToWords(Number(d)));
+            .replace(/(^|[\s(])(-?)\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*°(?![A-Za-z0-9])/g, (_, pre, neg, n) => {
+                const sign = neg ? 'eksi ' : '';
+                return `${pre}${sign}${turkishQuantityToWords(n)} derece`;
+            })
+            .replace(/\b(\d{1,4})\s*[-–—]\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*°\s*([CFcf]?)\b/g, (_, a, b, scale) => {
+                const unit = scale && scale.toLowerCase() === 'f' ? 'derece fahrenayt' : 'derece';
+                return `${turkishIntToWords(Number(a))} ${turkishQuantityToWords(b)} ${unit}`;
+            });
+
+        // Expand currencies (eliminates unsupported '₺' and naturalizes $, €, £, TL)
+        out = replaceCurrency(out, '(?:₺)', 'türk lirası');
+        out = replaceCurrency(out, '(?:TL\\b)', 'türk lirası');
+        out = replaceCurrency(out, '(?:\\$)', 'dolar');
+        out = replaceCurrency(out, '(?:€)', 'euro');
+        out = replaceCurrency(out, '(?:£)', 'sterlin');
+        out = out.replace(/\b(bin|milyon|milyar)\s+TL\b/gi, '$1 türk lirası');
+
+        // Expand percentages (%18, %4.5, 18%, 12,5%)
+        out = out
+            .replace(new RegExp(`%\\s*(${numExpr})`, 'g'), (_, n) => `yüzde ${turkishQuantityToWords(n)}`)
+            .replace(new RegExp(`(${numExpr})\\s*%`, 'g'), (_, n) => `yüzde ${turkishQuantityToWords(n)}`);
+
+        // Expand times (15:30, 09:05, 12:00)
+        out = out.replace(/\b(\d{1,2}):(\d{2})\b/g, (_, h, m) => {
+            const mNum = Number(m);
+            if (mNum === 0) return turkishIntToWords(Number(h));
+            if (mNum < 10) return `${turkishIntToWords(Number(h))} sıfır ${turkishIntToWords(mNum)}`;
+            return `${turkishIntToWords(Number(h))} ${turkishIntToWords(mNum)}`;
+        });
+
+        // Expand grouped Turkish thousands (e.g. 1.250.000 -> bir milyon iki yüz elli bin)
+        out = out.replace(/(?<![.,\d])(\d{1,3}(?:\.\d{3})+)(?![.,\d])/g, (_, grp) => turkishIntToWords(Number(grp.replace(/\./g, ''))));
+
+        // Expand Turkish ordinals (1., 11., 21., 100.) before lowercase nouns, coordinated ordinals ("1. ve 2."), or titled names up to 999
+        out = out
+            .replace(/(?<![.,\d])(\d{1,4})\.(?=\s*(?:ve|ile|veya|,)\s+\d{1,4}\.|\s+[a-zçğıöşü])/g, (_, d) => turkishOrdinalToWords(Number(d)))
+            .replace(/(?<![.,\d])([1-9]\d{0,2})\.(?=\s+[A-ZÇĞIİÖŞÜ][a-zçğıöşü])/g, (_, d) => turkishOrdinalToWords(Number(d)));
+
+        // Expand comma and dot decimals
+        out = out
+            .replace(/\b(\d{1,6}),(\d{1,4})\b/g, (_, a, b) => `${turkishIntToWords(Number(a))} virgül ${formatTurkishFracWords(b)}`)
+            .replace(/\b(\d{1,6})\.(\d{1,2})(?![.\d])/g, (_, a, b) => `${turkishIntToWords(Number(a))} nokta ${formatTurkishFracWords(b)}`);
+
+        // Expand numeric ranges ("30-40" -> "otuz kırk") and "18+" / "№1" / "-5"
+        out = out
+            .replace(/\b(\d{1,6})\s*[-–—]\s*(\d{1,6})\b/g, (_, a, b) => `${turkishIntToWords(Number(a))} ${turkishIntToWords(Number(b))}`)
+            .replace(/(^|[\s(])-(\d{1,6})\b/g, (_, pre, d) => `${pre}eksi ${turkishIntToWords(Number(d))}`)
+            .replace(/\b(\d{1,6})\+/g, (_, d) => `${turkishIntToWords(Number(d))} artı`)
+            .replace(/№\s*(\d{1,6})/g, (_, d) => `numara ${turkishIntToWords(Number(d))}`)
+            .replace(/\b\d{1,9}\b/g, (d) => turkishIntToWords(Number(d)))
+            .replace(/\s+&\s+/g, ' ve ');
+
+        return out;
     }
 
     function preprocessSupertonicText(rawText, lang = 'tr', keepContinuation = false) {
         let text = String(rawText || '')
-            .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069♪♫]+/g, ' ');
+            .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f\u2066-\u2069\u3000♪♫♬]+/g, ' ');
 
         if (lang === 'tr') {
             text = expandTurkishNumbers(text);
@@ -100,6 +243,11 @@
             '\u201D': '"',
             '\u2018': "'",
             '\u2019': "'",
+            '«': '"',
+            '»': '"',
+            '„': '"',
+            '′': "'",
+            '″': '"',
             '´': "'",
             '`': "'",
             '[': ' ',
@@ -107,6 +255,8 @@
             '|': ' ',
             '/': ' ',
             '#': ' ',
+            '•': ', ',
+            '·': ' ',
             '→': ' ',
             '←': ' '
         };
@@ -114,8 +264,18 @@
             text = text.replaceAll(k, v);
         }
 
-        text = text.replace(/[♥☆♡©\\]/g, '');
-        text = text.replace(/@/g, ' ').replace(/ ,/g, ',').replace(/ \./g, '.').replace(/ !/g, '!').replace(/ \?/g, '?').replace(/ ;/g, ';').replace(/ :/g, ':').replace(/ '/g, "'");
+        text = text.replace(/[♥☆♡©®™\\₺]/g, '');
+        text = text
+            .replace(/@/g, ' ')
+            .replace(/\s*[-]{2,}\s*/g, ' - ')
+            .replace(/(?:\s+-\s+){2,}/g, ' - ')
+            .replace(/ ,/g, ',')
+            .replace(/ \./g, '.')
+            .replace(/ !/g, '!')
+            .replace(/ \?/g, '?')
+            .replace(/ ;/g, ';')
+            .replace(/ :/g, ':')
+            .replace(/ '/g, "'");
         text = text.replace(/\s+/g, ' ').trim();
 
         if (!text) return '';
@@ -136,18 +296,30 @@
         const ids = new BigInt64Array(len);
         const mask = new Float32Array(len);
         const unsupportedChars = [];
+        const spaceIdx = indexer && indexer[32] >= 0 ? BigInt(indexer[32]) : 0n;
         for (let i = 0; i < len; i += 1) {
             mask[i] = 1.0;
             const cp = processedText.charCodeAt(i);
             const idx = indexer[cp];
             if (idx === undefined || idx === null || idx === -1) {
                 unsupportedChars.push(processedText[i]);
-                ids[i] = 0n;
+                ids[i] = spaceIdx;
             } else {
                 ids[i] = BigInt(idx);
             }
         }
         return { ids, mask, length: len, processedText, unsupportedChars };
+    }
+
+    function pushLongClauseSplit(clause, maxLen, chunks) {
+        let rest = clause;
+        while (rest.length > maxLen) {
+            let cut = rest.lastIndexOf(' ', maxLen);
+            if (cut < Math.floor(maxLen * 0.4)) cut = maxLen;
+            chunks.push(rest.slice(0, cut).trim());
+            rest = rest.slice(cut).trim();
+        }
+        return rest;
     }
 
     function chunkSupertonicText(text, maxLen = MAX_CHUNK_CHARS) {
@@ -166,14 +338,22 @@
                     chunks.push(current.trim());
                     current = '';
                 }
-                let rest = sent;
-                while (rest.length > maxLen) {
-                    let cut = rest.lastIndexOf(' ', maxLen);
-                    if (cut < Math.floor(maxLen * 0.4)) cut = maxLen;
-                    chunks.push(rest.slice(0, cut).trim());
-                    rest = rest.slice(cut).trim();
+                const clauses = sent.split(/(?<=[,;:])\s+/);
+                for (const cl of clauses) {
+                    if (!cl) continue;
+                    if (cl.length > maxLen) {
+                        if (current) {
+                            chunks.push(current.trim());
+                            current = '';
+                        }
+                        current = pushLongClauseSplit(cl, maxLen, chunks);
+                    } else if ((current ? current.length + 1 : 0) + cl.length <= maxLen) {
+                        current += (current ? ' ' : '') + cl;
+                    } else {
+                        if (current) chunks.push(current.trim());
+                        current = cl;
+                    }
                 }
-                if (rest) current = rest;
             } else if ((current ? current.length + 1 : 0) + sent.length <= maxLen) {
                 current += (current ? ' ' : '') + sent;
             } else {
@@ -183,6 +363,14 @@
         }
         if (current) chunks.push(current.trim());
         return chunks;
+    }
+
+    function prepareSupertonicChunks(rawText, lang = 'tr', maxLen = MAX_CHUNK_CHARS) {
+        let text = String(rawText || '');
+        if (lang === 'tr') {
+            text = expandTurkishNumbers(text);
+        }
+        return chunkSupertonicText(text, maxLen);
     }
 
     /**
@@ -240,20 +428,20 @@
 
     function trimAndFadePcm(pcm, sampleRate) {
         if (!pcm || pcm.length === 0) return pcm;
-        const threshold = 0.005;
+        const threshold = 0.0042;
         let first = 0;
         while (first < pcm.length && Math.abs(pcm[first]) < threshold) first += 1;
         if (first >= pcm.length) return pcm;
         let last = pcm.length - 1;
         while (last > first && Math.abs(pcm[last]) < threshold) last -= 1;
 
-        const leadPad = Math.round(sampleRate * 0.004);
-        const trailPad = Math.round(sampleRate * 0.008);
+        const leadPad = Math.round(sampleRate * 0.005);
+        const trailPad = Math.round(sampleRate * 0.009);
         const start = Math.max(0, first - leadPad);
         const end = Math.min(pcm.length, last + 1 + trailPad);
         const out = pcm.slice(start, end);
 
-        const fadeIn = Math.min(Math.round(sampleRate * 0.004), Math.floor(out.length / 4));
+        const fadeIn = Math.min(Math.round(sampleRate * 0.005), Math.floor(out.length / 4));
         for (let i = 0; i < fadeIn; i += 1) {
             out[i] *= 0.5 * (1 - Math.cos((Math.PI * i) / fadeIn));
         }
@@ -342,10 +530,12 @@
         MIN_SHORT_DURATION_FACTOR,
         MAX_WSOLA_SPEED,
         turkishIntToWords,
+        turkishOrdinalToWords,
         expandTurkishNumbers,
         preprocessSupertonicText,
         encodeSupertonicInputs,
         chunkSupertonicText,
+        prepareSupertonicChunks,
         computeSupertonicDurationFactor,
         sampleSupertonicLatent,
         trimAndFadePcm,

@@ -354,6 +354,13 @@
             voiceDubHint: 'Altyazıyı okurken videonun konuşma sesini kısar',
             voiceDubPreparing: 'Ses modeli hazırlanıyor · İlk kullanımda 30-40 sn bekleyin...',
             dubVolumeLabel: 'Dublaj sesi',
+            dubVoiceLabel: 'Ses',
+            dubVoiceFemale: 'KADIN',
+            dubVoiceMale: 'ERKEK',
+            dubVoiceFemaleShort: 'Kadın',
+            dubVoiceMaleShort: 'Erkek',
+            dubVoiceFemaleTitle: 'Sarah (Kadın)',
+            dubVoiceMaleTitle: 'Alex (Erkek)',
             textColorTitle: 'Altyazı rengi',
             bgColorTitle: 'Arka plan rengi',
             borderColorTitle: 'Sınır çizgisi',
@@ -462,6 +469,13 @@
             voiceDubHint: 'Reads Turkish subtitles aloud & ducks video speech',
             voiceDubPreparing: 'Preparing voice model · First run may take 30-40s...',
             dubVolumeLabel: 'Dubbing volume',
+            dubVoiceLabel: 'Voice',
+            dubVoiceFemale: 'FEMALE',
+            dubVoiceMale: 'MALE',
+            dubVoiceFemaleShort: 'Female',
+            dubVoiceMaleShort: 'Male',
+            dubVoiceFemaleTitle: 'Sarah (Female)',
+            dubVoiceMaleTitle: 'Alex (Male)',
             textColorTitle: 'Text color',
             bgColorTitle: 'Background',
             borderColorTitle: 'Border glow',
@@ -1565,8 +1579,52 @@
         return primary === 'en' ? 'es' : 'en';
     }
 
+    const DUB_VOICES = {
+        m1: { id: 'm1', gender: 'male', name: 'Alex' },
+        m2: { id: 'm2', gender: 'male', name: 'James' },
+        m3: { id: 'm3', gender: 'male', name: 'Robert' },
+        m4: { id: 'm4', gender: 'male', name: 'Sam' },
+        m5: { id: 'm5', gender: 'male', name: 'Daniel' },
+        f1: { id: 'f1', gender: 'female', name: 'Sarah' },
+        f2: { id: 'f2', gender: 'female', name: 'Lily' },
+        f3: { id: 'f3', gender: 'female', name: 'Jessica' },
+        f4: { id: 'f4', gender: 'female', name: 'Olivia' },
+        f5: { id: 'f5', gender: 'female', name: 'Emily' }
+    };
+
+    /**
+     * Normalizes stored or requested voice presets into canonical 'm1'..'m5' / 'f1'..'f5' IDs,
+     * preserving backward compatibility with legacy 'male'/'female' values.
+     */
+    function normalizeDubVoiceId(rawVoice) {
+        const v = String(rawVoice || '').trim().toLowerCase();
+        if (v === 'female') return 'f1';
+        if (v === 'male') return 'm1';
+        return Object.prototype.hasOwnProperty.call(DUB_VOICES, v) ? v : 'm1';
+    }
+
+    function getDubVoiceMeta(rawVoice) {
+        return DUB_VOICES[normalizeDubVoiceId(rawVoice)];
+    }
+
+    function formatDubReadyLabel(ep, rawVoice, uiObj) {
+        const ui = uiObj || getBrowserUiStrings();
+        const meta = getDubVoiceMeta(rawVoice);
+        const genderLabel = meta.gender === 'female'
+            ? (ui.dubVoiceFemaleShort || 'Kadın')
+            : (ui.dubVoiceMaleShort || 'Erkek');
+        const label = `${meta.name} (${genderLabel})`;
+        if (ep === 'webgpu') return `${label} · WebGPU hazır`;
+        if (ep === 'wasm') return `${label} · CPU modu`;
+        return label;
+    }
+
     const api = {
         POPULAR_LANGUAGES,
+        DUB_VOICES,
+        normalizeDubVoiceId,
+        getDubVoiceMeta,
+        formatDubReadyLabel,
         detectBrowserLanguageCode,
         isAutoLanguageCode,
         resolveLanguageCode,

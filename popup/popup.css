@@ -776,6 +776,74 @@ body {
     display: none;
 }
 
+.dub-voice-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-bottom: 3px;
+}
+
+.dub-voice-row {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+}
+
+.dub-voice-gender-tag {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    color: #707582;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.dub-voice-tray {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 3px;
+}
+
+.dub-voice-pill {
+    border: 1px solid #D7D0C2;
+    background: #EFECE3;
+    color: #2D313B;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 4.5px 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.dub-voice-pill.span-2 {
+    grid-column: span 2;
+}
+
+.dub-voice-pill.span-3 {
+    grid-column: span 3;
+}
+
+.dub-voice-pill:hover:not(.active) {
+    color: #16181D;
+    background: #E6E0D3;
+    border-color: #B8B0A0;
+}
+
+.dub-voice-pill.active {
+    background: #FFFFFF;
+    border-color: #E42D3F;
+    color: #C41E30;
+    font-weight: 700;
+    box-shadow: 0 1px 2px rgba(228, 45, 63, 0.14), 0 0 0 1px rgba(228, 45, 63, 0.16);
+}
+
 .dub-volume-head {
     display: flex;
     align-items: center;

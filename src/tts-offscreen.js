@@ -5,19 +5,38 @@
         preprocessSupertonicText,
         encodeSupertonicInputs,
         chunkSupertonicText,
+        prepareSupertonicChunks,
         computeSupertonicDurationFactor,
         sampleSupertonicLatent,
         trimAndFadePcm,
         timeScalePcmWsola
     } = globalThis.FixYtSubSupertonicFrontend;
 
-    const MAX_PCM_CACHE = 36;
+    const MAX_PCM_CACHE = 48;
     const MAX_PREFETCH_QUEUE = 2;
     const MAX_NO_CHOP_SPILLOVER_SEC = 0.95;
     const WEBGPU_STEPS = 7;
     const WASM_STEPS = 3;
-    const DEFAULT_VOICE_PATH = 'tts/supertonic3/M1.json';
+    const VOICE_STYLE_PATHS = {
+        m1: 'tts/supertonic3/M1.json',
+        m2: 'tts/supertonic3/M2.json',
+        m3: 'tts/supertonic3/M3.json',
+        m4: 'tts/supertonic3/M4.json',
+        m5: 'tts/supertonic3/M5.json',
+        f1: 'tts/supertonic3/F1.json',
+        f2: 'tts/supertonic3/F2.json',
+        f3: 'tts/supertonic3/F3.json',
+        f4: 'tts/supertonic3/F4.json',
+        f5: 'tts/supertonic3/F5.json'
+    };
     const ortRuntime = globalThis.ort;
+
+    function normalizeDubVoiceId(voice) {
+        const v = String(voice || '').trim().toLowerCase();
+        if (v === 'female') return 'f1';
+        if (v === 'male') return 'm1';
+        return Object.prototype.hasOwnProperty.call(VOICE_STYLE_PATHS, v) ? v : 'm1';
+    }
 
     // Single-threaded WASM fallback inside MV3 offscreen document for CSP compliance
     try {
@@ -41,7 +60,7 @@
     let activeStartOffsetSec = 0;
     let currentDubGain = 1.0;
 
-    let currentGen = 0;
+    let playbackEpoch = 0;
     let isVideoPaused = false;
     let pausedClip = null;
     let pendingPausedClip = null;
@@ -115,8 +134,8 @@
         }).catch(() => { });
     }
 
-    function stopActiveAudio(bumpGen) {
-        if (bumpGen) currentGen += 1;
+    function stopActiveAudio(bumpEpoch) {
+        if (bumpEpoch) playbackEpoch += 1;
         const src = activeSource;
         const gain = activeGain;
         activeSource = null;
@@ -143,8 +162,8 @@
 
     function playClipFromEntry(entry, offsetSec, _targetDurationSec, meta) {
         stopActiveAudio(false);
-        const myGen = meta.playGeneration;
-        if (myGen !== currentGen || isVideoPaused || !entry || !entry.pcm) return false;
+        const myEpoch = meta.epoch;
+        if (myEpoch !== playbackEpoch || isVideoPaused || !entry || !entry.pcm) return false;
 
         const ctx = ensureAudioContext();
         // Create AudioBuffer transiently at playback time so cached LRU entries only keep compact Float32Array PCM
@@ -156,7 +175,17 @@
         src.buffer = audioBuf;
 
         const gain = ctx.createGain();
-        gain.gain.value = currentDubGain;
+        if (safeOffset > 0.002 && typeof gain.gain.setValueAtTime === 'function' && typeof gain.gain.linearRampToValueAtTime === 'function') {
+            try {
+                const now = ctx.currentTime;
+                gain.gain.setValueAtTime(0, now);
+                gain.gain.linearRampToValueAtTime(currentDubGain, now + 0.006);
+            } catch (e) {
+                gain.gain.value = currentDubGain;
+            }
+        } else {
+            gain.gain.value = currentDubGain;
+        }
         src.connect(gain);
         gain.connect(masterLimiter || ctx.destination);
 
@@ -175,7 +204,7 @@
             activeStartedCtxTime = 0;
             activeStartOffsetSec = 0;
 
-            if (queuedNextClip && !isVideoPaused && queuedNextClip.meta.playGeneration === currentGen) {
+            if (queuedNextClip && !isVideoPaused && queuedNextClip.meta.epoch === playbackEpoch) {
                 const nextClip = queuedNextClip;
                 queuedNextClip = null;
                 const started = playClipFromEntry(nextClip.entry, 0, nextClip.targetDurationSec, nextClip.meta);
@@ -207,8 +236,9 @@
             this.initPromise = null;
             this.cfgs = null;
             this.indexer = null;
-            this.styleTtlTensor = null;
-            this.styleDpTensor = null;
+            this.voiceStyleMap = new Map();
+            this.voiceStylePromises = new Map();
+            this.activeVoiceId = 'm1';
             this.dpOrt = null;
             this.textEncOrt = null;
             this.vectorEstOrt = null;
@@ -224,6 +254,38 @@
             this.prefetchTimer = null;
         }
 
+        async getVoiceStyle(voiceId) {
+            const vId = normalizeDubVoiceId(voiceId || this.activeVoiceId);
+            if (this.voiceStyleMap.has(vId)) return this.voiceStyleMap.get(vId);
+            if (this.voiceStylePromises.has(vId)) return this.voiceStylePromises.get(vId);
+
+            const p = (async () => {
+                const relPath = VOICE_STYLE_PATHS[vId] || VOICE_STYLE_PATHS.m1;
+                const r = await fetch(chrome.runtime.getURL(relPath));
+                if (!r.ok) throw new Error(`Missing voice style ${relPath}`);
+                const voiceData = await r.json();
+                const styleTtlTensor = new ortRuntime.Tensor(
+                    voiceData.style_ttl.type || 'float32',
+                    Float32Array.from(voiceData.style_ttl.data.flat(Infinity)),
+                    voiceData.style_ttl.dims
+                );
+                const styleDpTensor = new ortRuntime.Tensor(
+                    voiceData.style_dp.type || 'float32',
+                    Float32Array.from(voiceData.style_dp.data.flat(Infinity)),
+                    voiceData.style_dp.dims
+                );
+                const entry = { styleTtlTensor, styleDpTensor };
+                this.voiceStyleMap.set(vId, entry);
+                return entry;
+            })();
+            this.voiceStylePromises.set(vId, p);
+            try {
+                return await p;
+            } finally {
+                this.voiceStylePromises.delete(vId);
+            }
+        }
+
         async createSessionsForEp(ep, modelUrls) {
             const opts = { executionProviders: [ep], graphOptimizationLevel: 'all' };
             // Load sequentially from extension URLs to avoid WebGPU concurrent-create error & 400MB JS buffer spike
@@ -234,11 +296,18 @@
             return { dpOrt, textEncOrt, vectorEstOrt, vocoderOrt };
         }
 
-        async ensureReady() {
+        async ensureReady(voiceId) {
+            const targetVoice = normalizeDubVoiceId(voiceId || this.activeVoiceId);
+            this.activeVoiceId = targetVoice;
             if (this.dpOrt && this.textEncOrt && this.vectorEstOrt && this.vocoderOrt && this.cfgs && this.indexer) {
+                await this.getVoiceStyle(targetVoice);
                 return;
             }
-            if (this.initPromise) return this.initPromise;
+            if (this.initPromise) {
+                await this.initPromise;
+                await this.getVoiceStyle(targetVoice);
+                return;
+            }
 
             this.initPromise = (async () => {
                 try {
@@ -252,24 +321,14 @@
                         return r.json();
                     };
 
-                    const [cfgs, indexer, voiceData] = await Promise.all([
+                    const [cfgs, indexer] = await Promise.all([
                         fetchJson('tts/supertonic3/tts.json'),
                         fetchJson('tts/supertonic3/unicode_indexer.json'),
-                        fetchJson(DEFAULT_VOICE_PATH)
+                        this.getVoiceStyle(targetVoice)
                     ]);
 
                     this.cfgs = cfgs;
                     this.indexer = indexer;
-                    this.styleTtlTensor = new ortRuntime.Tensor(
-                        voiceData.style_ttl.type || 'float32',
-                        Float32Array.from(voiceData.style_ttl.data.flat(Infinity)),
-                        voiceData.style_ttl.dims
-                    );
-                    this.styleDpTensor = new ortRuntime.Tensor(
-                        voiceData.style_dp.type || 'float32',
-                        Float32Array.from(voiceData.style_dp.data.flat(Infinity)),
-                        voiceData.style_dp.dims
-                    );
 
                     const modelUrls = {
                         dp: chrome.runtime.getURL('tts/supertonic3/duration_predictor.onnx'),
@@ -310,7 +369,7 @@
                     this.vocoderOrt = sessions.vocoderOrt;
 
                     // Compile WebGPU/WASM shader pipelines with minimal 1-step tiny tensor
-                    await this.synthesizeUncached('a.', 0.4, null, false, 1);
+                    await this.synthesizeUncached('a.', 0.4, null, false, 1, false, this.activeVoiceId);
                     ensureAudioContext();
                 } catch (err) {
                     this.initPromise = null;
@@ -318,25 +377,40 @@
                 }
             })();
 
-            return this.initPromise;
+            await this.initPromise;
+            await this.getVoiceStyle(targetVoice);
         }
 
-        getCacheKey(normKey, targetSec) {
+        getCacheKey(normKey, targetSec, voiceId) {
+            const vId = normalizeDubVoiceId(voiceId || this.activeVoiceId);
             const bucket = Math.round(Math.max(0.3, targetSec) * 5);
-            return `${normKey}|${bucket}`;
+            return `${vId}|${normKey}|${bucket}`;
         }
 
-        getCached(normKey, targetSec) {
-            const key = this.getCacheKey(normKey, targetSec);
-            const hit = this.pcmCache.get(key);
-            if (!hit) return null;
-            this.pcmCache.delete(key);
-            this.pcmCache.set(key, hit);
+        getCached(normKey, targetSec, voiceId) {
+            const vId = normalizeDubVoiceId(voiceId || this.activeVoiceId);
+            const bucket = Math.round(Math.max(0.3, targetSec) * 5);
+            const exactKey = `${vId}|${normKey}|${bucket}`;
+            let hitKey = this.pcmCache.has(exactKey) ? exactKey : '';
+            if (!hitKey) {
+                // Reuse nearby prefetched bucket if lateOffsetSec nudged target duration across a 0.2s boundary
+                for (const delta of [1, -1, 2, -2, 3]) {
+                    const altKey = `${vId}|${normKey}|${Math.max(1, bucket + delta)}`;
+                    if (this.pcmCache.has(altKey)) {
+                        hitKey = altKey;
+                        break;
+                    }
+                }
+            }
+            if (!hitKey) return null;
+            const hit = this.pcmCache.get(hitKey);
+            this.pcmCache.delete(hitKey);
+            this.pcmCache.set(hitKey, hit);
             return hit;
         }
 
-        putCache(normKey, targetSec, entry) {
-            const key = this.getCacheKey(normKey, targetSec);
+        putCache(normKey, targetSec, entry, voiceId) {
+            const key = this.getCacheKey(normKey, targetSec, voiceId);
             if (this.pcmCache.has(key)) this.pcmCache.delete(key);
             this.pcmCache.set(key, entry);
             while (this.pcmCache.size > MAX_PCM_CACHE) {
@@ -351,10 +425,12 @@
             this.initPromise = null;
             this.cfgs = null;
             this.indexer = null;
-            safeDispose(this.styleTtlTensor);
-            safeDispose(this.styleDpTensor);
-            this.styleTtlTensor = null;
-            this.styleDpTensor = null;
+            for (const entry of this.voiceStyleMap.values()) {
+                safeDispose(entry.styleTtlTensor);
+                safeDispose(entry.styleDpTensor);
+            }
+            this.voiceStyleMap.clear();
+            this.voiceStylePromises.clear();
 
             const sessions = [this.dpOrt, this.textEncOrt, this.vectorEstOrt, this.vocoderOrt];
             this.dpOrt = null;
@@ -368,13 +444,20 @@
             }
         }
 
-        async synthesizeUncached(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false) {
+        async synthesizeUncached(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false, voiceId = null) {
             const cfgs = this.cfgs;
             if (!cfgs || !this.dpOrt || !this.textEncOrt || !this.vectorEstOrt || !this.vocoderOrt) {
                 return null;
             }
+            const targetVoice = normalizeDubVoiceId(voiceId || this.activeVoiceId);
+            const voiceStyle = await this.getVoiceStyle(targetVoice);
+            if (!voiceStyle || !voiceStyle.styleDpTensor || !voiceStyle.styleTtlTensor) {
+                return null;
+            }
             const sr = cfgs.ae.sample_rate;
-            const chunks = chunkSupertonicText(rawText);
+            const chunks = typeof prepareSupertonicChunks === 'function'
+                ? prepareSupertonicChunks(rawText, 'tr')
+                : chunkSupertonicText(rawText);
             if (chunks.length === 0) return { pcm: null, durationSec: 0, sampleRate: sr };
 
             const stageStartMs = performance.now();
@@ -398,7 +481,7 @@
                     try {
                         dpRes = await this.dpOrt.run({
                             text_ids: textIdsT,
-                            style_dp: this.styleDpTensor,
+                            style_dp: voiceStyle.styleDpTensor,
                             text_mask: textMaskT
                         });
                         item.rawDur = Math.max(0.18, Number(dpRes.duration.data[0]) || 0.8);
@@ -414,7 +497,7 @@
                 let effectiveTarget = targetDurationSec;
                 if (adjustForLiveDelay) {
                     const elapsedSec = (performance.now() - stageStartMs) / 1000;
-                    const estRenderSec = this.activeEp === 'webgpu' ? 0.24 : 0.75;
+                    const estRenderSec = this.activeEp === 'webgpu' ? 0.18 : 0.45;
                     effectiveTarget = Math.max(0.42, targetDurationSec - elapsedSec - estRenderSec);
                 }
                 const durationFactor = computeSupertonicDurationFactor(totalRawDurSec, effectiveTarget, interChunkGapSec);
@@ -430,7 +513,7 @@
                         const durSec = Math.max(0.18, rawDur * durationFactor);
                         textEncRes = await this.textEncOrt.run({
                             text_ids: textIdsT,
-                            style_ttl: this.styleTtlTensor,
+                            style_ttl: voiceStyle.styleTtlTensor,
                             text_mask: textMaskT
                         });
                         const textEmbT = textEncRes.text_emb;
@@ -449,7 +532,7 @@
                                 veRes = await this.vectorEstOrt.run({
                                     noisy_latent: noisyLatentT,
                                     text_emb: textEmbT,
-                                    style_ttl: this.styleTtlTensor,
+                                    style_ttl: voiceStyle.styleTtlTensor,
                                     text_mask: textMaskT,
                                     latent_mask: latentMaskT,
                                     total_step: totalStepT,
@@ -511,7 +594,7 @@
                 };
                 const cacheKeyText = preprocessSupertonicText(rawText, 'tr', keepContinuation);
                 if (cacheKeyText && stepOverride === 0) {
-                    this.putCache(cacheKeyText, targetDurationSec, entry);
+                    this.putCache(cacheKeyText, targetDurationSec, entry, targetVoice);
                 }
                 return entry;
             } finally {
@@ -539,7 +622,7 @@
 
         schedulePrefetch(job) {
             if (isVideoPaused) return Promise.resolve({ ok: true, skipped: true });
-            const dup = this.pendingPrefetchQueue.some((q) => q.cueIdx === job.cueIdx && q.text === job.text);
+            const dup = this.pendingPrefetchQueue.some((q) => q.cueIdx === job.cueIdx && q.text === job.text && q.voiceId === job.voiceId);
             if (dup) return Promise.resolve({ ok: true });
             this.pendingPrefetchQueue.push(job);
             while (this.pendingPrefetchQueue.length > MAX_PREFETCH_QUEUE) {
@@ -575,13 +658,14 @@
                         const job = this.pendingPlayJob;
                         this.pendingPlayJob = null;
 
-                        if (job.playGeneration !== currentGen || isVideoPaused) {
+                        if (job.epoch !== playbackEpoch || isVideoPaused) {
                             job.resolve({ ok: false, stale: true });
                             continue;
                         }
 
-                        await this.ensureReady();
-                        if (job.playGeneration !== currentGen || isVideoPaused) {
+                        const reqVoice = normalizeDubVoiceId(job.voiceId || this.activeVoiceId);
+                        await this.ensureReady(reqVoice);
+                        if (job.epoch !== playbackEpoch || isVideoPaused) {
                             job.resolve({ ok: false, stale: true });
                             continue;
                         }
@@ -598,9 +682,11 @@
                         const catchupTarget = Math.max(0.42, job.targetDurationSec - remSpillover);
 
                         let entry = null;
-                        const cached = this.getCached(normKey, job.targetDurationSec);
+                        const cached = this.getCached(normKey, job.targetDurationSec, reqVoice);
                         if (cached) {
-                            if (remSpillover > 0.12 && cached.durationSec > catchupTarget * 1.08) {
+                            const needCompress = (remSpillover > 0.12 && cached.durationSec > catchupTarget * 1.08)
+                                || cached.durationSec > catchupTarget * 1.12;
+                            if (needCompress) {
                                 const neededSpeed = cached.durationSec / Math.max(0.32, catchupTarget - 0.03);
                                 const compressedPcm = timeScalePcmWsola(cached.pcm, cached.sampleRate, neededSpeed);
                                 entry = {
@@ -615,10 +701,11 @@
                             entry = await this.synthesizeUncached(
                                 job.text,
                                 catchupTarget,
-                                () => job.playGeneration !== currentGen || isVideoPaused,
+                                () => job.epoch !== playbackEpoch || isVideoPaused,
                                 true,
                                 0,
-                                keepCont
+                                keepCont,
+                                reqVoice
                             );
                         }
 
@@ -627,7 +714,7 @@
                             job.resolve({ ok: false, stale: true });
                             continue;
                         }
-                        if (job.playGeneration !== currentGen) {
+                        if (job.epoch !== playbackEpoch) {
                             job.resolve({ ok: false, stale: true });
                             continue;
                         }
@@ -636,34 +723,44 @@
                             pendingPausedClip = {
                                 entry,
                                 targetDurationSec: catchupTarget,
-                                meta: { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration }
+                                meta: { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch }
                             };
                             job.resolve({ ok: true, pausedDeferred: true });
                             continue;
                         }
 
                         const remNow = getRemainingPlaybackSec();
-                        const clipMeta = { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration };
+                        const clipMeta = { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch };
                         if (activeSource && remNow > 0.04 && remNow <= MAX_NO_CHOP_SPILLOVER_SEC) {
                             queuedNextClip = { entry, targetDurationSec: catchupTarget, meta: clipMeta };
-                            job.resolve({ ok: true, queuedSeamless: true, durationSec: entry.durationSec, cached: Boolean(cached), ep: this.activeEp });
+                            job.resolve({ ok: true, queuedSeamless: true, durationSec: entry.durationSec, cached: Boolean(cached), ep: this.activeEp, voice: reqVoice });
                         } else {
                             queuedNextClip = null;
                             const started = playClipFromEntry(entry, 0, catchupTarget, clipMeta);
                             if (!started) {
                                 emitEventToTab(job.tabId, { event: 'ended', reason: 'play_error', cueIdx: job.cueIdx, playGeneration: job.playGeneration });
                             }
-                            job.resolve({ ok: started, durationSec: entry.durationSec, cached: Boolean(cached), ep: this.activeEp });
+                            job.resolve({ ok: started, durationSec: entry.durationSec, cached: Boolean(cached), ep: this.activeEp, voice: reqVoice });
                         }
                     } else if (!isVideoPaused && this.pendingPrefetchQueue.length > 0) {
                         const pf = this.pendingPrefetchQueue.shift();
-                        await this.ensureReady();
-                        if (this.pendingPlayJob || isVideoPaused) continue;
+                        const pfVoice = normalizeDubVoiceId(pf.voiceId || this.activeVoiceId);
+                        if (pfVoice !== this.activeVoiceId) continue;
+                        await this.ensureReady(pfVoice);
+                        if (this.pendingPlayJob || isVideoPaused || pfVoice !== this.activeVoiceId) continue;
                         const keepContPf = Boolean(pf.keepContinuation);
                         const normKey = preprocessSupertonicText(pf.text, 'tr', keepContPf);
                         if (!normKey) continue;
-                        if (this.getCached(normKey, pf.targetDurationSec)) continue;
-                        await this.synthesizeUncached(pf.text, pf.targetDurationSec, () => Boolean(this.pendingPlayJob) || isVideoPaused, false, 0, keepContPf);
+                        if (this.getCached(normKey, pf.targetDurationSec, pfVoice)) continue;
+                        await this.synthesizeUncached(
+                            pf.text,
+                            pf.targetDurationSec,
+                            () => Boolean(this.pendingPlayJob) || isVideoPaused || pfVoice !== this.activeVoiceId,
+                            false,
+                            0,
+                            keepContPf,
+                            pfVoice
+                        );
                     }
                 }
             } finally {
@@ -682,8 +779,22 @@
 
         if (msg.action === 'PREPARE') {
             ensureAudioContext();
-            runner.ensureReady()
-                .then(() => sendResponse({ ok: true, ep: runner.activeEp }))
+            runner.ensureReady(msg.voice)
+                .then(() => sendResponse({ ok: true, ep: runner.activeEp, voice: runner.activeVoiceId }))
+                .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
+        }
+
+        if (msg.action === 'SET_VOICE') {
+            const nextVoice = normalizeDubVoiceId(msg.voice);
+            runner.activeVoiceId = nextVoice;
+            pausedClip = null;
+            pendingPausedClip = null;
+            queuedNextClip = null;
+            runner.clearQueues(true);
+            stopActiveAudio(true);
+            runner.getVoiceStyle(nextVoice)
+                .then(() => sendResponse({ ok: true, voice: nextVoice }))
                 .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
             return true;
         }
@@ -693,17 +804,14 @@
                 cueIdx: msg.cueIdx,
                 text: msg.text || '',
                 targetDurationSec: Number(msg.targetDurationSec) || 2.0,
-                keepContinuation: Boolean(msg.keepContinuation)
+                keepContinuation: Boolean(msg.keepContinuation),
+                voiceId: normalizeDubVoiceId(msg.voice || runner.activeVoiceId)
             }).then((res) => sendResponse(res));
             return true;
         }
 
         if (msg.action === 'PLAY') {
             const reqGen = Number(msg.playGeneration) || 0;
-            if (reqGen < currentGen) {
-                sendResponse({ ok: false, stale: true });
-                return false;
-            }
             if (msg.dubGain !== undefined) {
                 currentDubGain = clampDubGain(msg.dubGain);
             }
@@ -711,7 +819,8 @@
             pausedClip = null;
             pendingPausedClip = null;
             queuedNextClip = null;
-            currentGen = reqGen;
+            playbackEpoch += 1;
+            const jobEpoch = playbackEpoch;
 
             ensureAudioContext();
             runner.schedulePlay({
@@ -720,7 +829,9 @@
                 text: msg.text || '',
                 targetDurationSec: Number(msg.targetDurationSec) || 2.0,
                 playGeneration: reqGen,
-                keepContinuation: Boolean(msg.keepContinuation)
+                epoch: jobEpoch,
+                keepContinuation: Boolean(msg.keepContinuation),
+                voiceId: normalizeDubVoiceId(msg.voice || runner.activeVoiceId)
             }).then((res) => sendResponse(res));
             return true;
         }
@@ -739,7 +850,8 @@
                         meta: {
                             tabId: activePlayMeta.tabId,
                             cueIdx: activePlayMeta.cueIdx,
-                            playGeneration: activePlayMeta.playGeneration
+                            playGeneration: activePlayMeta.playGeneration,
+                            epoch: activePlayMeta.epoch
                         }
                     };
                 }
@@ -761,18 +873,18 @@
             ensureAudioContext();
             const targetCue = typeof msg.cueIdx === 'number' ? msg.cueIdx : undefined;
             let resumed = false;
-            if (pendingPausedClip && pendingPausedClip.meta.playGeneration === currentGen && (targetCue === undefined || pendingPausedClip.meta.cueIdx === targetCue)) {
+            if (pendingPausedClip && pendingPausedClip.meta.epoch === playbackEpoch && (targetCue === undefined || pendingPausedClip.meta.cueIdx === targetCue)) {
                 const clip = pendingPausedClip;
                 pendingPausedClip = null;
                 resumed = playClipFromEntry(clip.entry, 0, clip.targetDurationSec, clip.meta);
-            } else if (pausedClip && pausedClip.meta.playGeneration === currentGen && (targetCue === undefined || pausedClip.meta.cueIdx === targetCue)) {
+            } else if (pausedClip && pausedClip.meta.epoch === playbackEpoch && (targetCue === undefined || pausedClip.meta.cueIdx === targetCue)) {
                 const clip = pausedClip;
                 pausedClip = null;
                 resumed = playClipFromEntry(clip.entry, clip.offsetSec, 0, clip.meta);
             } else {
                 pausedClip = null;
                 pendingPausedClip = null;
-                resumed = Boolean(runner.pendingPlayJob && runner.pendingPlayJob.playGeneration === currentGen && (targetCue === undefined || runner.pendingPlayJob.cueIdx === targetCue));
+                resumed = Boolean(runner.pendingPlayJob && runner.pendingPlayJob.epoch === playbackEpoch && (targetCue === undefined || runner.pendingPlayJob.cueIdx === targetCue));
             }
             runner.kickWorker();
             sendResponse({ ok: true, resumed, needsReplay: !resumed });
