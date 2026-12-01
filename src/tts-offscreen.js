@@ -711,9 +711,16 @@
 
             const p = (async () => {
                 const relPath = VOICE_STYLE_PATHS[vId] || VOICE_STYLE_PATHS.m1;
-                const r = await fetch(chrome.runtime.getURL(relPath));
-                if (!r.ok) throw new Error(`Missing voice style ${relPath}`);
-                const voiceData = await r.json();
+                let voiceData;
+                const dl = globalThis.FixYtSubModelDownloader;
+                if (dl && typeof dl.resolveAssetArrayBuffer === 'function') {
+                    const buf = await dl.resolveAssetArrayBuffer(relPath);
+                    voiceData = JSON.parse(new TextDecoder().decode(buf));
+                } else {
+                    const r = await fetch(chrome.runtime.getURL(relPath));
+                    if (!r.ok) throw new Error(`Missing voice style ${relPath}`);
+                    voiceData = await r.json();
+                }
                 const styleTtlTensor = new ortRuntime.Tensor(
                     voiceData.style_ttl.type || 'float32',
                     Float32Array.from(voiceData.style_ttl.data.flat(Infinity)),
@@ -736,13 +743,21 @@
             }
         }
 
-        async createSessionsForEp(ep, modelUrls) {
+        async createSessionsForEp(ep, modelSources) {
             const opts = { executionProviders: [ep], graphOptimizationLevel: 'all', logSeverityLevel: 3, logVerbosityLevel: 0 };
-            // Load sequentially from extension URLs to avoid WebGPU concurrent-create error & 400MB JS buffer spike
-            const dpOrt = await ortRuntime.InferenceSession.create(modelUrls.dp, opts);
-            const textEncOrt = await ortRuntime.InferenceSession.create(modelUrls.textEnc, opts);
-            const vectorEstOrt = await ortRuntime.InferenceSession.create(modelUrls.vectorEst, opts);
-            const vocoderOrt = await ortRuntime.InferenceSession.create(modelUrls.vocoder, opts);
+            const loadOne = async (src) => {
+                if (typeof src === 'string') {
+                    return ortRuntime.InferenceSession.create(src, opts);
+                }
+                const dl = globalThis.FixYtSubModelDownloader;
+                const buf = await dl.resolveAssetArrayBuffer(src.relPath);
+                return ortRuntime.InferenceSession.create(new Uint8Array(buf), opts);
+            };
+            // Load sequentially from extension URLs (or Cache API buffers) to avoid WebGPU concurrent-create error & 400MB JS buffer spike
+            const dpOrt = await loadOne(modelSources.dp);
+            const textEncOrt = await loadOne(modelSources.textEnc);
+            const vectorEstOrt = await loadOne(modelSources.vectorEst);
+            const vocoderOrt = await loadOne(modelSources.vocoder);
             return { dpOrt, textEncOrt, vectorEstOrt, vocoderOrt };
         }
 
@@ -767,7 +782,16 @@
                         ortRuntime.env.wasm.wasmPaths = chrome.runtime.getURL('tts/');
                     }
 
+                    const dl = globalThis.FixYtSubModelDownloader;
+                    const bundled = dl && typeof dl.hasBundledModels === 'function'
+                        ? await dl.hasBundledModels()
+                        : true;
+
                     const fetchJson = async (relPath) => {
+                        if (!bundled && dl && typeof dl.resolveAssetArrayBuffer === 'function') {
+                            const buf = await dl.resolveAssetArrayBuffer(relPath);
+                            return JSON.parse(new TextDecoder().decode(buf));
+                        }
                         const r = await fetch(chrome.runtime.getURL(relPath));
                         if (!r.ok) throw new Error(`Missing config ${relPath}`);
                         return r.json();
@@ -782,12 +806,19 @@
                     this.cfgs = cfgs;
                     this.indexer = indexer;
 
-                    const modelUrls = {
-                        dp: chrome.runtime.getURL('tts/supertonic3/duration_predictor.onnx'),
-                        textEnc: chrome.runtime.getURL('tts/supertonic3/text_encoder.onnx'),
-                        vectorEst: chrome.runtime.getURL('tts/supertonic3/vector_estimator.onnx'),
-                        vocoder: chrome.runtime.getURL('tts/supertonic3/vocoder.onnx')
-                    };
+                    const modelUrls = bundled
+                        ? {
+                            dp: chrome.runtime.getURL('tts/supertonic3/duration_predictor.onnx'),
+                            textEnc: chrome.runtime.getURL('tts/supertonic3/text_encoder.onnx'),
+                            vectorEst: chrome.runtime.getURL('tts/supertonic3/vector_estimator.onnx'),
+                            vocoder: chrome.runtime.getURL('tts/supertonic3/vocoder.onnx')
+                        }
+                        : {
+                            dp: { relPath: 'tts/supertonic3/duration_predictor.onnx' },
+                            textEnc: { relPath: 'tts/supertonic3/text_encoder.onnx' },
+                            vectorEst: { relPath: 'tts/supertonic3/vector_estimator.onnx' },
+                            vocoder: { relPath: 'tts/supertonic3/vocoder.onnx' }
+                        };
 
                     let useWebGpu = Boolean(typeof navigator !== 'undefined' && navigator.gpu && typeof navigator.gpu.requestAdapter === 'function');
                     if (useWebGpu) {

@@ -46,6 +46,8 @@
         dualSecondaryScale: 85,
         stripSoundTags: true,
         continuationEllipsis: false,
+        wordLookupEnabled: false,
+        autoSkipSameLang: true,
         voiceDubEnabled: false,
         dubVoice: 'm1',
         dubAutoVoice: false,
@@ -54,6 +56,7 @@
         dubMaleOrder: DEFAULT_MALE_VOICE_ORDER.slice(),
         dubFemaleOrder: DEFAULT_FEMALE_VOICE_ORDER.slice(),
         dubVolume: 100,
+        dubDuckLevel: 15,
         aiTranslateEnabled: false,
         geminiApiKey: '',
         geminiBackupKeys: [],
@@ -670,6 +673,16 @@
             document.getElementById('popEllipsisExample').textContent = ui.continuationEllipsisExample;
         }
 
+        const wordLookupToggle = document.getElementById('popWordLookupToggle');
+        if (wordLookupToggle) {
+            const isLookupOn = Boolean(state.wordLookupEnabled);
+            wordLookupToggle.classList.toggle('active', isLookupOn);
+            wordLookupToggle.setAttribute('aria-checked', String(isLookupOn));
+            wordLookupToggle.title = `${ui.wordLookupTitle}: ${ui.wordLookupHint}`;
+            document.getElementById('popWordLookupLabel').textContent = ui.wordLookupTitle;
+            document.getElementById('popWordLookupHint').textContent = ui.wordLookupHint;
+        }
+
         function normalizeDubVolume(val) {
             const n = Number(val);
             if (!Number.isFinite(n)) return 100;
@@ -743,6 +756,30 @@
                 if (autoLabel) autoLabel.textContent = ui.dubAutoShortTitle || 'Çoklu seslendirmen';
 
                 const hideSubsToggle = document.getElementById('popDubHideSubsToggle');
+                const duckSlider = document.getElementById('popDubDuckSlider');
+                const duckLabel = document.getElementById('popDubDuckLabel');
+                const duckVal = document.getElementById('popDubDuckVal');
+                const normDuck = (globalThis.FixYtSubHelpers && typeof globalThis.FixYtSubHelpers.normalizeDuckLevel === 'function')
+                    ? globalThis.FixYtSubHelpers.normalizeDuckLevel(state.dubDuckLevel)
+                    : Math.max(0, Math.min(50, Math.round(Number(state.dubDuckLevel) || 15)));
+                if (duckLabel) duckLabel.textContent = ui.dubDuckLevelLabel || 'Background audio';
+                if (duckVal) duckVal.textContent = `${normDuck}%`;
+                if (duckSlider && Number(duckSlider.value) !== normDuck) duckSlider.value = String(normDuck);
+
+                const autoSkipBtn = document.getElementById('popAutoSkipSameLangToggle');
+                const autoSkipLabel = document.getElementById('popAutoSkipSameLangLabel');
+                const autoSkipOn = state.autoSkipSameLang !== false;
+                if (autoSkipLabel) autoSkipLabel.textContent = ui.autoSkipSameLangLabel || 'Auto-skip same language';
+                if (autoSkipBtn) {
+                    autoSkipBtn.classList.toggle('active', autoSkipOn);
+                    autoSkipBtn.setAttribute('aria-checked', String(autoSkipOn));
+                    autoSkipBtn.title = ui.autoSkipSameLangHint || '';
+                }
+                const clearCacheBtn = document.getElementById('popClearModelCacheBtn');
+                if (clearCacheBtn) {
+                    clearCacheBtn.textContent = ui.clearModelCacheBtn || 'Clear Dubbing Cache';
+                    clearCacheBtn.hidden = !supportsDubbing;
+                }
                 const hideSubsLabel = document.getElementById('popDubHideSubsLabel');
                 const isHideSubsOn = Boolean(state.dubHideSubtitles);
                 if (hideSubsToggle) {
@@ -1185,11 +1222,16 @@
         const statusChip = document.getElementById('topStatusChip');
         const bottomBar = document.getElementById('popBottomBar');
         const applyBtn = document.getElementById('popApplyBtn');
+        const shortcutsHint = document.getElementById('popShortcutsHint');
+        const diagBtn = document.getElementById('popDiagCopyBtn');
+        if (shortcutsHint) shortcutsHint.textContent = ui.shortcutsHint || 'Alt+S · Alt+D · Alt+L · Alt+T';
+        if (diagBtn && !diagBtn.dataset.copiedTemp) diagBtn.textContent = ui.diagCopyBtn || 'Copy Diagnostics';
+        bottomBar.style.display = 'flex';
 
         if (!hasYoutubePermission) {
             statusChip.textContent = ui.readyChip;
             statusChip.classList.remove('loaded');
-            bottomBar.style.display = 'flex';
+            applyBtn.hidden = false;
             applyBtn.disabled = false;
             applyBtn.textContent = `🔐 ${ui.btnGrantYoutube}`;
         } else if (tabStatus && tabStatus.onWatchPage) {
@@ -1198,16 +1240,16 @@
                 : ui.readyChip;
             statusChip.classList.toggle('loaded', Boolean(tabStatus.hasSubs));
             if (tabStatus.hasSubs) {
-                bottomBar.style.display = 'none';
+                applyBtn.hidden = true;
             } else {
-                bottomBar.style.display = 'flex';
+                applyBtn.hidden = false;
                 applyBtn.disabled = false;
                 applyBtn.textContent = `⚡ ${ui.btnApplyTab}`;
             }
         } else {
             statusChip.textContent = ui.readyChip;
             statusChip.classList.remove('loaded');
-            bottomBar.style.display = 'flex';
+            applyBtn.hidden = false;
             applyBtn.disabled = true;
             applyBtn.textContent = ui.statusOpenYt;
         }
@@ -1539,6 +1581,12 @@
         document.getElementById('popEllipsisToggle').addEventListener('click', () => {
             savePatch({ continuationEllipsis: !Boolean(state.continuationEllipsis) });
         });
+        const popWordLookupToggleEl = document.getElementById('popWordLookupToggle');
+        if (popWordLookupToggleEl) {
+            popWordLookupToggleEl.addEventListener('click', () => {
+                savePatch({ wordLookupEnabled: !Boolean(state.wordLookupEnabled) });
+            });
+        }
         let popDubVolSaveTimer = null;
         function applyPopupDubVolume(rawVal, flushSave) {
             const num = Number(rawVal);
@@ -1673,6 +1721,82 @@
         if (popDubVolSlider) {
             popDubVolSlider.addEventListener('input', (e) => applyPopupDubVolume(e.target.value, false));
             popDubVolSlider.addEventListener('change', (e) => applyPopupDubVolume(e.target.value, true));
+        }
+
+        const popDubDuckSlider = document.getElementById('popDubDuckSlider');
+        if (popDubDuckSlider) {
+            const applyDuck = (raw, persist) => {
+                const val = (globalThis.FixYtSubHelpers && typeof globalThis.FixYtSubHelpers.normalizeDuckLevel === 'function')
+                    ? globalThis.FixYtSubHelpers.normalizeDuckLevel(raw)
+                    : Math.max(0, Math.min(50, Math.round(Number(raw) || 15)));
+                state.dubDuckLevel = val;
+                const valEl = document.getElementById('popDubDuckVal');
+                if (valEl) valEl.textContent = `${val}%`;
+                if (activeTabId !== null && typeof compat.tabsSendMessage === 'function') {
+                    compat.tabsSendMessage(activeTabId, { type: 'SYNC_DUB_DUCK_LEVEL', dubDuckLevel: val }).catch(() => { });
+                }
+                if (persist) savePatch({ dubDuckLevel: val });
+            };
+            popDubDuckSlider.addEventListener('input', (e) => applyDuck(e.target.value, false));
+            popDubDuckSlider.addEventListener('change', (e) => applyDuck(e.target.value, true));
+        }
+
+        const popAutoSkipBtn = document.getElementById('popAutoSkipSameLangToggle');
+        if (popAutoSkipBtn) {
+            popAutoSkipBtn.addEventListener('click', () => {
+                savePatch({ autoSkipSameLang: !(state.autoSkipSameLang !== false) });
+                render();
+            });
+        }
+
+        const popClearCacheBtn = document.getElementById('popClearModelCacheBtn');
+        if (popClearCacheBtn) {
+            popClearCacheBtn.addEventListener('click', async () => {
+                const ui = getBrowserUiStrings();
+                await compat.runtimeSendMessage({ type: 'CLEAR_MODEL_CACHE' }).catch(() => null);
+                popClearCacheBtn.textContent = `✓ ${ui.clearModelCacheDone || 'Cleared'}`;
+                setTimeout(() => {
+                    popClearCacheBtn.textContent = ui.clearModelCacheBtn || 'Clear Dubbing Cache';
+                }, 1800);
+            });
+        }
+
+        const popDiagBtn = document.getElementById('popDiagCopyBtn');
+        if (popDiagBtn) {
+            popDiagBtn.addEventListener('click', async () => {
+                const ui = getBrowserUiStrings();
+                let report = '';
+                if (activeTabId !== null && typeof compat.tabsSendMessage === 'function') {
+                    try {
+                        const res = await compat.tabsSendMessage(activeTabId, { type: 'GET_DIAGNOSTICS' });
+                        if (res && res.ok && res.report) report = res.report;
+                    } catch (_e) {
+                        // Fall back to popup-level report when active tab is not YouTube
+                    }
+                }
+                if (!report && globalThis.FixYtSubDiagnostics) {
+                    const manifest = (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function')
+                        ? chrome.runtime.getManifest()
+                        : null;
+                    report = globalThis.FixYtSubDiagnostics.formatReport({
+                        version: manifest ? manifest.version : 'unknown',
+                        targetLang: state.targetLang,
+                        subtitleMode: state.subtitleMode,
+                        dualEnabled: Boolean(state.dualEnabled),
+                        voiceDubEnabled: Boolean(state.voiceDubEnabled),
+                        ttsBackend: dubReadyEp || (state.voiceDubEnabled ? 'standby' : 'disabled')
+                    });
+                }
+                if (report && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    await navigator.clipboard.writeText(report).catch(() => { });
+                }
+                popDiagBtn.dataset.copiedTemp = '1';
+                popDiagBtn.textContent = `✓ ${ui.diagCopied || 'Copied'}`;
+                setTimeout(() => {
+                    delete popDiagBtn.dataset.copiedTemp;
+                    popDiagBtn.textContent = ui.diagCopyBtn || 'Copy Diagnostics';
+                }, 1800);
+            });
         }
 
         document.getElementById('popVoiceDubToggle').addEventListener('click', () => {
@@ -1955,6 +2079,11 @@
             state.dubMaleOrder = normalizeDubVoiceOrder(state.dubMaleOrder, 'male');
             state.dubFemaleOrder = normalizeDubVoiceOrder(state.dubFemaleOrder, 'female');
             state.dubVolume = Math.min(200, Math.max(50, Math.round(Number(state.dubVolume) || 100)));
+            state.dubDuckLevel = (globalThis.FixYtSubHelpers && typeof globalThis.FixYtSubHelpers.normalizeDuckLevel === 'function')
+                ? globalThis.FixYtSubHelpers.normalizeDuckLevel(state.dubDuckLevel)
+                : Math.max(0, Math.min(50, Math.round(Number(state.dubDuckLevel) || 15)));
+            state.autoSkipSameLang = state.autoSkipSameLang !== false;
+            state.wordLookupEnabled = Boolean(state.wordLookupEnabled);
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');
             state.geminiBackupKeys = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
@@ -2007,6 +2136,20 @@
             }
             if (changes.dubHideSubtitles && changes.dubHideSubtitles.newValue !== undefined) {
                 state.dubHideSubtitles = Boolean(changes.dubHideSubtitles.newValue);
+                shouldRender = true;
+            }
+            if (changes.wordLookupEnabled && changes.wordLookupEnabled.newValue !== undefined) {
+                state.wordLookupEnabled = Boolean(changes.wordLookupEnabled.newValue);
+                shouldRender = true;
+            }
+            if (changes.autoSkipSameLang && changes.autoSkipSameLang.newValue !== undefined) {
+                state.autoSkipSameLang = changes.autoSkipSameLang.newValue !== false;
+                shouldRender = true;
+            }
+            if (changes.dubDuckLevel && changes.dubDuckLevel.newValue !== undefined) {
+                state.dubDuckLevel = (globalThis.FixYtSubHelpers && typeof globalThis.FixYtSubHelpers.normalizeDuckLevel === 'function')
+                    ? globalThis.FixYtSubHelpers.normalizeDuckLevel(changes.dubDuckLevel.newValue)
+                    : Math.max(0, Math.min(50, Math.round(Number(changes.dubDuckLevel.newValue) || 15)));
                 shouldRender = true;
             }
             if (changes.dubMaleOrder && changes.dubMaleOrder.newValue !== undefined) {

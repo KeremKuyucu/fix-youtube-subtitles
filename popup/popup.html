@@ -130,6 +130,16 @@
                             <span class="switch-thumb"></span>
                         </span>
                     </button>
+                    <div class="hairline-divider"></div>
+                    <button type="button" class="filter-toggle-row" id="popWordLookupToggle" role="switch" aria-checked="false">
+                        <span class="filter-toggle-copy">
+                            <span class="filter-toggle-title" id="popWordLookupLabel"></span>
+                            <span class="filter-toggle-example" id="popWordLookupHint"></span>
+                        </span>
+                        <span class="switch-track" aria-hidden="true">
+                            <span class="switch-thumb"></span>
+                        </span>
+                    </button>
                 </section>
 
                 <div class="hairline-divider" id="popVoiceDubDivider"></div>
@@ -220,6 +230,18 @@
                             <span class="dub-volume-val" id="popDubVolumeVal">100%</span>
                         </div>
                         <input type="range" class="dub-volume-slider" id="popDubVolumeSlider" min="50" max="200" step="5" value="100">
+                        <div class="dub-volume-head">
+                            <span class="dub-volume-label" id="popDubDuckLabel"></span>
+                            <span class="dub-volume-val" id="popDubDuckVal">15%</span>
+                        </div>
+                        <input type="range" class="dub-volume-slider" id="popDubDuckSlider" min="0" max="50" step="5" value="15">
+                        <button type="button" class="dub-hide-subs" id="popAutoSkipSameLangToggle" role="switch" aria-checked="true">
+                            <span class="dub-hide-subs-title" id="popAutoSkipSameLangLabel"></span>
+                            <span class="switch-track dub-switch-track" aria-hidden="true">
+                                <span class="switch-thumb"></span>
+                            </span>
+                        </button>
+                        <button type="button" class="dub-cache-clear-btn" id="popClearModelCacheBtn" hidden></button>
                     </div>
                 </section>
             </div>
@@ -512,12 +534,18 @@
 
             <footer class="bottom-bar" id="popBottomBar">
                 <button type="button" class="primary-cta" id="popApplyBtn" disabled></button>
+                <div class="util-footer-row">
+                    <span class="shortcuts-hint" id="popShortcutsHint"></span>
+                    <button type="button" class="diag-copy-btn" id="popDiagCopyBtn"></button>
+                </div>
             </footer>
         </main>
     </div>
 
     <script src="../src/browser-compat.js"></script>
     <script src="../src/languages.js"></script>
+    <script src="../src/diagnostics.js"></script>
+    <script src="../src/subtitle-helpers.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>

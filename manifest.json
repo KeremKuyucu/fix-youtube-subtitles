@@ -52,8 +52,12 @@
       ],
       "js": [
         "src/browser-compat.js",
+        "src/diagnostics.js",
         "src/languages.js",
+        "src/subtitle-helpers.js",
         "src/segmenter.js",
+        "src/word-lookup.js",
+        "src/transcript-panel.js",
         "src/speaker-detector.js",
         "src/content.js"
       ],

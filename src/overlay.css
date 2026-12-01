@@ -1501,3 +1501,318 @@
 .fys-dl-btn:active {
     transform: translateY(1px);
 }
+
+.fys-tr-toggle-btn.is-open {
+    background: #e42d3f;
+    border-color: #c82334;
+    color: #ffffff;
+}
+
+.fys-inline-select-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.fys-inline-select-row .fys-label {
+    margin: 0;
+    white-space: nowrap;
+}
+
+.fys-inline-select-row .fys-lang-select {
+    max-width: 148px;
+}
+
+/* Click-to-lookup word spans */
+.fys-word-hit {
+    cursor: pointer;
+    border-radius: 3px;
+    transition: background-color 0.12s ease;
+}
+
+.fys-word-hit:hover {
+    background: rgba(255, 224, 102, 0.28);
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 224, 102, 0.85);
+    text-underline-offset: 3px;
+}
+
+/* Floating word dictionary popover */
+.fys-word-popover {
+    position: absolute;
+    z-index: 2147483640;
+    width: 268px;
+    max-width: calc(100% - 20px);
+    background: rgba(18, 20, 26, 0.96);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    padding: 10px 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 12.5px;
+    line-height: 1.45;
+    backdrop-filter: blur(10px);
+}
+
+.fys-word-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.fys-word-popover-title-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+}
+
+.fys-word-popover-word {
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffe066;
+    word-break: break-word;
+}
+
+.fys-word-popover-pos {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(255, 255, 255, 0.08);
+    padding: 1px 6px;
+    border-radius: 999px;
+}
+
+.fys-word-popover-close {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.fys-word-popover-close:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.fys-word-popover-trans {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 4px;
+}
+
+.fys-word-popover-eq {
+    font-size: 11.5px;
+    color: #ffe066;
+    margin-bottom: 4px;
+    line-height: 1.4;
+}
+
+.fys-word-popover-def {
+    font-size: 12px;
+    color: #cbd5e1;
+    margin-bottom: 4px;
+}
+
+.fys-word-popover-src {
+    font-size: 10px;
+    color: #64748b;
+    text-align: right;
+    margin-top: 4px;
+}
+
+.fys-word-popover-loading,
+.fys-word-popover-err {
+    font-size: 12px;
+    color: #94a3b8;
+}
+
+/* Interactive searchable transcript side panel */
+.fys-transcript-panel {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 460px;
+    max-height: 70vh;
+    margin-bottom: 16px;
+    background: #14161c;
+    color: #f1f5f9;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    box-sizing: border-box;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+
+.fys-transcript-panel.is-floating {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    bottom: 72px;
+    width: 330px;
+    max-width: calc(100% - 24px);
+    height: auto;
+    max-height: none;
+    margin-bottom: 0;
+    z-index: 2147483635;
+    background: rgba(18, 20, 26, 0.94);
+    backdrop-filter: blur(10px);
+}
+
+.fys-tr-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.fys-tr-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.fys-tr-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.fys-tr-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(255, 255, 255, 0.08);
+    padding: 1px 7px;
+    border-radius: 999px;
+}
+
+.fys-tr-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.fys-tr-icon-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.fys-tr-icon-btn.is-active {
+    background: rgba(228, 45, 63, 0.22);
+    border-color: rgba(228, 45, 63, 0.6);
+    color: #ffffff;
+}
+
+.fys-tr-search-wrap {
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fys-tr-search {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    outline: none;
+    font-family: inherit;
+}
+
+.fys-tr-search:focus {
+    border-color: #e42d3f;
+}
+
+.fys-tr-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.fys-tr-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    color: #e2e8f0;
+    padding: 6px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background-color 0.1s ease;
+}
+
+.fys-tr-row:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.fys-tr-row.is-active {
+    background: rgba(228, 45, 63, 0.2);
+    box-shadow: inset 2px 0 0 #e42d3f;
+}
+
+.fys-tr-time {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    padding: 2px 6px;
+    border-radius: 4px;
+    margin-top: 1px;
+}
+
+.fys-tr-texts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.fys-tr-primary {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: #f8fafc;
+}
+
+.fys-tr-secondary {
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: #ffe066;
+    opacity: 0.9;
+}
+
+.fys-tr-empty {
+    padding: 20px 12px;
+    text-align: center;
+    font-size: 12px;
+    color: #94a3b8;
+}

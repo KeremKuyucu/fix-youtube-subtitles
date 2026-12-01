@@ -567,10 +567,11 @@
         }
     }
 
-    function buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext) {
+    function buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext, channelName) {
         const sysLines = [
             `You are a professional YouTube subtitle translator translating captions into natural, idiomatic ${targetLangName}.`,
             videoTitle ? `Video title for domain context: "${videoTitle}".` : '',
+            channelName ? `Channel name for speaker/domain context: "${channelName}".` : '',
             'Rules:',
             '- Translate each item\'s "t" field accurately using surrounding cues and context.',
             '- Preserve the EXACT array length and EVERY "id" 1-to-1. Never merge, drop, reorder, or invent items.',
@@ -606,6 +607,7 @@
         const model = String((msg && msg.model) || DEFAULT_GEMINI_MODEL).trim();
         const targetLangName = String((msg && msg.targetLangName) || 'English').trim();
         const videoTitle = String((msg && msg.videoTitle) || '').slice(0, 140);
+        const channelName = String((msg && msg.channelName) || '').slice(0, 80);
         const cues = Array.isArray(msg && msg.cues) ? msg.cues : [];
         const prevContext = Array.isArray(msg && msg.prevContext) ? msg.prevContext : [];
         const nextContext = Array.isArray(msg && msg.nextContext) ? msg.nextContext : [];
@@ -617,7 +619,7 @@
         }
 
         try {
-            const payload = buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext);
+            const payload = buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext, channelName);
             const first = await callGeminiWithFailover(keyPool, model, payload);
             if (!first.ok) return first;
 
@@ -641,7 +643,7 @@
             const missing = cues.filter(c => !(c.id in translations));
             const snap = getPoolUsageSnapshot(keyPool);
             if (missing.length > 0 && missing.length <= Math.max(8, Math.floor(cues.length * 0.25)) && snap.waitMs === 0 && !snap.dailyExhausted) {
-                const retryPayload = buildBatchPromptPayload(missing, targetLangName, videoTitle, prevContext, nextContext);
+                const retryPayload = buildBatchPromptPayload(missing, targetLangName, videoTitle, prevContext, nextContext, channelName);
                 const retry = await callGeminiWithFailover(keyPool, model, retryPayload);
                 if (retry.ok) {
                     const retryArr = parseTranslationArray(extractTextFromResponse(retry.data));
@@ -879,11 +881,154 @@
         return { ok: true };
     }
 
+    async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+            const resp = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+            if (!resp || !resp.ok) return null;
+            return await resp.json();
+        } catch (_e) {
+            return null;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+    const wordLookupCache = new Map();
+    const WORD_LOOKUP_CACHE_MAX = 150;
+
+    function rememberWordLookup(cacheKey, value) {
+        if (wordLookupCache.has(cacheKey)) wordLookupCache.delete(cacheKey);
+        wordLookupCache.set(cacheKey, value);
+        if (wordLookupCache.size > WORD_LOOKUP_CACHE_MAX) {
+            const oldestKey = wordLookupCache.keys().next().value;
+            if (oldestKey !== undefined) wordLookupCache.delete(oldestKey);
+        }
+    }
+
+    /**
+     * Free-API-only contextual word dictionary/translator (never uses Gemini API quota).
+     * Uses public translate gtx endpoint + Free Dictionary API + MyMemory fallback, with LRU cache.
+     */
+    async function handleLookupWord(msg) {
+        const word = String((msg && msg.word) || '').trim().slice(0, 64);
+        const rawSrc = String((msg && msg.sourceLang) || 'auto').split('-')[0].toLowerCase() || 'auto';
+        let pairTgt = String((msg && msg.targetLang) || 'tr').split('-')[0].toLowerCase() || 'tr';
+        if (!word) return { ok: false, error: 'Empty word' };
+
+        const pairSrc = (rawSrc && rawSrc !== 'auto') ? rawSrc : 'auto';
+        // If clicked subtitle line is already in targetLang, translate to English (or show EN definition)
+        if (pairSrc !== 'auto' && pairSrc === pairTgt) {
+            pairTgt = pairSrc === 'en' ? 'en' : 'en';
+        }
+        if (pairTgt === 'auto') pairTgt = 'en';
+
+        const cacheKey = `${pairSrc}|${pairTgt}|${word.toLowerCase()}`;
+        if (wordLookupCache.has(cacheKey)) {
+            return wordLookupCache.get(cacheKey);
+        }
+
+        let translation = '';
+        let definition = '';
+        let partOfSpeech = '';
+        let phonetic = '';
+        let equivalents = [];
+        let detectedSrc = pairSrc;
+
+        // 1. Primary fast free translator + dictionary equivalents (Google Translate public gtx, ~80-140ms)
+        if (!(pairSrc === 'en' && pairTgt === 'en')) {
+            const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(pairSrc)}&tl=${encodeURIComponent(pairTgt)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
+            const gtx = await fetchJsonWithTimeout(gtxUrl, 4000);
+            if (Array.isArray(gtx)) {
+                if (Array.isArray(gtx[0])) {
+                    const joined = gtx[0]
+                        .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+                        .join('')
+                        .trim();
+                    if (joined) translation = joined;
+                }
+                if (typeof gtx[2] === 'string' && gtx[2]) {
+                    detectedSrc = gtx[2].split('-')[0].toLowerCase();
+                }
+                if (Array.isArray(gtx[1]) && gtx[1][0]) {
+                    const firstGroup = gtx[1][0];
+                    if (typeof firstGroup[0] === 'string') partOfSpeech = firstGroup[0].trim();
+                    if (Array.isArray(firstGroup[1])) {
+                        equivalents = firstGroup[1]
+                            .map((s) => String(s || '').trim())
+                            .filter((s) => s && s.toLowerCase() !== translation.toLowerCase())
+                            .slice(0, 5);
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback to MyMemory if gtx did not return a translation
+        if (!translation && pairSrc !== pairTgt) {
+            const mmSrc = pairSrc === 'auto' ? 'en' : pairSrc;
+            const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=${encodeURIComponent(`${mmSrc}|${pairTgt}`)}`;
+            const mm = await fetchJsonWithTimeout(mmUrl, 4500);
+            if (mm && mm.responseData && mm.responseData.translatedText) {
+                translation = String(mm.responseData.translatedText).trim();
+            }
+        }
+
+        // 3. Enrich English words with Free Dictionary API definition + phonetic
+        if (detectedSrc === 'en' || pairSrc === 'en' || (/^[a-zA-Z'-]+$/.test(word) && word.length >= 2)) {
+            const dictUrl = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.toLowerCase())}`;
+            const dict = await fetchJsonWithTimeout(dictUrl, 3500);
+            if (Array.isArray(dict) && dict[0]) {
+                if (typeof dict[0].phonetic === 'string' && dict[0].phonetic) {
+                    phonetic = dict[0].phonetic.trim();
+                }
+                if (Array.isArray(dict[0].meanings) && dict[0].meanings[0]) {
+                    const firstMeaning = dict[0].meanings[0];
+                    if (!partOfSpeech && firstMeaning.partOfSpeech) {
+                        partOfSpeech = String(firstMeaning.partOfSpeech).trim();
+                    }
+                    if (Array.isArray(firstMeaning.definitions) && firstMeaning.definitions[0]) {
+                        definition = String(firstMeaning.definitions[0].definition || '').trim();
+                    }
+                }
+            }
+        }
+
+        if (translation || definition || equivalents.length > 0) {
+            const result = {
+                ok: true,
+                translation: translation || (equivalents[0] || word),
+                equivalents,
+                partOfSpeech,
+                phonetic,
+                definition,
+                source: definition ? 'Free Dictionary' : 'Free Translate'
+            };
+            rememberWordLookup(cacheKey, result);
+            return result;
+        }
+        return { ok: false, error: 'No definition found' };
+    }
+
+    async function handleClearModelCache() {
+        try {
+            if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+                const deleted = await caches.delete('fys-tts-models-v1');
+                return { ok: true, deleted };
+            }
+        } catch (_e) {
+            // Ignore cache API unavailability
+        }
+        return { ok: false, deleted: false };
+    }
+
     function dispatchRuntimeMessage(msg, sender) {
         if (!msg || typeof msg.type !== 'string') return undefined;
         if (msg.type === 'GEMINI_TEST_KEY') return handleTestKey(msg);
         if (msg.type === 'GEMINI_TRANSLATE_BATCH') return handleTranslateBatch(msg);
         if (msg.type === 'GEMINI_GET_USAGE') return handleGetUsage(msg);
+        if (msg.type === 'LOOKUP_WORD') return handleLookupWord(msg);
+        if (msg.type === 'CLEAR_MODEL_CACHE') return handleClearModelCache();
         if (msg.type === 'DUB_PREPARE') return forwardToDubOffscreen('PREPARE', msg, sender);
         if (msg.type === 'DUB_PREFETCH') return forwardToDubOffscreen('PREFETCH', msg, sender);
         if (msg.type === 'DUB_PLAY') return forwardToDubOffscreen('PLAY', msg, sender);

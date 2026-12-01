@@ -24,8 +24,12 @@ const RUNTIME_FILES = [
     'popup/popup.css',
     'popup/popup.js',
     'src/browser-compat.js',
+    'src/diagnostics.js',
     'src/languages.js',
+    'src/subtitle-helpers.js',
     'src/segmenter.js',
+    'src/word-lookup.js',
+    'src/transcript-panel.js',
     'src/background.js',
     'src/content.js',
     'src/overlay.css'
@@ -33,6 +37,7 @@ const RUNTIME_FILES = [
 
 const CHROME_EXPERIMENTAL_TTS_FILES = [
     'src/mse-audio-tap.js',
+    'src/model-downloader.js',
     'src/speaker-detector.js',
     'src/speaker-worker.js',
     'tts-offscreen.html',
