@@ -5,6 +5,10 @@
     const {
         POPULAR_LANGUAGES,
         DUB_VOICES,
+        DEFAULT_MALE_VOICE_ORDER,
+        DEFAULT_FEMALE_VOICE_ORDER,
+        normalizeDubGenderMode,
+        normalizeDubVoiceOrder,
         normalizeDubVoiceId,
         getDubVoiceMeta,
         formatDubReadyLabel,
@@ -43,6 +47,11 @@
         stripSoundTags: true,
         voiceDubEnabled: false,
         dubVoice: 'm1',
+        dubAutoVoice: false,
+        dubGenderMode: 'auto',
+        dubHideSubtitles: false,
+        dubMaleOrder: DEFAULT_MALE_VOICE_ORDER.slice(),
+        dubFemaleOrder: DEFAULT_FEMALE_VOICE_ORDER.slice(),
         dubVolume: 100,
         aiTranslateEnabled: false,
         geminiApiKey: '',
@@ -60,6 +69,11 @@
     let dubReadyEp = '';
     let langDrawerOpen = false;
     let aiDrawerOpen = false;
+    let popFavRankMode = false;
+    let popVoicesDrawerOpen = false;
+    let popFavFirstGender = null; // 'male' | 'female' | null
+    let popFavDraftMale = [];
+    let popFavDraftFemale = [];
     let colorDrawerTarget = null; // null | 'text' | 'bg' | 'dual-primary' | 'dual-secondary'
     let cpHsv = { h: 0, s: 0, v: 1 };
     let lastLiveSaveAt = 0;
@@ -677,30 +691,213 @@
                 const curDubVol = normalizeDubVolume(state.dubVolume);
                 dubToggle.classList.toggle('active', isDubOn);
                 dubToggle.setAttribute('aria-checked', String(isDubOn));
-                dubToggle.title = `${ui.voiceDubTitle}: ${ui.voiceDubHint}`;
-                document.getElementById('popVoiceDubLabel').textContent = ui.voiceDubTitle;
-                document.getElementById('popVoiceDubHint').textContent = (isDubOn && dubLiveStatus) ? dubLiveStatus : ui.voiceDubHint;
+                dubToggle.title = ui.dubMasterTitle || 'Sesli Dublaj';
+                document.getElementById('popVoiceDubLabel').textContent = ui.dubMasterTitle || 'Sesli Dublaj';
+                document.getElementById('popVoiceDubHint').textContent = isDubOn
+                    ? (dubLiveStatus || ui.dubStatusReady || 'Hazır')
+                    : (ui.dubStatusOff || 'Kapalı');
 
                 const volRow = document.getElementById('popDubVolumeRow');
+                const speakerCard = document.getElementById('popDubSpeakerCard');
+                const autoToggle = document.getElementById('popDubAutoToggle');
+                const autoLabel = document.getElementById('popDubAutoLabel');
+                const voicesCard = document.getElementById('popDubVoicesCard');
+                const voicesToggle = document.getElementById('popDubVoicesToggle');
+                const voicesTitle = document.getElementById('popDubVoicesTitle');
+                const voicesActive = document.getElementById('popDubVoicesActive');
+                const voicesDrawer = document.getElementById('popDubVoicesDrawer');
                 const maleLabel = document.getElementById('popDubMaleLabel');
                 const femaleLabel = document.getElementById('popDubFemaleLabel');
                 const volSlider = document.getElementById('popDubVolumeSlider');
                 const volLabel = document.getElementById('popDubVolumeLabel');
                 const volVal = document.getElementById('popDubVolumeVal');
+                const isAutoVoice = Boolean(state.dubAutoVoice);
+                const genderMode = normalizeDubGenderMode(state.dubGenderMode);
+                state.dubGenderMode = genderMode;
+                state.dubMaleOrder = normalizeDubVoiceOrder(state.dubMaleOrder, 'male');
+                state.dubFemaleOrder = normalizeDubVoiceOrder(state.dubFemaleOrder, 'female');
+                const fallbackAutoId = genderMode === 'female'
+                    ? state.dubFemaleOrder[0]
+                    : (genderMode === 'male' ? state.dubMaleOrder[0] : voiceMeta.id);
+                const liveAutoId = (isAutoVoice && tabStatus && tabStatus.dubAutoLiveVoice)
+                    ? normalizeDubVoiceId(tabStatus.dubAutoLiveVoice)
+                    : fallbackAutoId;
+                const shownVoiceMeta = isAutoVoice ? getDubVoiceMeta(liveAutoId) : voiceMeta;
                 if (volRow) volRow.hidden = !isDubOn;
+                if (speakerCard) speakerCard.classList.toggle('active', isAutoVoice);
+                if (autoToggle) {
+                    autoToggle.classList.toggle('active', isAutoVoice);
+                    autoToggle.setAttribute('aria-checked', String(isAutoVoice));
+                }
+                if (autoLabel) autoLabel.textContent = ui.dubAutoShortTitle || 'Çoklu seslendirmen';
+
+                const hideSubsToggle = document.getElementById('popDubHideSubsToggle');
+                const hideSubsLabel = document.getElementById('popDubHideSubsLabel');
+                const isHideSubsOn = Boolean(state.dubHideSubtitles);
+                if (hideSubsToggle) {
+                    hideSubsToggle.classList.toggle('active', isHideSubsOn);
+                    hideSubsToggle.setAttribute('aria-checked', String(isHideSubsOn));
+                }
+                if (hideSubsLabel) hideSubsLabel.textContent = ui.dubHideSubsTitle || 'Dublaj aktifken altyazı gizlensin';
+
+                const popModePairs = [
+                    [document.getElementById('popDubModeMale'), 'male', ui.dubModeMale || 'Sadece Erkek'],
+                    [document.getElementById('popDubModeFemale'), 'female', ui.dubModeFemale || 'Sadece Kadın'],
+                    [document.getElementById('popDubModeAuto'), 'auto', ui.dubModeAuto || 'Oto Cinsiyet']
+                ];
+                for (const [mBtn, mKey, mText] of popModePairs) {
+                    if (!mBtn) continue;
+                    const mActive = isAutoVoice && genderMode === mKey;
+                    mBtn.textContent = mText;
+                    mBtn.classList.toggle('active', mActive);
+                    mBtn.setAttribute('aria-pressed', String(mActive));
+                }
+
+                const voicesExpanded = Boolean(popVoicesDrawerOpen || popFavRankMode);
+                if (voicesCard) voicesCard.classList.toggle('open', voicesExpanded);
+                if (voicesToggle) voicesToggle.setAttribute('aria-expanded', String(voicesExpanded));
+                if (voicesTitle) voicesTitle.textContent = ui.dubVoicesToggle || 'Seslendirmenler';
+                if (voicesActive) voicesActive.textContent = shownVoiceMeta.name;
+                if (voicesDrawer) voicesDrawer.hidden = !voicesExpanded;
+
                 if (maleLabel) maleLabel.textContent = ui.dubVoiceMale || 'ERKEK';
                 if (femaleLabel) femaleLabel.textContent = ui.dubVoiceFemale || 'KADIN';
+
+                const favBtn = document.getElementById('popDubFavBtn');
+                const favBtnLabel = document.getElementById('popDubFavBtnLabel');
+                const favBanner = document.getElementById('popDubFavBanner');
+                const favActions = document.getElementById('popDubFavActions');
+                const favSaveBtn = document.getElementById('popDubFavSaveBtn');
+                const favCancelBtn = document.getElementById('popDubFavCancelBtn');
+                const maleRow = document.getElementById('popDubMaleRow');
+                const femaleRow = document.getElementById('popDubFemaleRow');
+                const maleStepTag = document.getElementById('popDubMaleStepTag');
+                const femaleStepTag = document.getElementById('popDubFemaleStepTag');
+
+                if (favBtnLabel) favBtnLabel.textContent = ui.dubFavBtn || 'Favori seslendirmenler';
+                if (favBtn) {
+                    favBtn.classList.toggle('active', popFavRankMode);
+                    favBtn.setAttribute('aria-pressed', String(popFavRankMode));
+                }
+                if (favSaveBtn) favSaveBtn.textContent = ui.dubFavSaveBtn || 'Sıralamayı kaydet';
+                if (favCancelBtn) favCancelBtn.textContent = ui.dubFavCancelBtn || 'İptal';
+                if (favActions) favActions.hidden = !popFavRankMode;
+
+                if (popFavRankMode) {
+                    const mLen = popFavDraftMale.length;
+                    const fLen = popFavDraftFemale.length;
+                    const mDone = mLen >= 5;
+                    const fDone = fLen >= 5;
+                    const allDone = mDone && fDone;
+                    let promptGender = null;
+                    let bannerText = '';
+                    let bannerClass = 'dub-fav-banner';
+
+                    if (allDone) {
+                        bannerText = ui.dubFavAllDone || 'Tüm sıralama hazır! Kaydedebilirsiniz';
+                        bannerClass += ' is-complete';
+                    } else if (mDone && !fDone) {
+                        promptGender = 'female';
+                        bannerText = ui.dubFavNextFemale || 'Erkekler tamam! Şimdi KADIN sesleri 1\'den 5\'e seçin';
+                        bannerClass += ' is-next-step';
+                    } else if (fDone && !mDone) {
+                        promptGender = 'male';
+                        bannerText = ui.dubFavNextMale || 'Kadınlar tamam! Şimdi ERKEK sesleri 1\'den 5\'e seçin';
+                        bannerClass += ' is-next-step';
+                    } else if (popFavFirstGender === 'female') {
+                        promptGender = 'female';
+                        bannerText = `${ui.dubFavStepFemale || 'Kadın sesleri 1\'den 5\'e sırayla tıklayın'} (${fLen}/5)`;
+                    } else {
+                        promptGender = 'male';
+                        bannerText = `${ui.dubFavStepMale || 'Erkek sesleri 1\'den 5\'e sırayla tıklayın'} (${mLen}/5)`;
+                    }
+
+                    if (favBanner) {
+                        favBanner.hidden = false;
+                        favBanner.className = bannerClass;
+                        favBanner.textContent = bannerText;
+                    }
+                    if (favSaveBtn) favSaveBtn.classList.toggle('is-ready', allDone);
+                    if (maleRow) {
+                        maleRow.classList.toggle('is-fav-prompt', promptGender === 'male');
+                        maleRow.classList.toggle('is-fav-done', mDone);
+                    }
+                    if (femaleRow) {
+                        femaleRow.classList.toggle('is-fav-prompt', promptGender === 'female');
+                        femaleRow.classList.toggle('is-fav-done', fDone);
+                    }
+                    if (maleStepTag) {
+                        maleStepTag.hidden = false;
+                        maleStepTag.className = 'dub-step-tag';
+                        if (mDone) {
+                            maleStepTag.textContent = `✓ ${ui.dubFavDoneTag || 'Tamamlandı'}`;
+                            maleStepTag.classList.add('is-done');
+                        } else if (promptGender === 'male' && fDone) {
+                            maleStepTag.textContent = ui.dubFavNowTag || 'Şimdi burayı seçin';
+                            maleStepTag.classList.add('is-prompt');
+                        } else {
+                            maleStepTag.textContent = `${mLen}/5`;
+                            if (promptGender === 'male') maleStepTag.classList.add('is-prompt');
+                        }
+                    }
+                    if (femaleStepTag) {
+                        femaleStepTag.hidden = false;
+                        femaleStepTag.className = 'dub-step-tag';
+                        if (fDone) {
+                            femaleStepTag.textContent = `✓ ${ui.dubFavDoneTag || 'Tamamlandı'}`;
+                            femaleStepTag.classList.add('is-done');
+                        } else if (promptGender === 'female' && mDone) {
+                            femaleStepTag.textContent = ui.dubFavNowTag || 'Şimdi burayı seçin';
+                            femaleStepTag.classList.add('is-prompt');
+                        } else {
+                            femaleStepTag.textContent = `${fLen}/5`;
+                            if (promptGender === 'female') femaleStepTag.classList.add('is-prompt');
+                        }
+                    }
+                } else {
+                    if (favBanner) favBanner.hidden = true;
+                    if (favSaveBtn) favSaveBtn.classList.remove('is-ready');
+                    if (maleRow) maleRow.classList.remove('is-fav-prompt', 'is-fav-done');
+                    if (femaleRow) femaleRow.classList.remove('is-fav-prompt', 'is-fav-done');
+                    if (maleStepTag) maleStepTag.hidden = true;
+                    if (femaleStepTag) femaleStepTag.hidden = true;
+                }
+
                 for (const voiceMetaEntry of Object.values(DUB_VOICES)) {
                     const btn = document.getElementById(`popDubVoice${voiceMetaEntry.id.toUpperCase()}`);
                     if (!btn) continue;
-                    const isVoiceActive = voiceMeta.id === voiceMetaEntry.id;
                     const gWord = voiceMetaEntry.gender === 'female' ? (ui.dubVoiceFemaleShort || 'Kadın') : (ui.dubVoiceMaleShort || 'Erkek');
-                    btn.textContent = voiceMetaEntry.name;
-                    btn.title = `${voiceMetaEntry.name} (${gWord})`;
-                    btn.classList.toggle('active', isVoiceActive);
-                    btn.setAttribute('aria-pressed', String(isVoiceActive));
+                    const orderList = voiceMetaEntry.gender === 'female' ? state.dubFemaleOrder : state.dubMaleOrder;
+                    const rankNum = orderList.indexOf(voiceMetaEntry.id) + 1;
+
+                    if (popFavRankMode) {
+                        const draftList = voiceMetaEntry.gender === 'female' ? popFavDraftFemale : popFavDraftMale;
+                        const pickIdx = draftList.indexOf(voiceMetaEntry.id);
+                        const isPicked = pickIdx >= 0;
+                        btn.classList.remove('active');
+                        btn.classList.toggle('is-flash-picked', isPicked);
+                        btn.setAttribute('aria-pressed', String(isPicked));
+                        btn.textContent = voiceMetaEntry.name;
+                        if (isPicked) {
+                            const badge = document.createElement('span');
+                            badge.className = 'flash-rank';
+                            badge.textContent = String(pickIdx + 1);
+                            btn.appendChild(badge);
+                            btn.title = `${voiceMetaEntry.name} (${gWord} · #${pickIdx + 1})`;
+                        } else {
+                            btn.title = `${voiceMetaEntry.name} (${gWord})`;
+                        }
+                    } else {
+                        const isVoiceActive = shownVoiceMeta.id === voiceMetaEntry.id;
+                        btn.classList.remove('is-flash-picked');
+                        btn.textContent = voiceMetaEntry.name;
+                        btn.title = `${voiceMetaEntry.name} (${gWord} · #${rankNum})`;
+                        btn.classList.toggle('active', isVoiceActive);
+                        btn.setAttribute('aria-pressed', String(isVoiceActive));
+                    }
                 }
-                if (volLabel) volLabel.textContent = ui.dubVolumeLabel;
+
+                if (volLabel) volLabel.textContent = ui.dubVolumeShort || ui.dubVolumeLabel;
                 if (volVal) volVal.textContent = `${curDubVol}%`;
                 if (volSlider && Number(volSlider.value) !== curDubVol) {
                     volSlider.value = String(curDubVol);
@@ -1055,6 +1252,76 @@
         });
     }
 
+    function applyPopupDubVoiceOrders(nextMale, nextFemale) {
+        const dubMaleOrder = normalizeDubVoiceOrder(nextMale, 'male');
+        const dubFemaleOrder = normalizeDubVoiceOrder(nextFemale, 'female');
+        state.dubMaleOrder = dubMaleOrder;
+        state.dubFemaleOrder = dubFemaleOrder;
+        savePatch({ dubMaleOrder, dubFemaleOrder });
+        if (activeTabId) {
+            compat.tabsSendMessage(activeTabId, {
+                type: 'SYNC_DUB_VOICE_ORDER',
+                dubMaleOrder,
+                dubFemaleOrder
+            });
+        }
+    }
+
+    function togglePopupFavRankMode() {
+        if (popFavRankMode) {
+            cancelPopupFavRankMode();
+            return;
+        }
+        popVoicesDrawerOpen = true;
+        popFavRankMode = true;
+        popFavFirstGender = null;
+        popFavDraftMale = [];
+        popFavDraftFemale = [];
+        render();
+    }
+
+    function cancelPopupFavRankMode() {
+        popFavRankMode = false;
+        popFavFirstGender = null;
+        popFavDraftMale = [];
+        popFavDraftFemale = [];
+        render();
+    }
+
+    function handlePopupFavVoicePick(voiceIdRaw) {
+        const voiceId = normalizeDubVoiceId(voiceIdRaw);
+        const meta = getDubVoiceMeta(voiceId);
+        const gender = meta.gender === 'female' ? 'female' : 'male';
+        const draft = gender === 'female' ? popFavDraftFemale : popFavDraftMale;
+        const existingIdx = draft.indexOf(voiceId);
+        if (existingIdx >= 0) {
+            draft.splice(existingIdx, 1);
+            if (popFavDraftMale.length === 0 && popFavDraftFemale.length === 0) {
+                popFavFirstGender = null;
+            }
+        } else if (draft.length < 5) {
+            if (!popFavFirstGender) popFavFirstGender = gender;
+            draft.push(voiceId);
+        }
+        render();
+    }
+
+    function commitPopupFavRankMode() {
+        const curMale = normalizeDubVoiceOrder(state.dubMaleOrder, 'male');
+        const curFemale = normalizeDubVoiceOrder(state.dubFemaleOrder, 'female');
+        const nextMale = popFavDraftMale.length > 0
+            ? normalizeDubVoiceOrder(popFavDraftMale.concat(curMale.filter((id) => !popFavDraftMale.includes(id))), 'male')
+            : curMale;
+        const nextFemale = popFavDraftFemale.length > 0
+            ? normalizeDubVoiceOrder(popFavDraftFemale.concat(curFemale.filter((id) => !popFavDraftFemale.includes(id))), 'female')
+            : curFemale;
+        popFavRankMode = false;
+        popFavFirstGender = null;
+        popFavDraftMale = [];
+        popFavDraftFemale = [];
+        applyPopupDubVoiceOrders(nextMale, nextFemale);
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         for (const tabBtn of document.querySelectorAll('.studio-tab')) {
             tabBtn.addEventListener('click', () => {
@@ -1063,7 +1330,13 @@
                     colorDrawerTarget = null;
                 }
                 activeTab = nextTab;
-                if (activeTab !== 'general') langDrawerOpen = false;
+                if (activeTab !== 'general') {
+                    langDrawerOpen = false;
+                    popFavRankMode = false;
+                    popFavFirstGender = null;
+                    popFavDraftMale = [];
+                    popFavDraftFemale = [];
+                }
                 render();
             });
         }
@@ -1280,24 +1553,105 @@
 
         function applyPopupDubVoiceId(nextVoiceRaw) {
             const nextVoice = normalizeDubVoiceId(nextVoiceRaw);
-            if (normalizeDubVoiceId(state.dubVoice) === nextVoice) return;
+            if (!state.dubAutoVoice && normalizeDubVoiceId(state.dubVoice) === nextVoice) return;
             state.dubVoice = nextVoice;
-            savePatch({ dubVoice: nextVoice });
+            state.dubAutoVoice = false;
+            savePatch({ dubVoice: nextVoice, dubAutoVoice: false });
             if (dubReadyEp) {
                 dubLiveStatus = formatDubReadyLabel(dubReadyEp, nextVoice, getBrowserUiStrings());
             }
             if (activeTabId) {
-                compat.tabsSendMessage(activeTabId, { type: 'SYNC_DUB_VOICE', dubVoice: nextVoice });
+                compat.tabsSendMessage(activeTabId, { type: 'SYNC_DUB_VOICE', dubVoice: nextVoice, dubAutoVoice: false });
             } else {
                 compat.runtimeSendMessage({ type: 'DUB_SET_VOICE', voice: nextVoice });
             }
             render();
         }
 
+        function applyPopupDubGenderMode(modeRaw) {
+            const nextMode = normalizeDubGenderMode(modeRaw);
+            state.dubGenderMode = nextMode;
+            state.dubAutoVoice = true;
+            savePatch({ dubAutoVoice: true, dubGenderMode: nextMode });
+            if (activeTabId) {
+                compat.tabsSendMessage(activeTabId, { type: 'SYNC_DUB_GENDER_MODE', dubGenderMode: nextMode });
+            }
+            render();
+        }
+
+        const popDubAutoToggle = document.getElementById('popDubAutoToggle');
+        if (popDubAutoToggle) {
+            popDubAutoToggle.addEventListener('click', () => {
+                const nextAuto = !state.dubAutoVoice;
+                state.dubAutoVoice = nextAuto;
+                savePatch({ dubAutoVoice: nextAuto });
+                if (activeTabId) {
+                    compat.tabsSendMessage(activeTabId, { type: 'SYNC_DUB_AUTO', dubAutoVoice: nextAuto });
+                }
+                render();
+            });
+        }
+
+        for (const modeId of [['popDubModeMale', 'male'], ['popDubModeFemale', 'female'], ['popDubModeAuto', 'auto']]) {
+            const mBtn = document.getElementById(modeId[0]);
+            if (mBtn) {
+                mBtn.addEventListener('click', () => applyPopupDubGenderMode(modeId[1]));
+            }
+        }
+
+        const popDubHideSubsToggle = document.getElementById('popDubHideSubsToggle');
+        if (popDubHideSubsToggle) {
+            popDubHideSubsToggle.addEventListener('click', () => {
+                savePatch({ dubHideSubtitles: !state.dubHideSubtitles });
+            });
+        }
+
+        const popDubVoicesToggle = document.getElementById('popDubVoicesToggle');
+        if (popDubVoicesToggle) {
+            popDubVoicesToggle.addEventListener('click', () => {
+                popVoicesDrawerOpen = !popVoicesDrawerOpen;
+                if (!popVoicesDrawerOpen && popFavRankMode) {
+                    popFavRankMode = false;
+                    popFavFirstGender = null;
+                    popFavDraftMale = [];
+                    popFavDraftFemale = [];
+                }
+                render();
+            });
+        }
+
+        const popDubFavBtn = document.getElementById('popDubFavBtn');
+        if (popDubFavBtn) {
+            popDubFavBtn.addEventListener('click', () => togglePopupFavRankMode());
+        }
+        const popDubFavSaveBtn = document.getElementById('popDubFavSaveBtn');
+        if (popDubFavSaveBtn) {
+            popDubFavSaveBtn.addEventListener('click', () => commitPopupFavRankMode());
+        }
+        const popDubFavResetBtn = document.getElementById('popDubFavResetBtn');
+        if (popDubFavResetBtn) {
+            popDubFavResetBtn.addEventListener('click', () => {
+                popFavDraftMale = [];
+                popFavDraftFemale = [];
+                popFavFirstGender = null;
+                render();
+            });
+        }
+        const popDubFavCancelBtn = document.getElementById('popDubFavCancelBtn');
+        if (popDubFavCancelBtn) {
+            popDubFavCancelBtn.addEventListener('click', () => cancelPopupFavRankMode());
+        }
+
         for (const voiceId of Object.keys(DUB_VOICES)) {
             const vBtn = document.getElementById(`popDubVoice${voiceId.toUpperCase()}`);
             if (vBtn) {
-                vBtn.addEventListener('click', () => applyPopupDubVoiceId(voiceId));
+                vBtn.addEventListener('click', () => {
+                    if (popFavRankMode) {
+                        handlePopupFavVoicePick(voiceId);
+                    } else {
+                        applyPopupDubVoiceId(voiceId);
+                    }
+                });
             }
         }
 
@@ -1580,6 +1934,11 @@
             state.stripSoundTags = state.stripSoundTags !== false;
             state.voiceDubEnabled = Boolean(state.voiceDubEnabled);
             state.dubVoice = normalizeDubVoiceId(state.dubVoice);
+            state.dubAutoVoice = Boolean(state.dubAutoVoice);
+            state.dubGenderMode = normalizeDubGenderMode(state.dubGenderMode);
+            state.dubHideSubtitles = Boolean(state.dubHideSubtitles);
+            state.dubMaleOrder = normalizeDubVoiceOrder(state.dubMaleOrder, 'male');
+            state.dubFemaleOrder = normalizeDubVoiceOrder(state.dubFemaleOrder, 'female');
             state.dubVolume = Math.min(200, Math.max(50, Math.round(Number(state.dubVolume) || 100)));
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');
@@ -1621,6 +1980,26 @@
                 if (dubReadyEp) {
                     dubLiveStatus = formatDubReadyLabel(dubReadyEp, state.dubVoice, getBrowserUiStrings());
                 }
+                shouldRender = true;
+            }
+            if (changes.dubAutoVoice && changes.dubAutoVoice.newValue !== undefined) {
+                state.dubAutoVoice = Boolean(changes.dubAutoVoice.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubGenderMode && changes.dubGenderMode.newValue !== undefined) {
+                state.dubGenderMode = normalizeDubGenderMode(changes.dubGenderMode.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubHideSubtitles && changes.dubHideSubtitles.newValue !== undefined) {
+                state.dubHideSubtitles = Boolean(changes.dubHideSubtitles.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubMaleOrder && changes.dubMaleOrder.newValue !== undefined) {
+                state.dubMaleOrder = normalizeDubVoiceOrder(changes.dubMaleOrder.newValue, 'male');
+                shouldRender = true;
+            }
+            if (changes.dubFemaleOrder && changes.dubFemaleOrder.newValue !== undefined) {
+                state.dubFemaleOrder = normalizeDubVoiceOrder(changes.dubFemaleOrder.newValue, 'female');
                 shouldRender = true;
             }
             if (changes.dubVolume && changes.dubVolume.newValue !== undefined) {

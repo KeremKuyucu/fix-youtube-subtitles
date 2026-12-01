@@ -46,7 +46,8 @@
     const BASE_DURATION_FACTOR = 1 / 1.1;
     const MIN_DURATION_FACTOR = 0.78;
     const MIN_SHORT_DURATION_FACTOR = 0.86;
-    const MAX_WSOLA_SPEED = 1.38;
+    const MAX_WSOLA_SPEED = 1.95;
+    const SINGLE_PASS_WSOLA_MAX = 1.38;
     const MAX_CHUNK_CHARS = 220;
 
     function turkishIntBelowThousand(rem) {
@@ -453,14 +454,122 @@
     }
 
     /**
-     * Pure-JS Waveform Similarity Overlap-Add (WSOLA) time-scale compression.
-     * Speeds up already-trimmed speech cleanly up to 1.38x with zero pitch shift.
+     * Trims excessive mid-utterance pauses/silences from already-trimmed PCM down to ~42ms
+     * using raised-cosine crossfades inside low-energy gaps, shrinking fast dialogue naturally
+     * without speeding up articulation.
      */
-    function timeScalePcmWsola(pcm, sampleRate, speed) {
-        if (!pcm || pcm.length === 0 || !Number.isFinite(speed) || speed <= 1.03) {
+    function compactInternalPauses(pcm, sampleRate, targetDurationSec) {
+        if (!pcm || pcm.length === 0 || !Number.isFinite(sampleRate) || sampleRate <= 0) return pcm;
+        if (!Number.isFinite(targetDurationSec) || targetDurationSec <= 0) return pcm;
+
+        const excessSec = (pcm.length / sampleRate) - targetDurationSec;
+        if (excessSec <= 0.015) return pcm;
+
+        const frameSamples = Math.max(1, Math.round(sampleRate * 0.005));
+        const marginSamples = Math.round(sampleRate * 0.035);
+        const minRunFrames = 15; // >= 75ms pause to avoid cutting natural stop-consonant closures
+        const minKeepSamples = Math.round(sampleRate * 0.042);
+        const xfadeSamples = Math.round(sampleRate * 0.006);
+
+        if (pcm.length <= marginSamples * 2 + frameSamples * minRunFrames) return pcm;
+
+        const regions = [];
+        let runStartFrame = -1;
+        let runFrames = 0;
+
+        for (let pos = marginSamples; pos + frameSamples <= pcm.length - marginSamples; pos += frameSamples) {
+            let sumSq = 0;
+            let peak = 0;
+            for (let k = 0; k < frameSamples; k += 1) {
+                const a = Math.abs(pcm[pos + k]);
+                if (a > peak) peak = a;
+                sumSq += a * a;
+            }
+            const rms = Math.sqrt(sumSq / frameSamples);
+            if (rms < 0.0072 && peak < 0.019) {
+                if (runStartFrame < 0) runStartFrame = pos;
+                runFrames += 1;
+            } else {
+                if (runFrames >= minRunFrames) {
+                    const runEnd = pos;
+                    const runLen = runEnd - runStartFrame;
+                    const maxCut = runLen - minKeepSamples;
+                    if (maxCut >= xfadeSamples * 2 && minKeepSamples >= xfadeSamples) {
+                        regions.push({ start: runStartFrame, end: runEnd, len: runLen, maxCut });
+                    }
+                }
+                runStartFrame = -1;
+                runFrames = 0;
+            }
+        }
+        if (runFrames >= minRunFrames && runStartFrame >= 0) {
+            const runEnd = runStartFrame + runFrames * frameSamples;
+            const runLen = runEnd - runStartFrame;
+            const maxCut = runLen - minKeepSamples;
+            if (maxCut >= xfadeSamples * 2 && minKeepSamples >= xfadeSamples) {
+                regions.push({ start: runStartFrame, end: runEnd, len: runLen, maxCut });
+            }
+        }
+
+        if (regions.length === 0) return pcm;
+
+        const totalCuttable = regions.reduce((s, r) => s + r.maxCut, 0);
+        if (totalCuttable < xfadeSamples * 2) return pcm;
+
+        const excessSamples = Math.round(excessSec * sampleRate);
+        const ratio = Math.min(1, excessSamples / totalCuttable);
+
+        let actualRemoved = 0;
+        const plan = [];
+        for (const r of regions) {
+            const cut = Math.round(r.maxCut * ratio);
+            if (cut < xfadeSamples * 2) continue;
+            const keepTotal = Math.max(minKeepSamples, r.len - cut);
+            if (keepTotal + xfadeSamples > r.len) continue;
+            const cutActual = r.len - keepTotal;
+            plan.push({ start: r.start, end: r.end, keepTotal });
+            actualRemoved += cutActual;
+        }
+
+        if (plan.length === 0 || actualRemoved <= 0) return pcm;
+
+        const out = new Float32Array(pcm.length - actualRemoved);
+        let srcCursor = 0;
+        let dstCursor = 0;
+
+        for (const seg of plan) {
+            const halfLeft = Math.floor((seg.keepTotal + xfadeSamples) / 2);
+            const halfRight = seg.keepTotal + xfadeSamples - halfLeft;
+            const preEnd = seg.start + halfLeft - xfadeSamples;
+
+            if (preEnd > srcCursor) {
+                const copyLen = preEnd - srcCursor;
+                out.set(pcm.subarray(srcCursor, preEnd), dstCursor);
+                dstCursor += copyLen;
+            }
+
+            const fadeLeftStart = seg.start + halfLeft - xfadeSamples;
+            const fadeRightStart = seg.end - halfRight;
+            for (let k = 0; k < xfadeSamples; k += 1) {
+                const w = 0.5 * (1 - Math.cos((Math.PI * k) / xfadeSamples));
+                out[dstCursor + k] = pcm[fadeLeftStart + k] * (1 - w) + pcm[fadeRightStart + k] * w;
+            }
+            dstCursor += xfadeSamples;
+            srcCursor = fadeRightStart + xfadeSamples;
+        }
+
+        if (srcCursor < pcm.length) {
+            out.set(pcm.subarray(srcCursor), dstCursor);
+            dstCursor += pcm.length - srcCursor;
+        }
+
+        return dstCursor === out.length ? out : out.slice(0, dstCursor);
+    }
+
+    function runWsolaPass(pcm, sampleRate, passSpeed) {
+        if (!pcm || pcm.length === 0 || !Number.isFinite(passSpeed) || passSpeed <= 1.015) {
             return pcm;
         }
-        const safeSpeed = Math.min(MAX_WSOLA_SPEED, speed);
         const winLen = Math.round(sampleRate * 0.032);
         const ovLen = Math.round(sampleRate * 0.010);
         const synHop = winLen - ovLen;
@@ -468,7 +577,7 @@
 
         if (pcm.length <= winLen * 2) return pcm;
 
-        const outLen = Math.max(winLen, Math.round(pcm.length / safeSpeed));
+        const outLen = Math.max(winLen, Math.round(pcm.length / passSpeed));
         const out = new Float32Array(outLen + winLen);
 
         const fadeIn = new Float32Array(ovLen);
@@ -481,7 +590,7 @@
 
         out.set(pcm.subarray(0, winLen), 0);
         let outPos = synHop;
-        let inPosFloat = synHop * safeSpeed;
+        let inPosFloat = synHop * passSpeed;
 
         while (outPos + winLen < out.length && Math.round(inPosFloat) + winLen < pcm.length) {
             const nominal = Math.round(inPosFloat);
@@ -512,7 +621,7 @@
             out.set(pcm.subarray(bestOffset + ovLen, bestOffset + winLen), outPos + ovLen);
 
             outPos += synHop;
-            inPosFloat += synHop * safeSpeed;
+            inPosFloat += synHop * passSpeed;
         }
 
         const actualLen = Math.min(out.length, outPos + ovLen);
@@ -524,11 +633,30 @@
         return result;
     }
 
+    /**
+     * Pure-JS Waveform Similarity Overlap-Add (WSOLA) time-scale compression.
+     * Uses single-pass WSOLA up to 1.38x and two-stage cascaded WSOLA up to 1.95x
+     * so pitch stays natural and no analysis frames are skipped.
+     */
+    function timeScalePcmWsola(pcm, sampleRate, speed) {
+        if (!pcm || pcm.length === 0 || !Number.isFinite(speed) || speed <= 1.015) {
+            return pcm;
+        }
+        const safeSpeed = Math.min(MAX_WSOLA_SPEED, speed);
+        if (safeSpeed <= SINGLE_PASS_WSOLA_MAX) {
+            return runWsolaPass(pcm, sampleRate, safeSpeed);
+        }
+        const passSpeed = Math.sqrt(safeSpeed);
+        const mid = runWsolaPass(pcm, sampleRate, passSpeed);
+        return runWsolaPass(mid, sampleRate, passSpeed);
+    }
+
     const api = {
         BASE_DURATION_FACTOR,
         MIN_DURATION_FACTOR,
         MIN_SHORT_DURATION_FACTOR,
         MAX_WSOLA_SPEED,
+        SINGLE_PASS_WSOLA_MAX,
         turkishIntToWords,
         turkishOrdinalToWords,
         expandTurkishNumbers,
@@ -539,6 +667,7 @@
         computeSupertonicDurationFactor,
         sampleSupertonicLatent,
         trimAndFadePcm,
+        compactInternalPauses,
         timeScalePcmWsola
     };
 

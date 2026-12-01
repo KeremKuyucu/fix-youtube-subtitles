@@ -32,12 +32,18 @@ const RUNTIME_FILES = [
 ];
 
 const CHROME_EXPERIMENTAL_TTS_FILES = [
+    'src/mse-audio-tap.js',
+    'src/speaker-detector.js',
+    'src/speaker-worker.js',
     'tts-offscreen.html',
     'src/ort.webgpu.min.js',
     'src/supertonic-frontend.js',
     'src/tts-offscreen.js',
     'tts/ort-wasm-simd-threaded.asyncify.mjs',
     'tts/ort-wasm-simd-threaded.asyncify.wasm',
+    'tts/speaker/wespeaker_resnet34_lm_int8.onnx',
+    'tts/speaker/pyannote_seg_fp32.onnx',
+    'tts/speaker/gender_ecapa_q8.onnx',
     'tts/supertonic3/tts.json',
     'tts/supertonic3/unicode_indexer.json',
     'tts/supertonic3/M1.json',
@@ -182,6 +188,16 @@ function sanitizePlainChromeManifest(rawManifestBuffer) {
     const parsed = JSON.parse(rawManifestBuffer.toString('utf8'));
     if (Array.isArray(parsed.permissions)) {
         parsed.permissions = parsed.permissions.filter((p) => p !== 'offscreen' && p !== 'tts');
+    }
+    if (Array.isArray(parsed.content_scripts)) {
+        parsed.content_scripts = parsed.content_scripts
+            .map((cs) => ({
+                ...cs,
+                js: Array.isArray(cs.js)
+                    ? cs.js.filter((f) => f !== 'src/speaker-detector.js' && f !== 'src/mse-audio-tap.js')
+                    : cs.js
+            }))
+            .filter((cs) => cs.world !== 'MAIN' && (!Array.isArray(cs.js) || cs.js.length > 0));
     }
     return Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
 }

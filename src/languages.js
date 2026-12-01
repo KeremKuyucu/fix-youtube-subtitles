@@ -361,6 +361,42 @@
             dubVoiceMaleShort: 'Erkek',
             dubVoiceFemaleTitle: 'Sarah (Kadın)',
             dubVoiceMaleTitle: 'Alex (Erkek)',
+            dubAutoVoiceTitle: 'Çoklu seslendirmen',
+            dubAutoVoiceShort: 'Oto',
+            dubAutoVoiceIdle: 'KAPALI',
+            dubAutoVoicePrefix: 'Ses analizinden',
+            dubBtnLabel: 'Dublaj',
+            dubCardTitle: 'Dublaj',
+            dubMasterTitle: 'Sesli Dublaj',
+            dubAutoShortTitle: 'Çoklu seslendirmen',
+            dubVoicesToggle: 'Seslendirmenler',
+            dubHideSubsTitle: 'Dublaj aktifken altyazı gizlensin',
+            dubVolumeShort: 'Ses seviyesi',
+            dubStatusOff: 'Kapalı',
+            dubStatusReady: 'Hazır',
+            dubModeLabel: 'Seslendirme modu',
+            dubModeMale: 'Sadece Erkek',
+            dubModeFemale: 'Sadece Kadın',
+            dubModeAuto: 'Oto Cinsiyet',
+            dubModeMaleShort: 'Erkek',
+            dubModeFemaleShort: 'Kadın',
+            dubModeAutoShort: 'Oto',
+            dubFavBtn: 'Favori seslendirmenler',
+            dubFavStepMale: 'Erkek sesleri 1\'den 5\'e sırayla tıklayın',
+            dubFavStepFemale: 'Kadın sesleri 1\'den 5\'e sırayla tıklayın',
+            dubFavNextFemale: 'Erkekler tamam! Şimdi KADIN sesleri 1\'den 5\'e seçin',
+            dubFavNextMale: 'Kadınlar tamam! Şimdi ERKEK sesleri 1\'den 5\'e seçin',
+            dubFavAllDone: 'Tüm sıralama hazır! Kaydedebilirsiniz',
+            dubFavDoneTag: 'Tamamlandı',
+            dubFavNowTag: 'Şimdi burayı seçin',
+            dubFavSaveBtn: 'Sıralamayı kaydet',
+            dubFavCancelBtn: 'İptal',
+            dubPriorityToggle: 'Favori sırası (Top 5)',
+            dubPriorityHint: 'Otomatik seste konuşmacılar bu sırayla atanır (1 → 5)',
+            dubPriorityReset: 'Sıfırla',
+            dubPriorityMoveUp: 'Yukarı taşı',
+            dubPriorityMoveDown: 'Aşağı taşı',
+            dubPrioritySaved: 'Favori ses sırası kaydedildi',
             textColorTitle: 'Altyazı rengi',
             bgColorTitle: 'Arka plan rengi',
             borderColorTitle: 'Sınır çizgisi',
@@ -476,6 +512,42 @@
             dubVoiceMaleShort: 'Male',
             dubVoiceFemaleTitle: 'Sarah (Female)',
             dubVoiceMaleTitle: 'Alex (Male)',
+            dubAutoVoiceTitle: 'Multi-narrator',
+            dubAutoVoiceShort: 'Auto',
+            dubAutoVoiceIdle: 'OFF',
+            dubAutoVoicePrefix: 'From video audio',
+            dubBtnLabel: 'Dub',
+            dubCardTitle: 'Dubbing',
+            dubMasterTitle: 'Voice Dubbing',
+            dubAutoShortTitle: 'Multi-narrator',
+            dubVoicesToggle: 'Narrators',
+            dubHideSubsTitle: 'Hide subtitles while dubbing',
+            dubVolumeShort: 'Volume',
+            dubStatusOff: 'Off',
+            dubStatusReady: 'Ready',
+            dubModeLabel: 'Speaker mode',
+            dubModeMale: 'Male Only',
+            dubModeFemale: 'Female Only',
+            dubModeAuto: 'Auto Gender',
+            dubModeMaleShort: 'Male',
+            dubModeFemaleShort: 'Female',
+            dubModeAutoShort: 'Auto',
+            dubFavBtn: 'Favorite narrators',
+            dubFavStepMale: 'Click Male voices in order from 1 to 5',
+            dubFavStepFemale: 'Click Female voices in order from 1 to 5',
+            dubFavNextFemale: 'Male done! Now pick FEMALE voices 1 to 5',
+            dubFavNextMale: 'Female done! Now pick MALE voices 1 to 5',
+            dubFavAllDone: 'All set! Click Save order below',
+            dubFavDoneTag: 'Done',
+            dubFavNowTag: 'Select here next',
+            dubFavSaveBtn: 'Save order',
+            dubFavCancelBtn: 'Cancel',
+            dubPriorityToggle: 'Favorite order (Top 5)',
+            dubPriorityHint: 'Auto speaker assigns voices in this order (1 → 5)',
+            dubPriorityReset: 'Reset',
+            dubPriorityMoveUp: 'Move up',
+            dubPriorityMoveDown: 'Move down',
+            dubPrioritySaved: 'Favorite voice order saved',
             textColorTitle: 'Text color',
             bgColorTitle: 'Background',
             borderColorTitle: 'Border glow',
@@ -1592,6 +1664,42 @@
         f5: { id: 'f5', gender: 'female', name: 'Emily' }
     };
 
+    const DEFAULT_MALE_VOICE_ORDER = ['m1', 'm2', 'm3', 'm4', 'm5'];
+    const DEFAULT_FEMALE_VOICE_ORDER = ['f1', 'f2', 'f3', 'f4', 'f5'];
+
+    /**
+     * Normalizes dubbing speaker gender mode into 'male' (male-only multi-speaker),
+     * 'female' (female-only multi-speaker), or 'auto' (automatic gender + multi-speaker).
+     */
+    function normalizeDubGenderMode(rawMode) {
+        const m = String(rawMode || '').trim().toLowerCase();
+        if (m === 'male' || m === 'female' || m === 'auto') return m;
+        return 'auto';
+    }
+
+    /**
+     * Normalizes a user-configured Top-5 priority list for a gender ('male' | 'female')
+     * into a deduplicated 5-item array containing all 5 preset IDs for that gender.
+     */
+    function normalizeDubVoiceOrder(rawOrder, gender) {
+        const defaults = gender === 'female' ? DEFAULT_FEMALE_VOICE_ORDER : DEFAULT_MALE_VOICE_ORDER;
+        const out = [];
+        const seen = new Set();
+        if (Array.isArray(rawOrder)) {
+            for (let i = 0; i < rawOrder.length; i++) {
+                const id = String(rawOrder[i] || '').trim().toLowerCase();
+                if (defaults.includes(id) && !seen.has(id)) {
+                    seen.add(id);
+                    out.push(id);
+                }
+            }
+        }
+        for (let i = 0; i < defaults.length; i++) {
+            if (!seen.has(defaults[i])) out.push(defaults[i]);
+        }
+        return out;
+    }
+
     /**
      * Normalizes stored or requested voice presets into canonical 'm1'..'m5' / 'f1'..'f5' IDs,
      * preserving backward compatibility with legacy 'male'/'female' values.
@@ -1622,6 +1730,10 @@
     const api = {
         POPULAR_LANGUAGES,
         DUB_VOICES,
+        DEFAULT_MALE_VOICE_ORDER,
+        DEFAULT_FEMALE_VOICE_ORDER,
+        normalizeDubGenderMode,
+        normalizeDubVoiceOrder,
         normalizeDubVoiceId,
         getDubVoiceMeta,
         formatDubReadyLabel,

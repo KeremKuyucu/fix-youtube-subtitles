@@ -9,12 +9,15 @@
         computeSupertonicDurationFactor,
         sampleSupertonicLatent,
         trimAndFadePcm,
+        compactInternalPauses,
         timeScalePcmWsola
     } = globalThis.FixYtSubSupertonicFrontend;
 
     const MAX_PCM_CACHE = 48;
-    const MAX_PREFETCH_QUEUE = 2;
-    const MAX_NO_CHOP_SPILLOVER_SEC = 0.95;
+    const MAX_RAW_CACHE_ENTRIES = 16;
+    const MAX_PREFETCH_QUEUE = 4;
+    const MAX_QUEUED_CLIPS = 2;
+    const MAX_NO_CHOP_SPILLOVER_SEC = 0.65;
     const WEBGPU_STEPS = 7;
     const WASM_STEPS = 3;
     const VOICE_STYLE_PATHS = {
@@ -40,14 +43,17 @@
 
     // Single-threaded WASM fallback inside MV3 offscreen document for CSP compliance
     try {
-        if (ortRuntime && ortRuntime.env && ortRuntime.env.wasm) {
-            ortRuntime.env.wasm.proxy = false;
-            ortRuntime.env.wasm.wasmPaths = chrome.runtime.getURL('tts/');
-            Object.defineProperty(ortRuntime.env.wasm, 'numThreads', {
-                get: () => 1,
-                set: () => { },
-                configurable: true
-            });
+        if (ortRuntime && ortRuntime.env) {
+            ortRuntime.env.logLevel = 'error';
+            if (ortRuntime.env.wasm) {
+                ortRuntime.env.wasm.proxy = false;
+                ortRuntime.env.wasm.wasmPaths = chrome.runtime.getURL('tts/');
+                Object.defineProperty(ortRuntime.env.wasm, 'numThreads', {
+                    get: () => 1,
+                    set: () => { },
+                    configurable: true
+                });
+            }
         }
     } catch (e) { }
 
@@ -61,10 +67,11 @@
     let currentDubGain = 1.0;
 
     let playbackEpoch = 0;
+    let stopEpoch = 0;
     let isVideoPaused = false;
     let pausedClip = null;
     let pendingPausedClip = null;
-    let queuedNextClip = null;
+    const queuedNextClips = [];
 
     function clampDubGain(val) {
         const num = Number(val);
@@ -76,6 +83,35 @@
         if (!activeSource || !activePlayMeta || !audioCtx || isVideoPaused) return 0;
         const elapsed = Math.max(0, audioCtx.currentTime - activeStartedCtxTime);
         return Math.max(0, activePlayMeta.durationSec - (activeStartOffsetSec + elapsed));
+    }
+
+    function getTotalRemainingPlaybackSec() {
+        let total = getRemainingPlaybackSec();
+        if (isVideoPaused) return total;
+        for (let i = 0; i < queuedNextClips.length; i += 1) {
+            const q = queuedNextClips[i];
+            if (q && q.meta && q.meta.stopEpoch === stopEpoch && q.entry) {
+                total += Math.max(0, Number(q.entry.durationSec) || 0);
+            }
+        }
+        return total;
+    }
+
+    function getActivePlaybackVoice() {
+        if (activeSource && activePlayMeta && activePlayMeta.voice) {
+            return activePlayMeta.voice;
+        }
+        for (let i = queuedNextClips.length - 1; i >= 0; i -= 1) {
+            const q = queuedNextClips[i];
+            if (q && q.meta && q.meta.stopEpoch === stopEpoch && q.meta.voice) {
+                return q.meta.voice;
+            }
+        }
+        return '';
+    }
+
+    function clearQueuedClips() {
+        queuedNextClips.length = 0;
     }
 
     function safeDispose(tensor) {
@@ -135,7 +171,10 @@
     }
 
     function stopActiveAudio(bumpEpoch) {
-        if (bumpEpoch) playbackEpoch += 1;
+        if (bumpEpoch) {
+            playbackEpoch += 1;
+            stopEpoch += 1;
+        }
         const src = activeSource;
         const gain = activeGain;
         activeSource = null;
@@ -151,8 +190,8 @@
                     const now = audioCtx.currentTime;
                     gain.gain.cancelScheduledValues(now);
                     gain.gain.setValueAtTime(gain.gain.value, now);
-                    gain.gain.linearRampToValueAtTime(0, now + 0.008);
-                    src.stop(now + 0.01);
+                    gain.gain.linearRampToValueAtTime(0, now + 0.018);
+                    src.stop(now + 0.02);
                     return;
                 } catch (e) { }
             }
@@ -160,10 +199,14 @@
         }
     }
 
-    function playClipFromEntry(entry, offsetSec, _targetDurationSec, meta) {
+    function playClipFromEntry(entry, offsetSec, _targetDurationSec, meta, fromQueue = false) {
         stopActiveAudio(false);
-        const myEpoch = meta.epoch;
-        if (myEpoch !== playbackEpoch || isVideoPaused || !entry || !entry.pcm) return false;
+        if (isVideoPaused || !entry || !entry.pcm) return false;
+        if (fromQueue) {
+            if (meta.stopEpoch !== stopEpoch) return false;
+        } else if (meta.epoch !== playbackEpoch || meta.stopEpoch !== stopEpoch) {
+            return false;
+        }
 
         const ctx = ensureAudioContext();
         // Create AudioBuffer transiently at playback time so cached LRU entries only keep compact Float32Array PCM
@@ -204,10 +247,12 @@
             activeStartedCtxTime = 0;
             activeStartOffsetSec = 0;
 
-            if (queuedNextClip && !isVideoPaused && queuedNextClip.meta.epoch === playbackEpoch) {
-                const nextClip = queuedNextClip;
-                queuedNextClip = null;
-                const started = playClipFromEntry(nextClip.entry, 0, nextClip.targetDurationSec, nextClip.meta);
+            while (queuedNextClips.length > 0 && !isVideoPaused) {
+                const nextClip = queuedNextClips.shift();
+                if (!nextClip || !nextClip.meta || nextClip.meta.stopEpoch !== stopEpoch) {
+                    continue;
+                }
+                const started = playClipFromEntry(nextClip.entry, 0, nextClip.targetDurationSec, nextClip.meta, true);
                 if (started) return;
             }
 
@@ -231,6 +276,23 @@
         }
     }
 
+    function fitPcmToTarget(sourcePcm, sampleRate, targetDurationSec) {
+        if (!sourcePcm || sourcePcm.length === 0 || !Number.isFinite(targetDurationSec) || targetDurationSec <= 0) {
+            return sourcePcm;
+        }
+        const curDur = sourcePcm.length / sampleRate;
+        if (curDur <= targetDurationSec + 0.015) {
+            return sourcePcm;
+        }
+        const fitTarget = Math.max(0.32, targetDurationSec - 0.02);
+        let fitted = compactInternalPauses(sourcePcm, sampleRate, fitTarget);
+        const afterPauseDur = fitted.length / sampleRate;
+        if (afterPauseDur > fitTarget + 0.01) {
+            fitted = timeScalePcmWsola(fitted, sampleRate, afterPauseDur / fitTarget);
+        }
+        return fitted;
+    }
+
     class SupertonicDubRunner {
         constructor() {
             this.initPromise = null;
@@ -252,6 +314,394 @@
             this.pendingPrefetchQueue = [];
             this.isWorkerRunning = false;
             this.prefetchTimer = null;
+            this.voiceResetEpoch = 0;
+            this.speakerWorker = null;
+            this.speakerWorkerReqId = 0;
+            this.speakerWorkerPending = new Map();
+            this.speakerOrt = null;
+            this.speakerInitPromise = null;
+            this.segOrt = null;
+            this.segInitPromise = null;
+            this.genderOrt = null;
+            this.genderInitPromise = null;
+            this.speakerRunMutex = Promise.resolve();
+        }
+
+        ensureSpeakerWorker() {
+            if (typeof Worker === 'undefined' || !chrome || !chrome.runtime || typeof chrome.runtime.getURL !== 'function') {
+                return null;
+            }
+            if (this.speakerWorker) return this.speakerWorker;
+            try {
+                const w = new Worker(chrome.runtime.getURL('src/speaker-worker.js'));
+                w.onmessage = (ev) => {
+                    const data = ev && ev.data;
+                    if (!data || !data.id) return;
+                    const entry = this.speakerWorkerPending.get(data.id);
+                    if (!entry) return;
+                    this.speakerWorkerPending.delete(data.id);
+                    if (data.ok) entry.resolve(data.results || []);
+                    else entry.reject(new Error(data.error || 'Speaker worker error'));
+                };
+                w.onerror = () => {
+                    this.terminateSpeakerWorker();
+                };
+                this.speakerWorker = w;
+                return w;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        postSpeakerWorker(payload) {
+            const w = this.ensureSpeakerWorker();
+            if (!w) return null;
+            return new Promise((resolve, reject) => {
+                const id = ++this.speakerWorkerReqId;
+                this.speakerWorkerPending.set(id, { resolve, reject });
+                try {
+                    w.postMessage({ ...payload, id });
+                } catch (err) {
+                    this.speakerWorkerPending.delete(id);
+                    reject(err);
+                }
+            });
+        }
+
+        terminateSpeakerWorker() {
+            const w = this.speakerWorker;
+            this.speakerWorker = null;
+            if (w) {
+                try { w.terminate(); } catch (e) { }
+            }
+            for (const entry of this.speakerWorkerPending.values()) {
+                try { entry.resolve([]); } catch (e) { }
+            }
+            this.speakerWorkerPending.clear();
+        }
+
+        async createWasmAuxSession(relPath) {
+            const modelUrl = chrome.runtime.getURL(relPath);
+            return ortRuntime.InferenceSession.create(modelUrl, {
+                executionProviders: ['wasm'],
+                graphOptimizationLevel: 'all',
+                logSeverityLevel: 3,
+                logVerbosityLevel: 0
+            });
+        }
+
+        async ensureSpeakerModel() {
+            if (this.speakerOrt) return this.speakerOrt;
+            if (this.speakerInitPromise) return this.speakerInitPromise;
+            this.speakerInitPromise = (async () => {
+                try {
+                    const sess = await this.createWasmAuxSession('tts/speaker/wespeaker_resnet34_lm_int8.onnx');
+                    this.speakerOrt = sess;
+                    return sess;
+                } catch (err) {
+                    this.speakerInitPromise = null;
+                    throw err;
+                }
+            })();
+            return this.speakerInitPromise;
+        }
+
+        async ensureSegModel() {
+            if (this.segOrt) return this.segOrt;
+            if (this.segInitPromise) return this.segInitPromise;
+            this.segInitPromise = (async () => {
+                try {
+                    const sess = await this.createWasmAuxSession('tts/speaker/pyannote_seg_fp32.onnx');
+                    this.segOrt = sess;
+                    return sess;
+                } catch (err) {
+                    this.segInitPromise = null;
+                    throw err;
+                }
+            })();
+            return this.segInitPromise;
+        }
+
+        async ensureGenderModel() {
+            if (this.genderOrt) return this.genderOrt;
+            if (this.genderInitPromise) return this.genderInitPromise;
+            this.genderInitPromise = (async () => {
+                try {
+                    const sess = await this.createWasmAuxSession('tts/speaker/gender_ecapa_q8.onnx');
+                    this.genderOrt = sess;
+                    return sess;
+                } catch (err) {
+                    this.genderInitPromise = null;
+                    throw err;
+                }
+            })();
+            return this.genderInitPromise;
+        }
+
+        decodeInt16Base64ToFloat32(b64) {
+            if (typeof b64 !== 'string' || !b64) return new Float32Array(0);
+            const binStr = atob(b64);
+            const byteLen = binStr.length & ~1;
+            if (byteLen < 2) return new Float32Array(0);
+            const bytes = new Uint8Array(byteLen);
+            for (let b = 0; b < byteLen; b++) bytes[b] = binStr.charCodeAt(b);
+            const i16 = new Int16Array(bytes.buffer, 0, byteLen >> 1);
+            const f32 = new Float32Array(i16.length);
+            for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768.0;
+            return f32;
+        }
+
+        /**
+         * Runs PyAnnote Segmentation 3.0 in contiguous 10-second chunks across a lookahead PCM
+         * window, returning per-frame powerset class IDs (0=silence, 1..3=single speaker, 4..6=overlap).
+         */
+        async runPyannoteWindow(windowPcm16) {
+            if (!windowPcm16 || windowPcm16.length < 4800) return null;
+            let segSess = null;
+            try {
+                segSess = await this.ensureSegModel();
+            } catch (e) {
+                return null;
+            }
+            if (!segSess) return null;
+            const inName = (segSess.inputNames && segSess.inputNames[0]) || 'input_values';
+            const outName = (segSess.outputNames && segSess.outputNames[0]) || 'logits';
+
+            const CHUNK_SAMPLES = 160000; // 10.0s native PyAnnote window
+            const MIN_CHUNK_SAMPLES = 16000; // 1.0s minimum SincNet/LSTM chunk
+            const chunkArrays = [];
+            let totalFrames = 0;
+
+            for (let off = 0; off < windowPcm16.length; off += CHUNK_SAMPLES) {
+                if (!this.segOrt) break;
+                while (this.pendingPlayJob) {
+                    await new Promise((r) => setTimeout(r, 15));
+                }
+                const rawLen = Math.min(CHUNK_SAMPLES, windowPcm16.length - off);
+                let chunk = windowPcm16.subarray(off, off + rawLen);
+                let padRatio = 1;
+                if (rawLen < MIN_CHUNK_SAMPLES) {
+                    const padded = new Float32Array(MIN_CHUNK_SAMPLES);
+                    padded.set(chunk, 0);
+                    chunk = padded;
+                    padRatio = rawLen / MIN_CHUNK_SAMPLES;
+                }
+                const inpT = new ortRuntime.Tensor('float32', chunk, [1, 1, chunk.length]);
+                let outMap = null;
+                try {
+                    outMap = await segSess.run({ [inName]: inpT });
+                    const outT = outMap && (outMap[outName] || outMap[Object.keys(outMap)[0]]);
+                    if (outT && outT.dims && outT.dims.length === 3) {
+                        const nF = outT.dims[1];
+                        const nC = outT.dims[2];
+                        const validF = Math.max(1, Math.round(nF * padRatio));
+                        const clsArr = new Uint8Array(validF);
+                        const d = outT.data;
+                        for (let f = 0; f < validF; f++) {
+                            const base = f * nC;
+                            let bestC = 0;
+                            let bestV = d[base];
+                            for (let c = 1; c < nC; c++) {
+                                if (d[base + c] > bestV) {
+                                    bestV = d[base + c];
+                                    bestC = c;
+                                }
+                            }
+                            clsArr[f] = bestC;
+                        }
+                        chunkArrays.push(clsArr);
+                        totalFrames += validF;
+                    }
+                } finally {
+                    safeDispose(inpT);
+                    if (outMap) {
+                        for (const t of Object.values(outMap)) safeDispose(t);
+                    }
+                }
+                await new Promise((r) => setTimeout(r, 0));
+            }
+
+            if (totalFrames === 0) return null;
+            const merged = new Uint8Array(totalFrames);
+            let dst = 0;
+            for (let i = 0; i < chunkArrays.length; i++) {
+                merged.set(chunkArrays[i], dst);
+                dst += chunkArrays[i].length;
+            }
+            return merged;
+        }
+
+        async extractSpeakerEmbeddings(cueItems, audioWindow = null, computeAcoustics = false) {
+            if (!Array.isArray(cueItems) || cueItems.length === 0) return [];
+            // Offload heavy PyAnnote + WeSpeaker + acoustic DSP to dedicated OS-thread Web Worker
+            // so Supertonic TTS playback never stalls even for 1ms on low-end CPUs.
+            const workerPromise = this.postSpeakerWorker({
+                action: 'EMBED_SPEAKERS',
+                cues: cueItems,
+                audioWindow,
+                computeAcoustics: Boolean(computeAcoustics)
+            });
+            if (workerPromise) return workerPromise;
+
+            const sess = await this.ensureSpeakerModel();
+            if (!sess) return [];
+            const inName = (sess.inputNames && sess.inputNames[0]) || 'feats';
+            const outName = (sess.outputNames && sess.outputNames[0]) || 'embs';
+            const spkApi = typeof globalThis !== 'undefined' ? globalThis.FixYtSubSpeakerDetector : null;
+
+            const runTask = async () => {
+                let windowPcm16 = null;
+                let windowStartSec = 0;
+                let windowDurSec = 0;
+                let frameClasses = null;
+
+                if (audioWindow && typeof audioWindow.pcm16Int16B64 === 'string' && spkApi && typeof spkApi.computeFbank80FromPcm16k === 'function') {
+                    windowPcm16 = this.decodeInt16Base64ToFloat32(audioWindow.pcm16Int16B64);
+                    windowStartSec = Number(audioWindow.startSec) || 0;
+                    windowDurSec = windowPcm16.length / 16000;
+                    if (windowPcm16.length >= 4800) {
+                        frameClasses = await this.runPyannoteWindow(windowPcm16);
+                    }
+                }
+
+                const results = [];
+                for (let i = 0; i < cueItems.length; i++) {
+                    if (!this.speakerOrt) break;
+                    while (this.pendingPlayJob) {
+                        await new Promise((r) => setTimeout(r, 15));
+                    }
+                    const item = cueItems[i];
+                    let T = 0;
+                    let feats = null;
+                    let cleanSec = null;
+                    let overlapRatio = 0;
+                    let isClean = true;
+
+                    if (windowPcm16 && Number.isFinite(item && item.startSec) && Number.isFinite(item && item.endSec)) {
+                        const relS0 = Math.max(0, item.startSec - windowStartSec);
+                        const relS1 = Math.min(windowDurSec, item.endSec - windowStartSec);
+                        if (relS1 - relS0 < 0.12) continue;
+                        const clean = (frameClasses && typeof spkApi.extractCleanCueFromPyannote === 'function')
+                            ? spkApi.extractCleanCueFromPyannote(windowPcm16, windowDurSec, frameClasses, relS0, relS1, 3.5)
+                            : (() => {
+                                const s0 = Math.floor(relS0 * 16000);
+                                const s1 = Math.min(windowPcm16.length, Math.floor(relS1 * 16000));
+                                const slice = windowPcm16.subarray(s0, Math.min(s1, s0 + 56000));
+                                return { pcm: slice, cleanSec: slice.length / 16000, overlapRatio: 0, isClean: slice.length >= 11200 };
+                            })();
+                        cleanSec = clean.cleanSec;
+                        overlapRatio = clean.overlapRatio;
+                        isClean = clean.isClean;
+                        const fbank = spkApi.computeFbank80FromPcm16k(clean.pcm, 0, clean.pcm.length);
+                        if (!fbank || fbank.framesT < 20) continue;
+                        T = fbank.framesT;
+                        feats = fbank.data;
+                    } else {
+                        // Legacy direct-Fbank mode for backward-compatible callers
+                        T = Number(item && item.framesT) || 0;
+                        const b64 = item && item.b64;
+                        if (T < 12 || typeof b64 !== 'string' || !b64) continue;
+                        const binStr = atob(b64);
+                        const bytes = new Uint8Array(binStr.length);
+                        for (let b = 0; b < binStr.length; b++) bytes[b] = binStr.charCodeAt(b);
+                        const expectedFloats = T * 80;
+                        if (bytes.byteLength < expectedFloats * 4) continue;
+                        feats = new Float32Array(bytes.buffer, 0, expectedFloats);
+                    }
+
+                    const featsT = new ortRuntime.Tensor('float32', feats, [1, T, 80]);
+                    let outMap = null;
+                    try {
+                        outMap = await sess.run({ [inName]: featsT });
+                        const outT = outMap && (outMap[outName] || outMap[Object.keys(outMap)[0]]);
+                        const raw = outT && outT.data;
+                        if (raw && raw.length > 0) {
+                            let sq = 0;
+                            for (let k = 0; k < raw.length; k++) sq += raw[k] * raw[k];
+                            const inv = sq > 1e-12 ? (1 / Math.sqrt(sq)) : 0;
+                            const emb = new Array(raw.length);
+                            for (let k = 0; k < raw.length; k++) emb[k] = Number((raw[k] * inv).toFixed(6));
+                            results.push({
+                                cueIdx: item.cueIdx,
+                                framesT: T,
+                                emb,
+                                cleanSec: cleanSec !== null ? Number(cleanSec.toFixed(3)) : undefined,
+                                overlapRatio: Number(overlapRatio.toFixed(3)),
+                                isClean
+                            });
+                        }
+                    } finally {
+                        safeDispose(featsT);
+                        if (outMap) {
+                            for (const t of Object.values(outMap)) safeDispose(t);
+                        }
+                    }
+                    await new Promise((r) => setTimeout(r, 0));
+                }
+                return results;
+            };
+
+            const chained = this.speakerRunMutex.then(runTask, runTask);
+            this.speakerRunMutex = chained.catch(() => { });
+            return chained;
+        }
+
+        /**
+         * Classifies speaker gender for newly discovered / unlocked speaker clusters using the
+         * VoxCeleb2 ECAPA-TDNN ONNX model on pooled clean 16kHz waveforms (up to 4.5s per speaker).
+         */
+        async classifySpeakerGenders(genderItems) {
+            if (!Array.isArray(genderItems) || genderItems.length === 0) return [];
+            const workerPromise = this.postSpeakerWorker({
+                action: 'CLASSIFY_GENDER',
+                genderItems
+            });
+            if (workerPromise) return workerPromise;
+
+            const sess = await this.ensureGenderModel();
+            if (!sess) return [];
+            const inName = (sess.inputNames && sess.inputNames[0]) || 'input_values';
+            const outName = (sess.outputNames && sess.outputNames[0]) || 'logits';
+
+            const runTask = async () => {
+                const results = [];
+                for (let i = 0; i < genderItems.length; i++) {
+                    if (!this.genderOrt) break;
+                    while (this.pendingPlayJob) {
+                        await new Promise((r) => setTimeout(r, 15));
+                    }
+                    const item = genderItems[i];
+                    const pcm = this.decodeInt16Base64ToFloat32(item && item.pcm16Int16B64);
+                    if (pcm.length < 6400) continue; // need >= 0.4s of speech
+                    const capped = pcm.length > 72000 ? pcm.subarray(0, 72000) : pcm; // cap at 4.5s
+                    const inpT = new ortRuntime.Tensor('float32', capped, [1, capped.length]);
+                    let outMap = null;
+                    try {
+                        outMap = await sess.run({ [inName]: inpT });
+                        const outT = outMap && (outMap[outName] || outMap[Object.keys(outMap)[0]]);
+                        const logits = outT && outT.data;
+                        if (logits && logits.length >= 2) {
+                            const logitDiff = Number((logits[1] - logits[0]).toFixed(4));
+                            results.push({
+                                uid: item.uid,
+                                durSec: Number((capped.length / 16000).toFixed(2)),
+                                logitDiff
+                            });
+                        }
+                    } finally {
+                        safeDispose(inpT);
+                        if (outMap) {
+                            for (const t of Object.values(outMap)) safeDispose(t);
+                        }
+                    }
+                    await new Promise((r) => setTimeout(r, 0));
+                }
+                return results;
+            };
+
+            const chained = this.speakerRunMutex.then(runTask, runTask);
+            this.speakerRunMutex = chained.catch(() => { });
+            return chained;
         }
 
         async getVoiceStyle(voiceId) {
@@ -287,7 +737,7 @@
         }
 
         async createSessionsForEp(ep, modelUrls) {
-            const opts = { executionProviders: [ep], graphOptimizationLevel: 'all' };
+            const opts = { executionProviders: [ep], graphOptimizationLevel: 'all', logSeverityLevel: 3, logVerbosityLevel: 0 };
             // Load sequentially from extension URLs to avoid WebGPU concurrent-create error & 400MB JS buffer spike
             const dpOrt = await ortRuntime.InferenceSession.create(modelUrls.dp, opts);
             const textEncOrt = await ortRuntime.InferenceSession.create(modelUrls.textEnc, opts);
@@ -296,9 +746,11 @@
             return { dpOrt, textEncOrt, vectorEstOrt, vocoderOrt };
         }
 
-        async ensureReady(voiceId) {
+        async ensureReady(voiceId, updateActiveVoice = true) {
             const targetVoice = normalizeDubVoiceId(voiceId || this.activeVoiceId);
-            this.activeVoiceId = targetVoice;
+            if (updateActiveVoice) {
+                this.activeVoiceId = targetVoice;
+            }
             if (this.dpOrt && this.textEncOrt && this.vectorEstOrt && this.vocoderOrt && this.cfgs && this.indexer) {
                 await this.getVoiceStyle(targetVoice);
                 return;
@@ -417,10 +869,22 @@
                 const oldest = this.pcmCache.keys().next().value;
                 this.pcmCache.delete(oldest);
             }
+            if (this.pcmCache.size > MAX_RAW_CACHE_ENTRIES) {
+                let dropCount = this.pcmCache.size - MAX_RAW_CACHE_ENTRIES;
+                for (const cachedEntry of this.pcmCache.values()) {
+                    if (dropCount <= 0) break;
+                    if (cachedEntry && cachedEntry.basePcm) {
+                        cachedEntry.basePcm = null;
+                    }
+                    dropCount -= 1;
+                }
+            }
         }
 
         async dispose() {
+            this.voiceResetEpoch += 1;
             this.clearQueues(true);
+            clearQueuedClips();
             this.pcmCache.clear();
             this.initPromise = null;
             this.cfgs = null;
@@ -432,11 +896,18 @@
             this.voiceStyleMap.clear();
             this.voiceStylePromises.clear();
 
-            const sessions = [this.dpOrt, this.textEncOrt, this.vectorEstOrt, this.vocoderOrt];
+            this.terminateSpeakerWorker();
+            const sessions = [this.dpOrt, this.textEncOrt, this.vectorEstOrt, this.vocoderOrt, this.speakerOrt, this.segOrt, this.genderOrt];
             this.dpOrt = null;
             this.textEncOrt = null;
             this.vectorEstOrt = null;
             this.vocoderOrt = null;
+            this.speakerOrt = null;
+            this.speakerInitPromise = null;
+            this.segOrt = null;
+            this.segInitPromise = null;
+            this.genderOrt = null;
+            this.genderInitPromise = null;
             for (const s of sessions) {
                 if (s && typeof s.release === 'function') {
                     try { await s.release(); } catch (e) { }
@@ -444,7 +915,7 @@
             }
         }
 
-        async synthesizeUncached(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false, voiceId = null) {
+        async synthesizeUncached(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false, voiceId = null, parallelWaitSec = 0) {
             const cfgs = this.cfgs;
             if (!cfgs || !this.dpOrt || !this.textEncOrt || !this.vectorEstOrt || !this.vocoderOrt) {
                 return null;
@@ -498,7 +969,8 @@
                 if (adjustForLiveDelay) {
                     const elapsedSec = (performance.now() - stageStartMs) / 1000;
                     const estRenderSec = this.activeEp === 'webgpu' ? 0.18 : 0.45;
-                    effectiveTarget = Math.max(0.42, targetDurationSec - elapsedSec - estRenderSec);
+                    const extraRenderDelay = Math.max(0, (elapsedSec + estRenderSec) - Math.max(0, parallelWaitSec || 0));
+                    effectiveTarget = Math.max(0.35, targetDurationSec - extraRenderDelay);
                 }
                 const durationFactor = computeSupertonicDurationFactor(totalRawDurSec, effectiveTarget, interChunkGapSec);
                 const totalStep = stepOverride > 0 ? stepOverride : this.stepsPerUtterance;
@@ -579,16 +1051,14 @@
                     offset += arr.length;
                 }
 
-                let polished = trimAndFadePcm(merged, sr);
+                const trimmed = trimAndFadePcm(merged, sr);
+                let polished = trimmed;
                 if (effectiveTarget > 0 && stepOverride === 0) {
-                    const trimmedDur = polished.length / sr;
-                    if (trimmedDur > effectiveTarget * 1.04) {
-                        const neededSpeed = trimmedDur / Math.max(0.32, effectiveTarget - 0.03);
-                        polished = timeScalePcmWsola(polished, sr, neededSpeed);
-                    }
+                    polished = fitPcmToTarget(trimmed, sr, effectiveTarget);
                 }
                 const entry = {
                     pcm: polished,
+                    basePcm: polished === trimmed ? null : trimmed,
                     sampleRate: sr,
                     durationSec: polished.length / sr
                 };
@@ -678,21 +1148,25 @@
                             continue;
                         }
 
-                        const remSpillover = Math.min(MAX_NO_CHOP_SPILLOVER_SEC, getRemainingPlaybackSec());
-                        const catchupTarget = Math.max(0.42, job.targetDurationSec - remSpillover);
+                        const activeVoice = getActivePlaybackVoice();
+                        const sameVoiceActive = Boolean(activeSource && (!activeVoice || activeVoice === reqVoice));
+                        const totalRemBefore = sameVoiceActive ? getTotalRemainingPlaybackSec() : 0;
+                        const willQueueBefore = totalRemBefore > 0.04 && totalRemBefore <= MAX_NO_CHOP_SPILLOVER_SEC && queuedNextClips.length < MAX_QUEUED_CLIPS;
+                        const preRemSpillover = willQueueBefore ? totalRemBefore : 0;
+                        const catchupTarget = Math.max(0.35, job.targetDurationSec - preRemSpillover);
 
                         let entry = null;
                         const cached = this.getCached(normKey, job.targetDurationSec, reqVoice);
                         if (cached) {
-                            const needCompress = (remSpillover > 0.12 && cached.durationSec > catchupTarget * 1.08)
-                                || cached.durationSec > catchupTarget * 1.12;
-                            if (needCompress) {
-                                const neededSpeed = cached.durationSec / Math.max(0.32, catchupTarget - 0.03);
-                                const compressedPcm = timeScalePcmWsola(cached.pcm, cached.sampleRate, neededSpeed);
+                            const liveCatchupTarget = catchupTarget;
+                            if (cached.durationSec > liveCatchupTarget + 0.025) {
+                                const sourcePcm = cached.basePcm || cached.pcm;
+                                const fittedPcm = fitPcmToTarget(sourcePcm, cached.sampleRate, liveCatchupTarget);
                                 entry = {
-                                    pcm: compressedPcm,
+                                    pcm: fittedPcm,
+                                    basePcm: cached.basePcm || cached.pcm,
                                     sampleRate: cached.sampleRate,
-                                    durationSec: compressedPcm.length / cached.sampleRate
+                                    durationSec: fittedPcm.length / cached.sampleRate
                                 };
                             } else {
                                 entry = cached;
@@ -705,7 +1179,8 @@
                                 true,
                                 0,
                                 keepCont,
-                                reqVoice
+                                reqVoice,
+                                preRemSpillover
                             );
                         }
 
@@ -719,24 +1194,39 @@
                             continue;
                         }
                         if (isVideoPaused) {
-                            queuedNextClip = null;
+                            clearQueuedClips();
+                            stopEpoch += 1;
                             pendingPausedClip = {
                                 entry,
                                 targetDurationSec: catchupTarget,
-                                meta: { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch }
+                                meta: { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch, stopEpoch, voice: reqVoice }
                             };
                             job.resolve({ ok: true, pausedDeferred: true });
                             continue;
                         }
 
-                        const remNow = getRemainingPlaybackSec();
-                        const clipMeta = { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch };
-                        if (activeSource && remNow > 0.04 && remNow <= MAX_NO_CHOP_SPILLOVER_SEC) {
-                            queuedNextClip = { entry, targetDurationSec: catchupTarget, meta: clipMeta };
+                        const remNow = getTotalRemainingPlaybackSec();
+                        const postVoice = getActivePlaybackVoice();
+                        const allowSameSpeakerSpill = Boolean(activeSource && (!postVoice || postVoice === reqVoice));
+                        if (allowSameSpeakerSpill && remNow > 0.04 && remNow <= MAX_NO_CHOP_SPILLOVER_SEC && queuedNextClips.length < MAX_QUEUED_CLIPS) {
+                            const finalQueueTarget = Math.max(0.35, job.targetDurationSec - remNow);
+                            if (entry.durationSec > finalQueueTarget + 0.03) {
+                                const refitPcm = fitPcmToTarget(entry.basePcm || entry.pcm, entry.sampleRate, finalQueueTarget);
+                                entry = {
+                                    pcm: refitPcm,
+                                    basePcm: entry.basePcm || entry.pcm,
+                                    sampleRate: entry.sampleRate,
+                                    durationSec: refitPcm.length / entry.sampleRate
+                                };
+                            }
+                            const clipMeta = { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch, stopEpoch, voice: reqVoice };
+                            queuedNextClips.push({ entry, targetDurationSec: finalQueueTarget, meta: clipMeta });
                             job.resolve({ ok: true, queuedSeamless: true, durationSec: entry.durationSec, cached: Boolean(cached), ep: this.activeEp, voice: reqVoice });
                         } else {
-                            queuedNextClip = null;
-                            const started = playClipFromEntry(entry, 0, catchupTarget, clipMeta);
+                            clearQueuedClips();
+                            stopEpoch += 1;
+                            const clipMeta = { tabId: job.tabId, cueIdx: job.cueIdx, playGeneration: job.playGeneration, epoch: job.epoch, stopEpoch, voice: reqVoice };
+                            const started = playClipFromEntry(entry, 0, catchupTarget, clipMeta, false);
                             if (!started) {
                                 emitEventToTab(job.tabId, { event: 'ended', reason: 'play_error', cueIdx: job.cueIdx, playGeneration: job.playGeneration });
                             }
@@ -744,10 +1234,10 @@
                         }
                     } else if (!isVideoPaused && this.pendingPrefetchQueue.length > 0) {
                         const pf = this.pendingPrefetchQueue.shift();
+                        if (pf.voiceEpoch !== this.voiceResetEpoch) continue;
                         const pfVoice = normalizeDubVoiceId(pf.voiceId || this.activeVoiceId);
-                        if (pfVoice !== this.activeVoiceId) continue;
-                        await this.ensureReady(pfVoice);
-                        if (this.pendingPlayJob || isVideoPaused || pfVoice !== this.activeVoiceId) continue;
+                        await this.ensureReady(pfVoice, false);
+                        if (this.pendingPlayJob || isVideoPaused || pf.voiceEpoch !== this.voiceResetEpoch) continue;
                         const keepContPf = Boolean(pf.keepContinuation);
                         const normKey = preprocessSupertonicText(pf.text, 'tr', keepContPf);
                         if (!normKey) continue;
@@ -755,11 +1245,12 @@
                         await this.synthesizeUncached(
                             pf.text,
                             pf.targetDurationSec,
-                            () => Boolean(this.pendingPlayJob) || isVideoPaused || pfVoice !== this.activeVoiceId,
+                            () => Boolean(this.pendingPlayJob) || isVideoPaused || pf.voiceEpoch !== this.voiceResetEpoch,
                             false,
                             0,
                             keepContPf,
-                            pfVoice
+                            pfVoice,
+                            0
                         );
                     }
                 }
@@ -785,12 +1276,27 @@
             return true;
         }
 
+        if (msg.action === 'EMBED_SPEAKERS') {
+            runner.extractSpeakerEmbeddings(msg.cues, msg.audioWindow || null, Boolean(msg.computeAcoustics))
+                .then((results) => sendResponse({ ok: true, results }))
+                .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
+        }
+
+        if (msg.action === 'CLASSIFY_GENDER') {
+            runner.classifySpeakerGenders(msg.genderItems)
+                .then((results) => sendResponse({ ok: true, results }))
+                .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
+        }
+
         if (msg.action === 'SET_VOICE') {
             const nextVoice = normalizeDubVoiceId(msg.voice);
+            runner.voiceResetEpoch += 1;
             runner.activeVoiceId = nextVoice;
             pausedClip = null;
             pendingPausedClip = null;
-            queuedNextClip = null;
+            clearQueuedClips();
             runner.clearQueues(true);
             stopActiveAudio(true);
             runner.getVoiceStyle(nextVoice)
@@ -805,20 +1311,29 @@
                 text: msg.text || '',
                 targetDurationSec: Number(msg.targetDurationSec) || 2.0,
                 keepContinuation: Boolean(msg.keepContinuation),
-                voiceId: normalizeDubVoiceId(msg.voice || runner.activeVoiceId)
+                voiceId: normalizeDubVoiceId(msg.voice || runner.activeVoiceId),
+                voiceEpoch: runner.voiceResetEpoch
             }).then((res) => sendResponse(res));
             return true;
         }
 
         if (msg.action === 'PLAY') {
             const reqGen = Number(msg.playGeneration) || 0;
+            const reqVoice = normalizeDubVoiceId(msg.voice || runner.activeVoiceId);
             if (msg.dubGain !== undefined) {
                 currentDubGain = clampDubGain(msg.dubGain);
+            }
+            // Immediately fade out previous speaker when speaker voice changes so old voice never continues over new speaker
+            const activeVoiceDiffers = Boolean(activeSource && activePlayMeta && activePlayMeta.voice && activePlayMeta.voice !== reqVoice);
+            const queuedVoiceDiffers = queuedNextClips.some((q) => q && q.meta && q.meta.voice && q.meta.voice !== reqVoice);
+            if (activeVoiceDiffers || queuedVoiceDiffers) {
+                clearQueuedClips();
+                stopEpoch += 1;
+                if (activeVoiceDiffers) stopActiveAudio(true);
             }
             isVideoPaused = false;
             pausedClip = null;
             pendingPausedClip = null;
-            queuedNextClip = null;
             playbackEpoch += 1;
             const jobEpoch = playbackEpoch;
 
@@ -831,14 +1346,13 @@
                 playGeneration: reqGen,
                 epoch: jobEpoch,
                 keepContinuation: Boolean(msg.keepContinuation),
-                voiceId: normalizeDubVoiceId(msg.voice || runner.activeVoiceId)
+                voiceId: reqVoice
             }).then((res) => sendResponse(res));
             return true;
         }
 
         if (msg.action === 'PAUSE') {
             isVideoPaused = true;
-            queuedNextClip = null;
             runner.clearQueues(false);
             if (activeSource && activePlayMeta && audioCtx) {
                 const elapsed = Math.max(0, audioCtx.currentTime - activeStartedCtxTime);
@@ -851,7 +1365,9 @@
                             tabId: activePlayMeta.tabId,
                             cueIdx: activePlayMeta.cueIdx,
                             playGeneration: activePlayMeta.playGeneration,
-                            epoch: activePlayMeta.epoch
+                            epoch: activePlayMeta.epoch,
+                            stopEpoch: activePlayMeta.stopEpoch,
+                            voice: activePlayMeta.voice
                         }
                     };
                 }
@@ -876,11 +1392,11 @@
             if (pendingPausedClip && pendingPausedClip.meta.epoch === playbackEpoch && (targetCue === undefined || pendingPausedClip.meta.cueIdx === targetCue)) {
                 const clip = pendingPausedClip;
                 pendingPausedClip = null;
-                resumed = playClipFromEntry(clip.entry, 0, clip.targetDurationSec, clip.meta);
+                resumed = playClipFromEntry(clip.entry, 0, clip.targetDurationSec, clip.meta, false);
             } else if (pausedClip && pausedClip.meta.epoch === playbackEpoch && (targetCue === undefined || pausedClip.meta.cueIdx === targetCue)) {
                 const clip = pausedClip;
                 pausedClip = null;
-                resumed = playClipFromEntry(clip.entry, clip.offsetSec, 0, clip.meta);
+                resumed = playClipFromEntry(clip.entry, clip.offsetSec, 0, clip.meta, false);
             } else {
                 pausedClip = null;
                 pendingPausedClip = null;
@@ -913,7 +1429,7 @@
             isVideoPaused = false;
             pausedClip = null;
             pendingPausedClip = null;
-            queuedNextClip = null;
+            clearQueuedClips();
             runner.clearQueues(true);
             stopActiveAudio(true);
             sendResponse({ ok: true });
@@ -924,7 +1440,7 @@
             isVideoPaused = false;
             pausedClip = null;
             pendingPausedClip = null;
-            queuedNextClip = null;
+            clearQueuedClips();
             stopActiveAudio(true);
             if (audioCtx && typeof audioCtx.close === 'function') {
                 const closing = audioCtx;

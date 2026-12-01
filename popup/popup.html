@@ -125,38 +125,86 @@
                 <div class="hairline-divider" id="popVoiceDubDivider"></div>
 
                 <section class="deck-section" id="popVoiceDubSection">
-                    <button type="button" class="filter-toggle-row" id="popVoiceDubToggle" role="switch" aria-checked="false">
-                        <span class="filter-toggle-copy">
+                    <button type="button" class="filter-toggle-row dub-master-card" id="popVoiceDubToggle" role="switch" aria-checked="false">
+                        <span class="filter-toggle-copy dub-master-copy">
                             <span class="filter-toggle-title" id="popVoiceDubLabel"></span>
                             <span class="filter-toggle-example" id="popVoiceDubHint"></span>
                         </span>
-                        <span class="switch-track" aria-hidden="true">
+                        <span class="switch-track dub-switch-track" aria-hidden="true">
                             <span class="switch-thumb"></span>
                         </span>
                     </button>
                     <div class="dub-volume-row" id="popDubVolumeRow" hidden>
-                        <div class="dub-voice-grid" id="popDubVoiceGrid">
-                            <div class="dub-voice-row">
-                                <span class="dub-voice-gender-tag" id="popDubMaleLabel"></span>
-                                <div class="dub-voice-tray" role="group" aria-labelledby="popDubMaleLabel">
-                                    <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM1" data-dub-voice="m1">Alex</button>
-                                    <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM2" data-dub-voice="m2">James</button>
-                                    <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM3" data-dub-voice="m3">Robert</button>
-                                    <button type="button" class="dub-voice-pill span-3" id="popDubVoiceM4" data-dub-voice="m4">Sam</button>
-                                    <button type="button" class="dub-voice-pill span-3" id="popDubVoiceM5" data-dub-voice="m5">Daniel</button>
-                                </div>
+                        <div class="dub-speaker-card" id="popDubSpeakerCard">
+                            <button type="button" class="dub-auto-row" id="popDubAutoToggle" role="switch" aria-checked="false">
+                                <span class="dub-auto-title" id="popDubAutoLabel"></span>
+                                <span class="switch-track dub-switch-track" aria-hidden="true">
+                                    <span class="switch-thumb"></span>
+                                </span>
+                            </button>
+                            <div class="dub-mode-bar" id="popDubGenderBar" role="group">
+                                <button type="button" class="dub-mode-btn" id="popDubModeMale" data-dub-gender-mode="male"></button>
+                                <button type="button" class="dub-mode-btn" id="popDubModeFemale" data-dub-gender-mode="female"></button>
+                                <button type="button" class="dub-mode-btn" id="popDubModeAuto" data-dub-gender-mode="auto"></button>
                             </div>
-                            <div class="dub-voice-row">
-                                <span class="dub-voice-gender-tag" id="popDubFemaleLabel"></span>
-                                <div class="dub-voice-tray" role="group" aria-labelledby="popDubFemaleLabel">
-                                    <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF1" data-dub-voice="f1">Sarah</button>
-                                    <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF2" data-dub-voice="f2">Lily</button>
-                                    <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF3" data-dub-voice="f3">Jessica</button>
-                                    <button type="button" class="dub-voice-pill span-3" id="popDubVoiceF4" data-dub-voice="f4">Olivia</button>
-                                    <button type="button" class="dub-voice-pill span-3" id="popDubVoiceF5" data-dub-voice="f5">Emily</button>
+                        </div>
+                        <div class="dub-voices-card" id="popDubVoicesCard">
+                            <button type="button" class="dub-voices-toggle" id="popDubVoicesToggle" aria-expanded="false" aria-controls="popDubVoicesDrawer">
+                                <span class="dub-voices-title" id="popDubVoicesTitle"></span>
+                                <span class="dub-voices-right">
+                                    <span class="dub-voices-active" id="popDubVoicesActive">Alex</span>
+                                    <span class="dub-voices-caret" aria-hidden="true">
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                    </span>
+                                </span>
+                            </button>
+                            <div class="dub-voices-drawer" id="popDubVoicesDrawer" hidden>
+                                <button type="button" class="dub-fav-btn" id="popDubFavBtn" aria-pressed="false">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="9" y1="6" x2="20" y2="6"></line><line x1="9" y1="12" x2="20" y2="12"></line><line x1="9" y1="18" x2="20" y2="18"></line><circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none"></circle><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"></circle><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none"></circle></svg>
+                                    <span id="popDubFavBtnLabel"></span>
+                                </button>
+                                <div class="dub-fav-banner" id="popDubFavBanner" hidden></div>
+                                <div class="dub-voice-grid" id="popDubVoiceGrid">
+                                    <div class="dub-voice-row" id="popDubMaleRow">
+                                        <div class="dub-row-head">
+                                            <span class="dub-voice-gender-tag" id="popDubMaleLabel"></span>
+                                            <span class="dub-step-tag" id="popDubMaleStepTag" hidden></span>
+                                        </div>
+                                        <div class="dub-voice-tray" role="group" aria-labelledby="popDubMaleLabel">
+                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM1" data-dub-voice="m1">Alex</button>
+                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM2" data-dub-voice="m2">James</button>
+                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM3" data-dub-voice="m3">Robert</button>
+                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceM4" data-dub-voice="m4">Sam</button>
+                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceM5" data-dub-voice="m5">Daniel</button>
+                                        </div>
+                                    </div>
+                                    <div class="dub-voice-row" id="popDubFemaleRow">
+                                        <div class="dub-row-head">
+                                            <span class="dub-voice-gender-tag" id="popDubFemaleLabel"></span>
+                                            <span class="dub-step-tag" id="popDubFemaleStepTag" hidden></span>
+                                        </div>
+                                        <div class="dub-voice-tray" role="group" aria-labelledby="popDubFemaleLabel">
+                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF1" data-dub-voice="f1">Sarah</button>
+                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF2" data-dub-voice="f2">Lily</button>
+                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF3" data-dub-voice="f3">Jessica</button>
+                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceF4" data-dub-voice="f4">Olivia</button>
+                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceF5" data-dub-voice="f5">Emily</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="dub-fav-actions" id="popDubFavActions" hidden>
+                                    <button type="button" class="dub-fav-save" id="popDubFavSaveBtn"></button>
+                                    <button type="button" class="dub-fav-sec" id="popDubFavResetBtn">↺</button>
+                                    <button type="button" class="dub-fav-sec" id="popDubFavCancelBtn"></button>
                                 </div>
                             </div>
                         </div>
+                        <button type="button" class="dub-hide-subs" id="popDubHideSubsToggle" role="switch" aria-checked="false">
+                            <span class="dub-hide-subs-title" id="popDubHideSubsLabel"></span>
+                            <span class="switch-track dub-switch-track" aria-hidden="true">
+                                <span class="switch-thumb"></span>
+                            </span>
+                        </button>
                         <div class="dub-volume-head">
                             <span class="dub-volume-label" id="popDubVolumeLabel"></span>
                             <span class="dub-volume-val" id="popDubVolumeVal">100%</span>

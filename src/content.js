@@ -5,6 +5,10 @@
     const {
         POPULAR_LANGUAGES,
         DUB_VOICES,
+        DEFAULT_MALE_VOICE_ORDER,
+        DEFAULT_FEMALE_VOICE_ORDER,
+        normalizeDubGenderMode,
+        normalizeDubVoiceOrder,
         normalizeDubVoiceId,
         getDubVoiceMeta,
         formatDubReadyLabel,
@@ -53,6 +57,11 @@
         stripSoundTags: true,
         voiceDubEnabled: false,
         dubVoice: 'm1',
+        dubAutoVoice: false,
+        dubGenderMode: 'auto',
+        dubHideSubtitles: false,
+        dubMaleOrder: DEFAULT_MALE_VOICE_ORDER.slice(),
+        dubFemaleOrder: DEFAULT_FEMALE_VOICE_ORDER.slice(),
         dubVolume: 100,
         aiTranslateEnabled: false,
         geminiApiKey: '',
@@ -110,6 +119,11 @@
     let miniToastTimer = null;
     let measureTextCtx = null;
     const wrappedLineCache = new Map();
+    let favRankMode = false;
+    let dubVoicesDrawerOpen = false;
+    let favFirstGender = null; // 'male' | 'female' | null
+    let favDraftMale = [];
+    let favDraftFemale = [];
 
     const hasExtStorage = typeof compat.hasStorage === 'function'
         ? compat.hasStorage()
@@ -294,9 +308,24 @@
                 settings.stripSoundTags = settings.stripSoundTags !== false;
                 settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
                 settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
+                settings.dubAutoVoice = Boolean(settings.dubAutoVoice);
+                settings.dubGenderMode = normalizeDubGenderMode(settings.dubGenderMode);
+                settings.dubHideSubtitles = Boolean(settings.dubHideSubtitles);
+                settings.dubMaleOrder = normalizeDubVoiceOrder(settings.dubMaleOrder, 'male');
+                settings.dubFemaleOrder = normalizeDubVoiceOrder(settings.dubFemaleOrder, 'female');
+                if (speakerTracker) {
+                    speakerTracker.setVoiceOrders(settings.dubMaleOrder, settings.dubFemaleOrder);
+                    if (typeof speakerTracker.setGenderMode === 'function') speakerTracker.setGenderMode(settings.dubGenderMode);
+                }
+                if (lookaheadClusterer) {
+                    lookaheadClusterer.setVoiceOrders(settings.dubMaleOrder, settings.dubFemaleOrder);
+                    if (typeof lookaheadClusterer.setGenderMode === 'function') lookaheadClusterer.setGenderMode(settings.dubGenderMode);
+                }
                 appliedDubVoice = settings.dubVoice;
                 settings.dubVolume = normalizeDubVolume(settings.dubVolume);
                 if (settings.voiceDubEnabled && supportsVoiceDubbing) {
+                    syncMseTapControl(false);
+                    syncBackgroundDubTimer();
                     prepareDubEngine(false);
                 }
                 settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
@@ -778,6 +807,11 @@
         cachedDubUnitsProfileKey = '';
         cachedDubUnits = [];
         lastSpokenUnitText = '';
+        autoDetectedVoiceId = '';
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
+        if (speakerTracker) speakerTracker.reset(settings.dubVoice, getConfiguredVoiceOrders(), settings.dubGenderMode);
+        resetLookaheadSpeakerState(true);
         cleanupDetachedVocalDuckers();
         isJustSynced = false;
         if (justSyncedTimer) {
@@ -834,7 +868,21 @@
         ]);
         menuBtn.addEventListener('click', toggleCard);
 
-        const group = el('div', { id: 'fysGroup' }, [mainBtn, menuBtn]);
+        const groupChildren = [mainBtn, menuBtn];
+        if (supportsVoiceDubbing) {
+            const dubPillBtn = el('button', { id: 'fysDubBtn', type: 'button' }, [
+                el('span', { className: 'fys-dub-dot' }),
+                buildDubSpeakerSvg(),
+                el('span', { id: 'fysDubBtnLabel', textContent: 'Dublaj' })
+            ]);
+            dubPillBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleDubCard();
+            });
+            groupChildren.push(dubPillBtn);
+        }
+
+        const group = el('div', { id: 'fysGroup' }, groupChildren);
 
         const ytSubBtn = rightControls.querySelector('.ytp-subtitles-button');
         if (ytSubBtn && ytSubBtn.parentNode) {
@@ -846,7 +894,45 @@
         }
 
         createControlCard();
+        if (supportsVoiceDubbing) createDubCard();
         updateUI();
+    }
+
+    function buildDubSpeakerSvg() {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2.3');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        p1.setAttribute('points', '11 5 6 9 2 9 2 15 6 15 11 19 11 5');
+        const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p2.setAttribute('d', 'M15.54 8.46a5 5 0 0 1 0 7.07');
+        const p3 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p3.setAttribute('d', 'M19.07 4.93a10 10 0 0 1 0 14.14');
+        svg.appendChild(p1);
+        svg.appendChild(p2);
+        svg.appendChild(p3);
+        return svg;
+    }
+
+    function buildFavRankSvg() {
+        return svgEl('svg', { width: '13', height: '13', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+            svgEl('line', { x1: '9', y1: '6', x2: '20', y2: '6' }),
+            svgEl('line', { x1: '9', y1: '12', x2: '20', y2: '12' }),
+            svgEl('line', { x1: '9', y1: '18', x2: '20', y2: '18' }),
+            svgEl('circle', { cx: '4.5', cy: '6', r: '1.2', fill: 'currentColor', stroke: 'none' }),
+            svgEl('circle', { cx: '4.5', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' }),
+            svgEl('circle', { cx: '4.5', cy: '18', r: '1.2', fill: 'currentColor', stroke: 'none' })
+        ]);
+    }
+
+    function buildAccordionChevronSvg() {
+        return svgEl('svg', { width: '11', height: '11', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+            svgEl('polyline', { points: '6 9 12 15 18 9' })
+        ]);
     }
 
     function createControlCard() {
@@ -980,98 +1066,6 @@
         ]);
         aiToggleBtn.addEventListener('click', handleInPlayerAiToggle);
 
-        const voiceDubBtn = el('button', {
-            id: 'fysVoiceDubToggle',
-            className: 'fys-toggle-row fys-dub-toggle',
-            type: 'button',
-            role: 'switch',
-            'aria-checked': String(Boolean(settings.voiceDubEnabled))
-        }, [
-            el('span', { className: 'fys-toggle-copy' }, [
-                el('span', { id: 'fysVoiceDubLabel', className: 'fys-toggle-title' }),
-                el('span', { id: 'fysVoiceDubHint', className: 'fys-toggle-example fys-dub-hint' })
-            ]),
-            el('span', { className: 'fys-switch-track' }, [
-                el('span', { className: 'fys-switch-thumb' })
-            ])
-        ]);
-        voiceDubBtn.addEventListener('click', handleVoiceDubToggle);
-
-        const curVoiceId = normalizeDubVoiceId(settings.dubVoice);
-        function buildInPlayerVoiceBtn(voiceEntry, spanClass) {
-            const btn = el('button', {
-                id: `fysDubVoice${voiceEntry.id.toUpperCase()}`,
-                className: `fys-dub-voice-pill ${spanClass}${curVoiceId === voiceEntry.id ? ' active' : ''}`,
-                type: 'button',
-                'data-dub-voice': voiceEntry.id,
-                textContent: voiceEntry.name,
-                'aria-pressed': String(curVoiceId === voiceEntry.id)
-            });
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                handleInPlayerDubVoiceSelect(voiceEntry.id);
-            });
-            return btn;
-        }
-        const maleVoiceBtns = [
-            buildInPlayerVoiceBtn(DUB_VOICES.m1, 'span-2'),
-            buildInPlayerVoiceBtn(DUB_VOICES.m2, 'span-2'),
-            buildInPlayerVoiceBtn(DUB_VOICES.m3, 'span-2'),
-            buildInPlayerVoiceBtn(DUB_VOICES.m4, 'span-3'),
-            buildInPlayerVoiceBtn(DUB_VOICES.m5, 'span-3')
-        ];
-        const femaleVoiceBtns = [
-            buildInPlayerVoiceBtn(DUB_VOICES.f1, 'span-2'),
-            buildInPlayerVoiceBtn(DUB_VOICES.f2, 'span-2'),
-            buildInPlayerVoiceBtn(DUB_VOICES.f3, 'span-2'),
-            buildInPlayerVoiceBtn(DUB_VOICES.f4, 'span-3'),
-            buildInPlayerVoiceBtn(DUB_VOICES.f5, 'span-3')
-        ];
-
-        const voiceDubDivider = el('div', { id: 'fysVoiceDubDivider', className: 'fys-hairline' });
-        const initialDubVisible = Boolean(supportsVoiceDubbing && settings.voiceDubEnabled);
-        const dubVolumeRow = el('div', {
-            id: 'fysDubVolumeRow',
-            className: 'fys-dub-vol-row',
-            style: { display: initialDubVisible ? 'flex' : 'none' }
-        }, [
-            el('div', { className: 'fys-dub-voice-grid' }, [
-                el('div', { className: 'fys-dub-voice-row' }, [
-                    el('span', { id: 'fysDubMaleLabel', className: 'fys-dub-gender-tag' }),
-                    el('div', { className: 'fys-dub-voice-tray', role: 'group' }, maleVoiceBtns)
-                ]),
-                el('div', { className: 'fys-dub-voice-row' }, [
-                    el('span', { id: 'fysDubFemaleLabel', className: 'fys-dub-gender-tag' }),
-                    el('div', { className: 'fys-dub-voice-tray', role: 'group' }, femaleVoiceBtns)
-                ])
-            ]),
-            el('div', { className: 'fys-dub-vol-head' }, [
-                el('span', { id: 'fysDubVolumeLabel', className: 'fys-dub-vol-label' }),
-                el('span', { id: 'fysDubVolumeVal', className: 'fys-dub-vol-val', textContent: `${normalizeDubVolume(settings.dubVolume)}%` })
-            ]),
-            el('input', {
-                id: 'fysDubVolumeSlider',
-                className: 'fys-dub-vol-slider',
-                type: 'range',
-                min: '50',
-                max: '200',
-                step: '5',
-                value: String(normalizeDubVolume(settings.dubVolume))
-            })
-        ]);
-        dubVolumeRow.hidden = !initialDubVisible;
-        const dubVolSliderEl = dubVolumeRow.querySelector('#fysDubVolumeSlider');
-        dubVolumeRow.addEventListener('click', (e) => e.stopPropagation());
-        dubVolSliderEl.addEventListener('input', (e) => {
-            e.stopPropagation();
-            handleInPlayerDubVolumeInput(e.target.value, false);
-        });
-        dubVolSliderEl.addEventListener('change', (e) => {
-            e.stopPropagation();
-            handleInPlayerDubVolumeInput(e.target.value, true);
-        });
-        dubVolSliderEl.addEventListener('keydown', (e) => e.stopPropagation());
-
         const filterSection = el('div', { className: 'fys-section fys-toggle-stack' }, [
             origLangToggleBtn,
             el('div', { className: 'fys-hairline' }),
@@ -1079,10 +1073,7 @@
             el('div', { className: 'fys-hairline' }),
             soundTagsBtn,
             el('div', { className: 'fys-hairline' }),
-            aiToggleBtn,
-            voiceDubDivider,
-            voiceDubBtn,
-            dubVolumeRow
+            aiToggleBtn
         ]);
 
         // Compact footer buttons (Generate when empty; Download .SRT when loaded)
@@ -1116,12 +1107,321 @@
         player.appendChild(card);
     }
 
+    function createDubCard() {
+        if (!supportsVoiceDubbing || document.getElementById('fysDubCard')) return;
+        const player = document.querySelector('.html5-video-player') || document.body;
+        if (!player) return;
+
+        const closeBtn = el('button', { id: 'fysDubCardClose', className: 'fys-close-btn', type: 'button', textContent: '✕' });
+        closeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleDubCard(false);
+        });
+
+        const header = el('div', { className: 'fys-card-header' }, [
+            el('div', { className: 'fys-card-title-wrap' }, [
+                el('span', { className: 'fys-logo-badge' }, [buildDubSpeakerSvg()]),
+                el('span', { id: 'fysDubCardTitle', className: 'fys-card-title', textContent: 'Sesli Dublaj (TR)' })
+            ]),
+            el('div', { className: 'fys-header-actions' }, [
+                el('span', { id: 'fysDubCardStatusPill', className: 'fys-status-pill' }),
+                closeBtn
+            ])
+        ]);
+
+        const voiceDubBtn = el('button', {
+            id: 'fysVoiceDubToggle',
+            className: 'fys-toggle-row fys-dub-toggle',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(Boolean(settings.voiceDubEnabled))
+        }, [
+            el('span', { className: 'fys-toggle-copy' }, [
+                el('span', { id: 'fysVoiceDubLabel', className: 'fys-toggle-title' }),
+                el('span', { id: 'fysVoiceDubHint', className: 'fys-toggle-example fys-dub-hint' })
+            ]),
+            el('span', { className: 'fys-switch-track' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        voiceDubBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            handleVoiceDubToggle();
+        });
+
+        const curVoiceId = normalizeDubVoiceId(settings.dubVoice);
+        function buildInPlayerVoiceBtn(voiceEntry, spanClass) {
+            const btn = el('button', {
+                id: `fysDubVoice${voiceEntry.id.toUpperCase()}`,
+                className: `fys-dub-voice-pill ${spanClass}${curVoiceId === voiceEntry.id ? ' active' : ''}`,
+                type: 'button',
+                'data-dub-voice': voiceEntry.id,
+                textContent: voiceEntry.name,
+                'aria-pressed': String(curVoiceId === voiceEntry.id)
+            });
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (favRankMode) {
+                    handleInPlayerFavVoicePick(voiceEntry.id);
+                } else {
+                    handleInPlayerDubVoiceSelect(voiceEntry.id);
+                }
+            });
+            return btn;
+        }
+        const maleVoiceBtns = [
+            buildInPlayerVoiceBtn(DUB_VOICES.m1, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m2, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m3, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m4, 'span-3'),
+            buildInPlayerVoiceBtn(DUB_VOICES.m5, 'span-3')
+        ];
+        const femaleVoiceBtns = [
+            buildInPlayerVoiceBtn(DUB_VOICES.f1, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f2, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f3, 'span-2'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f4, 'span-3'),
+            buildInPlayerVoiceBtn(DUB_VOICES.f5, 'span-3')
+        ];
+
+        const dubAutoToggleBtn = el('button', {
+            id: 'fysDubAutoToggle',
+            className: 'fys-dub-auto-row',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': 'false'
+        }, [
+            el('span', { id: 'fysDubAutoLabel', className: 'fys-dub-auto-title' }),
+            el('span', { className: 'fys-switch-track', 'aria-hidden': 'true' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        dubAutoToggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            handleAutoVoiceToggle();
+        });
+
+        function buildGenderModeBtn(id, mode) {
+            const btn = el('button', {
+                id,
+                className: 'fys-dub-mode-btn',
+                type: 'button',
+                'data-dub-gender-mode': mode
+            });
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                handleInPlayerGenderModeSelect(mode);
+            });
+            return btn;
+        }
+        const dubSpeakerCard = el('div', { id: 'fysDubSpeakerCard', className: 'fys-dub-speaker-card' }, [
+            dubAutoToggleBtn,
+            el('div', { id: 'fysDubGenderBar', className: 'fys-dub-mode-bar', role: 'group' }, [
+                buildGenderModeBtn('fysDubModeMale', 'male'),
+                buildGenderModeBtn('fysDubModeFemale', 'female'),
+                buildGenderModeBtn('fysDubModeAuto', 'auto')
+            ])
+        ]);
+
+        const dubFavBtn = el('button', {
+            id: 'fysDubFavBtn',
+            className: 'fys-dub-fav-btn',
+            type: 'button',
+            'aria-pressed': 'false'
+        }, [
+            buildFavRankSvg(),
+            el('span', { id: 'fysDubFavBtnLabel', textContent: 'Favori seslendirmenler' })
+        ]);
+        dubFavBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleInPlayerFavRankMode();
+        });
+
+        const dubFavSaveBtn = el('button', {
+            id: 'fysDubFavSaveBtn',
+            className: 'fys-dub-fav-save',
+            type: 'button'
+        });
+        dubFavSaveBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            commitInPlayerFavRankMode();
+        });
+
+        const dubFavResetBtn = el('button', {
+            id: 'fysDubFavResetBtn',
+            className: 'fys-dub-fav-sec',
+            type: 'button',
+            textContent: '↺'
+        });
+        dubFavResetBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            favDraftMale = [];
+            favDraftFemale = [];
+            favFirstGender = null;
+            updateUI();
+        });
+
+        const dubFavCancelBtn = el('button', {
+            id: 'fysDubFavCancelBtn',
+            className: 'fys-dub-fav-sec',
+            type: 'button'
+        });
+        dubFavCancelBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            cancelInPlayerFavRankMode();
+        });
+
+        const dubFavActions = el('div', { id: 'fysDubFavActions', className: 'fys-dub-fav-actions' }, [
+            dubFavSaveBtn,
+            dubFavResetBtn,
+            dubFavCancelBtn
+        ]);
+        dubFavActions.hidden = true;
+
+        const dubFavBanner = el('div', { id: 'fysDubFavBanner', className: 'fys-dub-fav-banner' });
+        dubFavBanner.hidden = true;
+
+        const dubVoicesToggleBtn = el('button', {
+            id: 'fysDubVoicesToggle',
+            className: 'fys-dub-voices-toggle',
+            type: 'button',
+            'aria-expanded': 'false',
+            'aria-controls': 'fysDubVoicesDrawer'
+        }, [
+            el('span', { id: 'fysDubVoicesTitle', className: 'fys-dub-voices-title', textContent: 'Seslendirmenler' }),
+            el('span', { className: 'fys-dub-voices-right' }, [
+                el('span', { id: 'fysDubVoicesActive', className: 'fys-dub-voices-active', textContent: 'Alex' }),
+                el('span', { className: 'fys-dub-voices-caret' }, [buildAccordionChevronSvg()])
+            ])
+        ]);
+        dubVoicesToggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            dubVoicesDrawerOpen = !dubVoicesDrawerOpen;
+            if (!dubVoicesDrawerOpen && favRankMode) cancelInPlayerFavRankMode(false);
+            updateUI();
+        });
+
+        const dubVoicesDrawer = el('div', { id: 'fysDubVoicesDrawer', className: 'fys-dub-voices-drawer' }, [
+            dubFavBtn,
+            dubFavBanner,
+            el('div', { id: 'fysDubVoiceGrid', className: 'fys-dub-voice-grid' }, [
+                el('div', { id: 'fysDubMaleRow', className: 'fys-dub-voice-row' }, [
+                    el('div', { className: 'fys-dub-row-head' }, [
+                        el('span', { id: 'fysDubMaleLabel', className: 'fys-dub-gender-tag' }),
+                        el('span', { id: 'fysDubMaleStepTag', className: 'fys-dub-step-tag' })
+                    ]),
+                    el('div', { className: 'fys-dub-voice-tray', role: 'group' }, maleVoiceBtns)
+                ]),
+                el('div', { id: 'fysDubFemaleRow', className: 'fys-dub-voice-row' }, [
+                    el('div', { className: 'fys-dub-row-head' }, [
+                        el('span', { id: 'fysDubFemaleLabel', className: 'fys-dub-gender-tag' }),
+                        el('span', { id: 'fysDubFemaleStepTag', className: 'fys-dub-step-tag' })
+                    ]),
+                    el('div', { className: 'fys-dub-voice-tray', role: 'group' }, femaleVoiceBtns)
+                ])
+            ]),
+            dubFavActions
+        ]);
+        dubVoicesDrawer.hidden = true;
+
+        const dubVoicesCard = el('div', { id: 'fysDubVoicesCard', className: 'fys-dub-voices-card' }, [
+            dubVoicesToggleBtn,
+            dubVoicesDrawer
+        ]);
+
+        const dubHideSubsBtn = el('button', {
+            id: 'fysDubHideSubsToggle',
+            className: 'fys-dub-hide-subs',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(Boolean(settings.dubHideSubtitles))
+        }, [
+            el('span', { id: 'fysDubHideSubsLabel', className: 'fys-dub-hide-subs-title' }),
+            el('span', { className: 'fys-switch-track', 'aria-hidden': 'true' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        dubHideSubsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            handleDubHideSubsToggle();
+        });
+
+        const dubVolumeRow = el('div', {
+            id: 'fysDubVolumeRow',
+            className: `fys-dub-vol-row${settings.voiceDubEnabled ? '' : ' is-standby'}`,
+            style: { display: supportsVoiceDubbing ? 'flex' : 'none' }
+        }, [
+            dubSpeakerCard,
+            dubVoicesCard,
+            dubHideSubsBtn,
+            el('div', { className: 'fys-dub-vol-box' }, [
+                el('div', { className: 'fys-dub-vol-head' }, [
+                    el('span', { id: 'fysDubVolumeLabel', className: 'fys-dub-vol-label' }),
+                    el('span', { id: 'fysDubVolumeVal', className: 'fys-dub-vol-val', textContent: `${normalizeDubVolume(settings.dubVolume)}%` })
+                ]),
+                el('input', {
+                    id: 'fysDubVolumeSlider',
+                    className: 'fys-dub-vol-slider',
+                    type: 'range',
+                    min: '50',
+                    max: '200',
+                    step: '5',
+                    value: String(normalizeDubVolume(settings.dubVolume))
+                })
+            ])
+        ]);
+        dubVolumeRow.hidden = !supportsVoiceDubbing;
+        const dubVolSliderEl = dubVolumeRow.querySelector('#fysDubVolumeSlider');
+        dubVolumeRow.addEventListener('click', (e) => e.stopPropagation());
+        dubVolSliderEl.addEventListener('input', (e) => {
+            e.stopPropagation();
+            handleInPlayerDubVolumeInput(e.target.value, false);
+        });
+        dubVolSliderEl.addEventListener('change', (e) => {
+            e.stopPropagation();
+            handleInPlayerDubVolumeInput(e.target.value, true);
+        });
+        dubVolSliderEl.addEventListener('keydown', (e) => e.stopPropagation());
+
+        const dubCardBody = el('div', { className: 'fys-card-body' }, [
+            el('div', { className: 'fys-section fys-toggle-stack' }, [
+                voiceDubBtn,
+                dubVolumeRow
+            ])
+        ]);
+
+        const dubCard = el('div', { id: 'fysDubCard', style: { display: 'none' } }, [
+            header,
+            dubCardBody
+        ]);
+        dubCard.addEventListener('click', (e) => e.stopPropagation());
+
+        player.appendChild(dubCard);
+    }
+
     function toggleCard() {
         const card = document.getElementById('fysCard');
+        const dubCard = document.getElementById('fysDubCard');
         if (!card) return;
         const isOpening = card.style.display === 'none' || card.style.display === '';
+        if (isOpening && dubCard) {
+            dubCard.style.display = 'none';
+            if (favRankMode) cancelInPlayerFavRankMode(false);
+        }
         card.style.display = isOpening ? 'block' : 'none';
         if (isOpening) updateUI();
+    }
+
+    function toggleDubCard(forceState) {
+        const dubCard = document.getElementById('fysDubCard');
+        const subCard = document.getElementById('fysCard');
+        if (!dubCard) return;
+        const curOpen = dubCard.style.display === 'block';
+        const isOpening = typeof forceState === 'boolean' ? forceState : !curOpen;
+        if (isOpening && subCard) subCard.style.display = 'none';
+        if (!isOpening && favRankMode) cancelInPlayerFavRankMode(false);
+        dubCard.style.display = isOpening ? 'block' : 'none';
+        updateUI();
     }
 
     function updateUI() {
@@ -1265,8 +1565,12 @@
             else aiHint.textContent = ui.aiHintYoutube;
         }
 
+        const dubPillBtn = document.getElementById('fysDubBtn');
+        const dubPillLabel = document.getElementById('fysDubBtnLabel');
+        const dubCardEl = document.getElementById('fysDubCard');
+        const dubCardTitle = document.getElementById('fysDubCardTitle');
+        const dubCardStatusPill = document.getElementById('fysDubCardStatusPill');
         const dubBtn = document.getElementById('fysVoiceDubToggle');
-        const dubDiv = document.getElementById('fysVoiceDubDivider');
         const dubLabel = document.getElementById('fysVoiceDubLabel');
         const dubHint = document.getElementById('fysVoiceDubHint');
         const dubVolRow = document.getElementById('fysDubVolumeRow');
@@ -1275,40 +1579,260 @@
         const dubVolLabel = document.getElementById('fysDubVolumeLabel');
         const dubVolVal = document.getElementById('fysDubVolumeVal');
         const dubVolSlider = document.getElementById('fysDubVolumeSlider');
-        if (dubBtn && dubDiv) {
-            const isDubOn = Boolean(settings.voiceDubEnabled);
-            const curVoiceMeta = getDubVoiceMeta(settings.dubVoice);
-            settings.dubVoice = curVoiceMeta.id;
-            const showDubVol = Boolean(supportsVoiceDubbing && isDubOn);
+        const dubAutoBtn = document.getElementById('fysDubAutoToggle');
+        const dubAutoLabel = document.getElementById('fysDubAutoLabel');
+        const dubSpeakerCard = document.getElementById('fysDubSpeakerCard');
+        const dubVoicesCard = document.getElementById('fysDubVoicesCard');
+        const dubVoicesToggle = document.getElementById('fysDubVoicesToggle');
+        const dubVoicesTitle = document.getElementById('fysDubVoicesTitle');
+        const dubVoicesActive = document.getElementById('fysDubVoicesActive');
+        const dubVoicesDrawer = document.getElementById('fysDubVoicesDrawer');
+        const isDubOn = Boolean(settings.voiceDubEnabled);
+        const isDubOpen = Boolean(dubCardEl && dubCardEl.style.display === 'block');
+
+        if (dubPillBtn) {
+            dubPillBtn.style.display = supportsVoiceDubbing ? 'inline-flex' : 'none';
+            dubPillBtn.classList.toggle('active', isDubOn && !dubEnginePreparing);
+            dubPillBtn.classList.toggle('loading', isDubOn && dubEnginePreparing);
+            dubPillBtn.classList.toggle('open', isDubOpen);
+            dubPillBtn.setAttribute('aria-expanded', String(isDubOpen));
+            dubPillBtn.title = ui.dubCardTitle || 'Dublaj';
+        }
+        if (dubPillLabel) dubPillLabel.textContent = ui.dubBtnLabel || 'Dublaj';
+        if (dubCardTitle) dubCardTitle.textContent = ui.dubCardTitle || 'Dublaj';
+        if (dubCardStatusPill) {
+            if (isDubOn && dubEnginePreparing) {
+                dubCardStatusPill.textContent = '...';
+                dubCardStatusPill.classList.remove('loaded');
+                dubCardStatusPill.classList.add('ai');
+            } else if (isDubOn) {
+                dubCardStatusPill.textContent = ui.activeChip || 'Aktif';
+                dubCardStatusPill.classList.add('loaded');
+                dubCardStatusPill.classList.remove('ai');
+            } else {
+                dubCardStatusPill.textContent = ui.dubStatusOff || ui.aiBadgeOff || 'Kapalı';
+                dubCardStatusPill.classList.remove('loaded');
+                dubCardStatusPill.classList.remove('ai');
+            }
+        }
+
+        if (dubBtn) {
+            const isAutoVoice = Boolean(settings.dubAutoVoice);
+            const genderMode = normalizeDubGenderMode(settings.dubGenderMode);
+            settings.dubGenderMode = genderMode;
+            settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
+            settings.dubMaleOrder = normalizeDubVoiceOrder(settings.dubMaleOrder, 'male');
+            settings.dubFemaleOrder = normalizeDubVoiceOrder(settings.dubFemaleOrder, 'female');
+            const defaultAutoVoice = genderMode === 'female'
+                ? settings.dubFemaleOrder[0]
+                : (genderMode === 'male' ? settings.dubMaleOrder[0] : settings.dubVoice);
+            const curVoiceMeta = getDubVoiceMeta(isAutoVoice ? (autoDetectedVoiceId || defaultAutoVoice) : settings.dubVoice);
             dubBtn.style.display = supportsVoiceDubbing ? 'flex' : 'none';
-            dubDiv.style.display = supportsVoiceDubbing ? 'block' : 'none';
             if (dubVolRow) {
-                dubVolRow.hidden = !showDubVol;
-                dubVolRow.style.display = showDubVol ? 'flex' : 'none';
+                dubVolRow.hidden = !supportsVoiceDubbing;
+                dubVolRow.style.display = supportsVoiceDubbing ? 'flex' : 'none';
+                dubVolRow.classList.toggle('is-standby', !isDubOn);
             }
             if (supportsVoiceDubbing) {
                 const curDubVol = normalizeDubVolume(settings.dubVolume);
                 dubBtn.classList.toggle('active', isDubOn);
                 dubBtn.setAttribute('aria-checked', String(isDubOn));
-                dubBtn.title = `${ui.voiceDubTitle}: ${ui.voiceDubHint}`;
-                if (dubLabel) dubLabel.textContent = ui.voiceDubTitle;
+                dubBtn.title = ui.dubMasterTitle || 'Sesli Dublaj';
+                if (dubLabel) dubLabel.textContent = ui.dubMasterTitle || 'Sesli Dublaj';
                 if (dubHint) {
-                    if (isDubOn && dubEnginePreparing) dubHint.textContent = ui.voiceDubPreparing;
-                    else dubHint.textContent = (isDubOn && dubReadyLabel) ? dubReadyLabel : ui.voiceDubHint;
+                    if (isDubOn && dubEnginePreparing) {
+                        dubHint.textContent = ui.voiceDubPreparing;
+                    } else if (isDubOn) {
+                        const epTxt = dubReadyEp === 'webgpu' ? 'WebGPU' : (dubReadyEp === 'wasm' ? 'CPU' : '');
+                        dubHint.textContent = epTxt
+                            ? `${ui.dubStatusReady || 'Hazır'} · ${epTxt}`
+                            : (ui.dubStatusReady || 'Hazır');
+                    } else {
+                        dubHint.textContent = ui.dubStatusOff || 'Kapalı';
+                    }
                 }
+                if (dubSpeakerCard) dubSpeakerCard.classList.toggle('active', isAutoVoice);
+                if (dubAutoBtn) {
+                    dubAutoBtn.classList.toggle('active', isAutoVoice);
+                    dubAutoBtn.setAttribute('aria-checked', String(isAutoVoice));
+                }
+                if (dubAutoLabel) dubAutoLabel.textContent = ui.dubAutoShortTitle || 'Çoklu seslendirmen';
+
+                const dubHideSubsBtnEl = document.getElementById('fysDubHideSubsToggle');
+                const dubHideSubsLabelEl = document.getElementById('fysDubHideSubsLabel');
+                const isHideSubsOn = Boolean(settings.dubHideSubtitles);
+                if (dubHideSubsBtnEl) {
+                    dubHideSubsBtnEl.classList.toggle('active', isHideSubsOn);
+                    dubHideSubsBtnEl.setAttribute('aria-checked', String(isHideSubsOn));
+                }
+                if (dubHideSubsLabelEl) {
+                    dubHideSubsLabelEl.textContent = ui.dubHideSubsTitle || 'Dublaj aktifken altyazı gizlensin';
+                }
+
+                const modeMaleBtn = document.getElementById('fysDubModeMale');
+                const modeFemaleBtn = document.getElementById('fysDubModeFemale');
+                const modeAutoBtn = document.getElementById('fysDubModeAuto');
+                const modePairs = [
+                    [modeMaleBtn, 'male', ui.dubModeMale || 'Sadece Erkek'],
+                    [modeFemaleBtn, 'female', ui.dubModeFemale || 'Sadece Kadın'],
+                    [modeAutoBtn, 'auto', ui.dubModeAuto || 'Oto Cinsiyet']
+                ];
+                for (const [mBtn, mKey, mText] of modePairs) {
+                    if (!mBtn) continue;
+                    const mActive = isAutoVoice && genderMode === mKey;
+                    mBtn.textContent = mText;
+                    mBtn.classList.toggle('active', mActive);
+                    mBtn.setAttribute('aria-pressed', String(mActive));
+                }
+
+                const voicesExpanded = Boolean(dubVoicesDrawerOpen || favRankMode);
+                if (dubVoicesCard) dubVoicesCard.classList.toggle('open', voicesExpanded);
+                if (dubVoicesToggle) dubVoicesToggle.setAttribute('aria-expanded', String(voicesExpanded));
+                if (dubVoicesTitle) dubVoicesTitle.textContent = ui.dubVoicesToggle || 'Seslendirmenler';
+                if (dubVoicesActive) dubVoicesActive.textContent = curVoiceMeta.name;
+                if (dubVoicesDrawer) dubVoicesDrawer.hidden = !voicesExpanded;
+
                 if (dubMaleLabel) dubMaleLabel.textContent = ui.dubVoiceMale || 'ERKEK';
                 if (dubFemaleLabel) dubFemaleLabel.textContent = ui.dubVoiceFemale || 'KADIN';
+
+                const favBtn = document.getElementById('fysDubFavBtn');
+                const favBtnLabel = document.getElementById('fysDubFavBtnLabel');
+                const favBanner = document.getElementById('fysDubFavBanner');
+                const favActions = document.getElementById('fysDubFavActions');
+                const favSaveBtn = document.getElementById('fysDubFavSaveBtn');
+                const favCancelBtn = document.getElementById('fysDubFavCancelBtn');
+                const maleRow = document.getElementById('fysDubMaleRow');
+                const femaleRow = document.getElementById('fysDubFemaleRow');
+                const maleStepTag = document.getElementById('fysDubMaleStepTag');
+                const femaleStepTag = document.getElementById('fysDubFemaleStepTag');
+
+                if (favBtnLabel) favBtnLabel.textContent = ui.dubFavBtn || 'Favori seslendirmenler';
+                if (favBtn) {
+                    favBtn.classList.toggle('active', favRankMode);
+                    favBtn.setAttribute('aria-pressed', String(favRankMode));
+                }
+                if (favSaveBtn) favSaveBtn.textContent = ui.dubFavSaveBtn || 'Sıralamayı kaydet';
+                if (favCancelBtn) favCancelBtn.textContent = ui.dubFavCancelBtn || 'İptal';
+                if (favActions) favActions.hidden = !favRankMode;
+
+                if (favRankMode) {
+                    const mLen = favDraftMale.length;
+                    const fLen = favDraftFemale.length;
+                    const mDone = mLen >= 5;
+                    const fDone = fLen >= 5;
+                    const allDone = mDone && fDone;
+                    let promptGender = null;
+                    let bannerText = '';
+                    let bannerClass = 'fys-dub-fav-banner';
+
+                    if (allDone) {
+                        bannerText = ui.dubFavAllDone || 'Tüm sıralama hazır! Kaydedebilirsiniz';
+                        bannerClass += ' is-complete';
+                    } else if (mDone && !fDone) {
+                        promptGender = 'female';
+                        bannerText = ui.dubFavNextFemale || 'Erkekler tamam! Şimdi KADIN sesleri 1\'den 5\'e seçin';
+                        bannerClass += ' is-next-step';
+                    } else if (fDone && !mDone) {
+                        promptGender = 'male';
+                        bannerText = ui.dubFavNextMale || 'Kadınlar tamam! Şimdi ERKEK sesleri 1\'den 5\'e seçin';
+                        bannerClass += ' is-next-step';
+                    } else if (favFirstGender === 'female') {
+                        promptGender = 'female';
+                        bannerText = `${ui.dubFavStepFemale || 'Kadın sesleri 1\'den 5\'e sırayla tıklayın'} (${fLen}/5)`;
+                    } else {
+                        promptGender = 'male';
+                        bannerText = `${ui.dubFavStepMale || 'Erkek sesleri 1\'den 5\'e sırayla tıklayın'} (${mLen}/5)`;
+                    }
+
+                    if (favBanner) {
+                        favBanner.hidden = false;
+                        favBanner.className = bannerClass;
+                        favBanner.textContent = bannerText;
+                    }
+                    if (favSaveBtn) {
+                        favSaveBtn.classList.toggle('is-ready', allDone);
+                    }
+                    if (maleRow) {
+                        maleRow.classList.toggle('is-fav-prompt', promptGender === 'male');
+                        maleRow.classList.toggle('is-fav-done', mDone);
+                    }
+                    if (femaleRow) {
+                        femaleRow.classList.toggle('is-fav-prompt', promptGender === 'female');
+                        femaleRow.classList.toggle('is-fav-done', fDone);
+                    }
+                    if (maleStepTag) {
+                        maleStepTag.hidden = false;
+                        maleStepTag.className = 'fys-dub-step-tag';
+                        if (mDone) {
+                            maleStepTag.textContent = `✓ ${ui.dubFavDoneTag || 'Tamamlandı'}`;
+                            maleStepTag.classList.add('is-done');
+                        } else if (promptGender === 'male' && fDone) {
+                            maleStepTag.textContent = ui.dubFavNowTag || 'Şimdi burayı seçin';
+                            maleStepTag.classList.add('is-prompt');
+                        } else {
+                            maleStepTag.textContent = `${mLen}/5`;
+                            if (promptGender === 'male') maleStepTag.classList.add('is-prompt');
+                        }
+                    }
+                    if (femaleStepTag) {
+                        femaleStepTag.hidden = false;
+                        femaleStepTag.className = 'fys-dub-step-tag';
+                        if (fDone) {
+                            femaleStepTag.textContent = `✓ ${ui.dubFavDoneTag || 'Tamamlandı'}`;
+                            femaleStepTag.classList.add('is-done');
+                        } else if (promptGender === 'female' && mDone) {
+                            femaleStepTag.textContent = ui.dubFavNowTag || 'Şimdi burayı seçin';
+                            femaleStepTag.classList.add('is-prompt');
+                        } else {
+                            femaleStepTag.textContent = `${fLen}/5`;
+                            if (promptGender === 'female') femaleStepTag.classList.add('is-prompt');
+                        }
+                    }
+                } else {
+                    if (favBanner) favBanner.hidden = true;
+                    if (favSaveBtn) favSaveBtn.classList.remove('is-ready');
+                    if (maleRow) {
+                        maleRow.classList.remove('is-fav-prompt', 'is-fav-done');
+                    }
+                    if (femaleRow) {
+                        femaleRow.classList.remove('is-fav-prompt', 'is-fav-done');
+                    }
+                    if (maleStepTag) maleStepTag.hidden = true;
+                    if (femaleStepTag) femaleStepTag.hidden = true;
+                }
+
                 for (const voiceMetaEntry of Object.values(DUB_VOICES)) {
                     const btn = document.getElementById(`fysDubVoice${voiceMetaEntry.id.toUpperCase()}`);
                     if (!btn) continue;
-                    const isVoiceActive = curVoiceMeta.id === voiceMetaEntry.id;
                     const gWord = voiceMetaEntry.gender === 'female' ? (ui.dubVoiceFemaleShort || 'Kadın') : (ui.dubVoiceMaleShort || 'Erkek');
-                    btn.textContent = voiceMetaEntry.name;
-                    btn.title = `${voiceMetaEntry.name} (${gWord})`;
-                    btn.classList.toggle('active', isVoiceActive);
-                    btn.setAttribute('aria-pressed', String(isVoiceActive));
+                    const orderList = voiceMetaEntry.gender === 'female' ? settings.dubFemaleOrder : settings.dubMaleOrder;
+                    const rankNum = orderList.indexOf(voiceMetaEntry.id) + 1;
+
+                    if (favRankMode) {
+                        const draftList = voiceMetaEntry.gender === 'female' ? favDraftFemale : favDraftMale;
+                        const pickIdx = draftList.indexOf(voiceMetaEntry.id);
+                        const isPicked = pickIdx >= 0;
+                        btn.classList.remove('active');
+                        btn.classList.toggle('is-flash-picked', isPicked);
+                        btn.setAttribute('aria-pressed', String(isPicked));
+                        btn.textContent = voiceMetaEntry.name;
+                        if (isPicked) {
+                            btn.appendChild(el('span', { className: 'fys-flash-rank', textContent: String(pickIdx + 1) }));
+                            btn.title = `${voiceMetaEntry.name} (${gWord} · #${pickIdx + 1})`;
+                        } else {
+                            btn.title = `${voiceMetaEntry.name} (${gWord})`;
+                        }
+                    } else {
+                        const isVoiceActive = curVoiceMeta.id === voiceMetaEntry.id;
+                        btn.classList.remove('is-flash-picked');
+                        btn.textContent = voiceMetaEntry.name;
+                        btn.title = `${voiceMetaEntry.name} (${gWord} · #${rankNum})`;
+                        btn.classList.toggle('active', isVoiceActive);
+                        btn.setAttribute('aria-pressed', String(isVoiceActive));
+                    }
                 }
-                if (dubVolLabel) dubVolLabel.textContent = ui.dubVolumeLabel;
+
+                if (dubVolLabel) dubVolLabel.textContent = ui.dubVolumeShort || ui.dubVolumeLabel;
                 if (dubVolVal) dubVolVal.textContent = `${curDubVol}%`;
                 if (dubVolSlider && Number(dubVolSlider.value) !== curDubVol) {
                     dubVolSlider.value = String(curDubVol);
@@ -3415,6 +3939,7 @@
     }
 
     const supportsVoiceDubbing = detectVoiceDubSupport();
+    const SpeakerDetectorApi = (typeof globalThis !== 'undefined' && globalThis.FixYtSubSpeakerDetector) ? globalThis.FixYtSubSpeakerDetector : null;
     const videoAudioGraphMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
     const activeVocalDuckGraphs = new Set();
     const dubHookedVideos = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
@@ -3438,6 +3963,361 @@
     let cachedDubUnitsProfileKey = '';
     let cachedDubUnits = [];
 
+    function getConfiguredVoiceOrders() {
+        return {
+            male: normalizeDubVoiceOrder(settings.dubMaleOrder, 'male'),
+            female: normalizeDubVoiceOrder(settings.dubFemaleOrder, 'female')
+        };
+    }
+
+    let speakerTracker = SpeakerDetectorApi ? new SpeakerDetectorApi.SpeakerVoiceTracker(settings.dubVoice, getConfiguredVoiceOrders(), settings.dubGenderMode) : null;
+    let mseTimeline = (SpeakerDetectorApi && SpeakerDetectorApi.MseAudioTimeline) ? new SpeakerDetectorApi.MseAudioTimeline(220) : null;
+    let lookaheadClusterer = (SpeakerDetectorApi && SpeakerDetectorApi.LookaheadSpeakerClusterer) ? new SpeakerDetectorApi.LookaheadSpeakerClusterer(settings.dubVoice, getConfiguredVoiceOrders(), settings.dubGenderMode) : null;
+    let mseDecodeCtx = null;
+    let mseDecodeChain = Promise.resolve();
+    let lookaheadJobInFlight = false;
+    let lookaheadRunEpoch = 0;
+    let mseTimelineEpoch = 0;
+    const lookaheadSettledUnits = new Set();
+    let autoDetectedVoiceId = '';
+    let lastSpeakerSampleAtMs = 0;
+    let autoProbeCueIdx = -1;
+    let autoProbeStartMs = 0;
+    let speakerTimeBuf = null;
+    let speakerFreqBuf = null;
+
+    function syncMseTapControl(forceReset = false) {
+        if (typeof window === 'undefined' || typeof window.postMessage !== 'function') return;
+        const enabled = Boolean(supportsVoiceDubbing && settings.voiceDubEnabled && settings.dubAutoVoice && mseTimeline);
+        try {
+            window.postMessage({
+                source: 'fys-ext',
+                type: 'FYS_MSE_TAP_CONTROL',
+                enabled,
+                reset: Boolean(forceReset)
+            }, '*');
+        } catch (e) { }
+    }
+
+    function resetLookaheadSpeakerState(clearMseTimeline = false) {
+        lookaheadRunEpoch += 1;
+        lookaheadJobInFlight = false;
+        lookaheadSettledUnits.clear();
+        if (lookaheadClusterer) {
+            lookaheadClusterer.reset(settings.dubVoice, getConfiguredVoiceOrders(), settings.dubGenderMode);
+        }
+        if (clearMseTimeline) {
+            mseTimelineEpoch += 1;
+            if (mseTimeline) mseTimeline.clear();
+            syncMseTapControl(true);
+        }
+    }
+
+    function float32ToBase64(f32) {
+        const bytes = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
+        const chunks = [];
+        for (let i = 0; i < bytes.length; i += 8192) {
+            chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)));
+        }
+        return btoa(chunks.join(''));
+    }
+
+    function float32ToInt16Base64(f32) {
+        const i16 = new Int16Array(f32.length);
+        for (let i = 0; i < f32.length; i++) {
+            const v = f32[i];
+            i16[i] = v >= 1 ? 32767 : (v <= -1 ? -32768 : Math.round(v * 32767));
+        }
+        const bytes = new Uint8Array(i16.buffer, i16.byteOffset, i16.byteLength);
+        const chunks = [];
+        for (let i = 0; i < bytes.length; i += 8192) {
+            chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)));
+        }
+        return btoa(chunks.join(''));
+    }
+
+    function getMseDecodeContext() {
+        if (mseDecodeCtx) return mseDecodeCtx;
+        const OfflineCtx = typeof OfflineAudioContext !== 'undefined'
+            ? OfflineAudioContext
+            : (typeof webkitOfflineAudioContext !== 'undefined' ? webkitOfflineAudioContext : null);
+        if (OfflineCtx) {
+            try {
+                mseDecodeCtx = new OfflineCtx(1, 16000, 16000);
+                return mseDecodeCtx;
+            } catch (e) { }
+        }
+        const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : null;
+        if (AudioCtx) {
+            try {
+                mseDecodeCtx = new AudioCtx();
+                return mseDecodeCtx;
+            } catch (e) { }
+        }
+        return null;
+    }
+
+    function buildPooledGenderPayload(needGenderList) {
+        if (!mseTimeline || !Array.isArray(needGenderList) || needGenderList.length === 0) return [];
+        const maxSamples = 72000; // 4.5s at 16kHz per speaker cluster
+        const payload = [];
+        for (let i = 0; i < needGenderList.length; i++) {
+            const entry = needGenderList[i];
+            const slices = [];
+            let totalLen = 0;
+            for (let c = 0; c < entry.clips.length && totalLen < maxSamples; c++) {
+                const cl = entry.clips[c];
+                const pcm = mseTimeline.extractSlice16k(cl.startSec, cl.endSec);
+                if (!pcm || pcm.length < 3200) continue;
+                const take = Math.min(pcm.length, maxSamples - totalLen);
+                slices.push(take < pcm.length ? pcm.subarray(0, take) : pcm);
+                totalLen += take;
+            }
+            if (totalLen < 6400) continue;
+            const pooled = new Float32Array(totalLen);
+            let off = 0;
+            for (let s = 0; s < slices.length; s++) {
+                pooled.set(slices[s], off);
+                off += slices[s].length;
+            }
+            payload.push({
+                uid: entry.uid,
+                durSec: Number((totalLen / 16000).toFixed(2)),
+                pcm16Int16B64: float32ToInt16Base64(pooled)
+            });
+        }
+        return payload;
+    }
+
+    function scheduleLookaheadSpeakerScan(units, videoTime) {
+        if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.dubAutoVoice || !dubEngineReady) return;
+        if (!mseTimeline || !lookaheadClusterer || !SpeakerDetectorApi || lookaheadJobInFlight) return;
+        if (!Array.isArray(units) || units.length === 0) return;
+
+        let startIdx = 0;
+        for (let i = 0; i < units.length; i++) {
+            if (units[i].end >= videoTime - 1.5) {
+                startIdx = i;
+                break;
+            }
+        }
+
+        const isInitialScan = !(lookaheadClusterer.speakers && lookaheadClusterer.speakers.length > 0);
+        // Fast progressive micro-batches: 6 cues (~14s) for <1s cold start, then 8 cues (~22s) steady-state
+        const batchCap = isInitialScan ? 6 : 8;
+        const maxWinSec = isInitialScan ? 14 : 22;
+        const batchMeta = [];
+        let firstWinStart = -1;
+        for (let i = startIdx; i < units.length && batchMeta.length < batchCap; i++) {
+            const u = units[i];
+            if (lookaheadSettledUnits.has(u.unitIdx)) continue;
+            if (!mseTimeline.hasCoverage(u.start, u.end)) {
+                if (u.start > videoTime + 2.0) break;
+                continue;
+            }
+            const dur = u.end - u.start;
+            const padL = dur >= 1.0 ? 0.08 : 0.01;
+            const padR = dur >= 1.0 ? 0.05 : 0.01;
+            const sliceStart = u.start + padL;
+            const sliceEnd = Math.max(sliceStart + 0.12, u.end - padR);
+            if (firstWinStart >= 0 && (sliceEnd - firstWinStart > maxWinSec || !mseTimeline.hasCoverage(firstWinStart, sliceEnd))) {
+                break;
+            }
+            if (firstWinStart < 0) firstWinStart = sliceStart;
+
+            batchMeta.push({
+                unitIdx: u.unitIdx,
+                startSec: sliceStart,
+                endSec: sliceEnd,
+                dur,
+                f0Hz: 0,
+                f0P25: 0,
+                f0Quantiles: null,
+                sub165: 0,
+                vtlHz: 0,
+                f4Hz: 0,
+                voicedFrames: 0,
+                framesT: Math.max(0, Math.floor(((sliceEnd - sliceStart) * 16000 - 400) / 160) + 1)
+            });
+            lookaheadSettledUnits.add(u.unitIdx);
+        }
+
+        if (batchMeta.length === 0) return;
+        const myEpoch = lookaheadRunEpoch;
+        lookaheadJobInFlight = true;
+
+        const genderMode = normalizeDubGenderMode(settings.dubGenderMode);
+        // Offload YIN/LPC acoustic extraction to the background speaker Web Worker only in Auto Gender mode
+        const computeAcoustics = genderMode === 'auto';
+
+        // Build contiguous audio window for PyAnnote Segmentation 3.0 + WeSpeaker ResNet34-LM in worker
+        let audioWindow = null;
+        const embedPayload = [];
+        const winStart = batchMeta[0].startSec;
+        const winEnd = batchMeta[batchMeta.length - 1].endSec;
+        const winPcm = (winEnd > winStart && mseTimeline.hasCoverage(winStart, winEnd))
+            ? mseTimeline.extractSlice16k(winStart, winEnd)
+            : null;
+
+        if (winPcm && winPcm.length >= 4800) {
+            audioWindow = {
+                startSec: winStart,
+                durSec: Number((winPcm.length / 16000).toFixed(3)),
+                pcm16Int16B64: float32ToInt16Base64(winPcm)
+            };
+            for (let i = 0; i < batchMeta.length; i++) {
+                const m = batchMeta[i];
+                if (m.endSec - m.startSec >= 0.28) {
+                    embedPayload.push({ cueIdx: m.unitIdx, startSec: m.startSec, endSec: m.endSec });
+                }
+            }
+        } else {
+            // Sparse fallback: send direct 80-bin Fbank per cue
+            for (let i = 0; i < batchMeta.length; i++) {
+                const m = batchMeta[i];
+                const pcm16 = mseTimeline.extractSlice16k(m.startSec, m.endSec);
+                if (!pcm16) continue;
+                if (computeAcoustics && typeof SpeakerDetectorApi.computeCueYINPitch16k === 'function') {
+                    const yin = SpeakerDetectorApi.computeCueYINPitch16k(pcm16, 0, pcm16.length);
+                    if (yin) {
+                        m.f0Hz = yin.f0Hz;
+                        m.f0P25 = yin.f0P25;
+                        m.f0Quantiles = yin.f0Quantiles;
+                        m.sub165 = yin.sub165;
+                        m.vtlHz = yin.vtlHz;
+                        m.f4Hz = yin.f4Hz;
+                        m.voicedFrames = yin.voicedFrames;
+                    }
+                }
+                const fbank = SpeakerDetectorApi.computeFbank80FromPcm16k(pcm16, 0, pcm16.length);
+                if (fbank && fbank.framesT >= 25) {
+                    m.framesT = fbank.framesT;
+                    embedPayload.push({ cueIdx: m.unitIdx, framesT: fbank.framesT, b64: float32ToBase64(fbank.data) });
+                }
+            }
+        }
+
+        const finishAndContinue = () => {
+            lookaheadJobInFlight = false;
+            if (myEpoch !== lookaheadRunEpoch || !settings.voiceDubEnabled || !settings.dubAutoVoice || !lookaheadClusterer) {
+                return;
+            }
+            const vid = document.querySelector('video');
+            const activeUnits = cachedDubUnits.length > 0 ? cachedDubUnits : [];
+            if (vid && activeUnits.length > 0) {
+                scheduleLookaheadSpeakerScan(activeUnits, vid.currentTime || 0);
+            }
+        };
+
+        const finalizeBatch = (embResults) => {
+            if (myEpoch !== lookaheadRunEpoch || !settings.voiceDubEnabled || !settings.dubAutoVoice || !lookaheadClusterer) {
+                lookaheadJobInFlight = false;
+                return;
+            }
+            const byCue = new Map();
+            if (Array.isArray(embResults)) {
+                for (let i = 0; i < embResults.length; i++) {
+                    byCue.set(embResults[i].cueIdx, embResults[i]);
+                }
+            }
+            const clusterItems = batchMeta.map((m) => {
+                const res = byCue.get(m.unitIdx);
+                const y = (res && res.yin) ? res.yin : null;
+                return {
+                    unitIdx: m.unitIdx,
+                    startSec: m.startSec,
+                    endSec: m.endSec,
+                    dur: m.dur,
+                    cleanSec: res && Number.isFinite(res.cleanSec) ? res.cleanSec : m.dur,
+                    isClean: res && typeof res.isClean === 'boolean' ? res.isClean : true,
+                    f0Hz: y ? y.f0Hz : m.f0Hz,
+                    f0P25: y ? y.f0P25 : m.f0P25,
+                    f0Quantiles: y ? y.f0Quantiles : m.f0Quantiles,
+                    sub165: y ? y.sub165 : m.sub165,
+                    vtlHz: y ? y.vtlHz : m.vtlHz,
+                    f4Hz: y ? y.f4Hz : m.f4Hz,
+                    voicedFrames: y ? y.voicedFrames : m.voicedFrames,
+                    framesT: res && res.framesT ? res.framesT : m.framesT,
+                    emb: res && res.emb ? res.emb : null
+                };
+            });
+            lookaheadClusterer.processWindow(clusterItems);
+
+            // Male-only and Female-only modes skip ECAPA-TDNN gender inference completely for maximum speed
+            if (normalizeDubGenderMode(settings.dubGenderMode) !== 'auto') {
+                finishAndContinue();
+                return;
+            }
+
+            // Classify gender of newly discovered / unlocked speaker clusters with neural ECAPA-TDNN
+            const needGender = typeof lookaheadClusterer.getSpeakersNeedingNeuralGender === 'function'
+                ? lookaheadClusterer.getSpeakersNeedingNeuralGender()
+                : [];
+            const genderItems = buildPooledGenderPayload(needGender);
+            if (genderItems.length === 0) {
+                finishAndContinue();
+                return;
+            }
+
+            sendDubMessage({ type: 'DUB_CLASSIFY_GENDER', genderItems })
+                .then((gRes) => {
+                    if (myEpoch === lookaheadRunEpoch && lookaheadClusterer && gRes && gRes.ok && Array.isArray(gRes.results)) {
+                        let anyFlipped = false;
+                        for (let i = 0; i < gRes.results.length; i++) {
+                            const r = gRes.results[i];
+                            if (lookaheadClusterer.applyNeuralGender(r.uid, r.logitDiff, r.durSec)) {
+                                anyFlipped = true;
+                            }
+                        }
+                        if (anyFlipped) {
+                            dubPrefetchedKeys.clear();
+                        }
+                    }
+                    finishAndContinue();
+                })
+                .catch(() => finishAndContinue());
+        };
+
+        if (embedPayload.length === 0) {
+            finalizeBatch([]);
+            return;
+        }
+
+        sendDubMessage({ type: 'DUB_EMBED_SPEAKERS', cues: embedPayload, audioWindow, computeAcoustics })
+            .then((res) => finalizeBatch(res && res.ok ? res.results : []))
+            .catch(() => finalizeBatch([]));
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('message', (ev) => {
+            if (ev.source !== window) return;
+            const d = ev && ev.data;
+            if (!d || d.source !== 'fys-mse-tap' || d.type !== 'FYS_MSE_CHUNK' || !(d.buf instanceof ArrayBuffer)) return;
+            if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.dubAutoVoice || lastAdPlayingState || !mseTimeline || !SpeakerDetectorApi) return;
+
+            const startSec = Number(d.startSec);
+            const buf = d.buf;
+            if (!Number.isFinite(startSec) || buf.byteLength < 64) return;
+            const decodeMseEpoch = mseTimelineEpoch;
+
+            mseDecodeChain = mseDecodeChain.then(async () => {
+                if (decodeMseEpoch !== mseTimelineEpoch || !settings.voiceDubEnabled || !settings.dubAutoVoice || !mseTimeline) return;
+                const dCtx = getMseDecodeContext();
+                if (!dCtx || typeof dCtx.decodeAudioData !== 'function') return;
+                try {
+                    const audioBuf = await dCtx.decodeAudioData(buf);
+                    if (decodeMseEpoch !== mseTimelineEpoch || !mseTimeline) return;
+                    const pcm16 = SpeakerDetectorApi.resampleAudioBufferTo16kMono(audioBuf);
+                    mseTimeline.addSegment(startSec, pcm16);
+                    const vid = document.querySelector('video');
+                    if (vid && cachedDubUnits.length > 0) {
+                        scheduleLookaheadSpeakerScan(cachedDubUnits, vid.currentTime || 0);
+                    }
+                } catch (e) { }
+            }).catch(() => { });
+        });
+    }
+
     function normalizeDubVolume(val) {
         const n = Number(val);
         if (!Number.isFinite(n)) return 100;
@@ -3448,7 +4328,13 @@
         const nextVoice = normalizeDubVoiceId(nextVoiceRaw);
         const ui = getBrowserUiStrings();
         settings.dubVoice = nextVoice;
-        if (appliedDubVoice === nextVoice) {
+        autoDetectedVoiceId = '';
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
+        if (speakerTracker) speakerTracker.reset(nextVoice, getConfiguredVoiceOrders(), settings.dubGenderMode);
+        resetLookaheadSpeakerState(false);
+        syncMseTapControl(false);
+        if (appliedDubVoice === nextVoice && !settings.dubAutoVoice) {
             updateUI();
             return;
         }
@@ -3469,11 +4355,258 @@
         updateUI();
     }
 
+    function applyDubAutoVoiceToggle(nextAuto, showToast) {
+        const autoOn = Boolean(nextAuto);
+        settings.dubAutoVoice = autoOn;
+        const genderMode = normalizeDubGenderMode(settings.dubGenderMode);
+        settings.dubGenderMode = genderMode;
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
+        dubPrefetchedKeys.clear();
+        const orders = getConfiguredVoiceOrders();
+        if (speakerTracker) speakerTracker.reset(settings.dubVoice, orders, genderMode);
+        resetLookaheadSpeakerState(false);
+        syncMseTapControl(false);
+        const ui = getBrowserUiStrings();
+        const vid = document.querySelector('video');
+        if (autoOn) {
+            if (genderMode === 'female') {
+                autoDetectedVoiceId = orders.female[0];
+            } else if (genderMode === 'male') {
+                autoDetectedVoiceId = orders.male[0];
+            } else {
+                const baseMeta = getDubVoiceMeta(settings.dubVoice);
+                autoDetectedVoiceId = baseMeta.gender === 'female' ? orders.female[0] : orders.male[0];
+            }
+            if (vid) ensureVideoVocalDucker(vid);
+            if (dubReadyEp) {
+                dubReadyLabel = formatDubReadyLabel(dubReadyEp, autoDetectedVoiceId, ui);
+            }
+            if (cachedDubUnits.length > 0 && dubEngineReady) {
+                scheduleLookaheadSpeakerScan(cachedDubUnits, vid ? vid.currentTime || 0 : 0);
+            }
+            if (showToast && supportsVoiceDubbing && settings.voiceDubEnabled) {
+                const modeLabel = genderMode === 'male'
+                    ? (ui.dubModeMale || 'Sadece Erkek')
+                    : (genderMode === 'female' ? (ui.dubModeFemale || 'Sadece Kadın') : (ui.dubModeAuto || 'Oto Cinsiyet'));
+                showMiniControlNotice(`${modeLabel} · ${getDubVoiceMeta(autoDetectedVoiceId).name}`, false, 'AI', 1800);
+            }
+        } else {
+            autoDetectedVoiceId = '';
+            if (supportsVoiceDubbing && settings.voiceDubEnabled) {
+                stopVoiceDubbing(vid);
+                sendDubMessage({ type: 'DUB_SET_VOICE', voice: normalizeDubVoiceId(settings.dubVoice) });
+            }
+        }
+        updateUI();
+    }
+
+    function applyDubGenderMode(nextModeRaw, showToast) {
+        const nextMode = normalizeDubGenderMode(nextModeRaw);
+        settings.dubGenderMode = nextMode;
+        settings.dubAutoVoice = true;
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
+        dubPrefetchedKeys.clear();
+        const orders = getConfiguredVoiceOrders();
+        if (speakerTracker) speakerTracker.reset(settings.dubVoice, orders, nextMode);
+        resetLookaheadSpeakerState(false);
+        syncMseTapControl(false);
+        if (nextMode === 'female') {
+            autoDetectedVoiceId = orders.female[0];
+        } else if (nextMode === 'male') {
+            autoDetectedVoiceId = orders.male[0];
+        } else {
+            const baseMeta = getDubVoiceMeta(settings.dubVoice);
+            autoDetectedVoiceId = baseMeta.gender === 'female' ? orders.female[0] : orders.male[0];
+        }
+        const ui = getBrowserUiStrings();
+        if (dubReadyEp) {
+            dubReadyLabel = formatDubReadyLabel(dubReadyEp, autoDetectedVoiceId, ui);
+        }
+        const vid = document.querySelector('video');
+        if (supportsVoiceDubbing && settings.voiceDubEnabled) {
+            if (vid) ensureVideoVocalDucker(vid);
+            stopVoiceDubbing(vid);
+            if (cachedDubUnits.length > 0 && dubEngineReady) {
+                scheduleLookaheadSpeakerScan(cachedDubUnits, vid ? vid.currentTime || 0 : 0);
+            }
+            if (showToast) {
+                const modeLabel = nextMode === 'male'
+                    ? (ui.dubModeMale || 'Sadece Erkek')
+                    : (nextMode === 'female' ? (ui.dubModeFemale || 'Sadece Kadın') : (ui.dubModeAuto || 'Oto Cinsiyet'));
+                showMiniControlNotice(`${modeLabel} · ${getDubVoiceMeta(autoDetectedVoiceId).name}`, false, 'AI', 1800);
+            }
+        }
+        updateUI();
+    }
+
+    function handleInPlayerGenderModeSelect(modeRaw) {
+        if (!supportsVoiceDubbing) return;
+        const nextMode = normalizeDubGenderMode(modeRaw);
+        const needEnableDub = !settings.voiceDubEnabled;
+        saveSettings(needEnableDub
+            ? { voiceDubEnabled: true, dubAutoVoice: true, dubGenderMode: nextMode }
+            : { dubAutoVoice: true, dubGenderMode: nextMode });
+        if (needEnableDub) {
+            activateVoiceDubbing(true);
+        }
+        applyDubGenderMode(nextMode, !needEnableDub);
+    }
+
+    function applyDubVoiceOrders(nextMaleRaw, nextFemaleRaw, showToast) {
+        const dubMaleOrder = normalizeDubVoiceOrder(nextMaleRaw, 'male');
+        const dubFemaleOrder = normalizeDubVoiceOrder(nextFemaleRaw, 'female');
+        settings.dubMaleOrder = dubMaleOrder;
+        settings.dubFemaleOrder = dubFemaleOrder;
+        if (speakerTracker && typeof speakerTracker.setVoiceOrders === 'function') {
+            speakerTracker.setVoiceOrders(dubMaleOrder, dubFemaleOrder);
+        }
+        if (lookaheadClusterer && typeof lookaheadClusterer.setVoiceOrders === 'function') {
+            lookaheadClusterer.setVoiceOrders(dubMaleOrder, dubFemaleOrder);
+        }
+        dubPrefetchedKeys.clear();
+        if (settings.dubAutoVoice) {
+            const gMode = normalizeDubGenderMode(settings.dubGenderMode);
+            if (gMode === 'female') {
+                autoDetectedVoiceId = dubFemaleOrder[0];
+            } else if (gMode === 'male') {
+                autoDetectedVoiceId = dubMaleOrder[0];
+            } else if (lookaheadClusterer && lookaheadClusterer.speakers && lookaheadClusterer.speakers.length > 0) {
+                const activeGender = autoDetectedVoiceId && getDubVoiceMeta(autoDetectedVoiceId).gender === 'female' ? 'female' : 'male';
+                autoDetectedVoiceId = activeGender === 'female' ? dubFemaleOrder[0] : dubMaleOrder[0];
+            } else if (speakerTracker && speakerTracker.currentVoiceId) {
+                autoDetectedVoiceId = speakerTracker.currentVoiceId;
+            }
+            if (showToast && supportsVoiceDubbing && settings.voiceDubEnabled) {
+                const ui = getBrowserUiStrings();
+                showMiniControlNotice(ui.dubPrioritySaved || 'Favori ses sırası güncellendi', false, 'TOP 5', 1600);
+            }
+        }
+        updateUI();
+    }
+
+    function toggleInPlayerFavRankMode() {
+        if (favRankMode) {
+            cancelInPlayerFavRankMode(true);
+            return;
+        }
+        dubVoicesDrawerOpen = true;
+        favRankMode = true;
+        favFirstGender = null;
+        favDraftMale = [];
+        favDraftFemale = [];
+        updateUI();
+    }
+
+    function cancelInPlayerFavRankMode(shouldRender = true) {
+        favRankMode = false;
+        favFirstGender = null;
+        favDraftMale = [];
+        favDraftFemale = [];
+        if (shouldRender) updateUI();
+    }
+
+    function handleInPlayerFavVoicePick(voiceIdRaw) {
+        const voiceId = normalizeDubVoiceId(voiceIdRaw);
+        const meta = getDubVoiceMeta(voiceId);
+        const gender = meta.gender === 'female' ? 'female' : 'male';
+        const draft = gender === 'female' ? favDraftFemale : favDraftMale;
+        const existingIdx = draft.indexOf(voiceId);
+        if (existingIdx >= 0) {
+            draft.splice(existingIdx, 1);
+            if (favDraftMale.length === 0 && favDraftFemale.length === 0) {
+                favFirstGender = null;
+            }
+        } else if (draft.length < 5) {
+            if (!favFirstGender) favFirstGender = gender;
+            draft.push(voiceId);
+        }
+        updateUI();
+    }
+
+    function commitInPlayerFavRankMode() {
+        const curMale = normalizeDubVoiceOrder(settings.dubMaleOrder, 'male');
+        const curFemale = normalizeDubVoiceOrder(settings.dubFemaleOrder, 'female');
+        const nextMale = favDraftMale.length > 0
+            ? normalizeDubVoiceOrder(favDraftMale.concat(curMale.filter((id) => !favDraftMale.includes(id))), 'male')
+            : curMale;
+        const nextFemale = favDraftFemale.length > 0
+            ? normalizeDubVoiceOrder(favDraftFemale.concat(curFemale.filter((id) => !favDraftFemale.includes(id))), 'female')
+            : curFemale;
+        favRankMode = false;
+        favFirstGender = null;
+        favDraftMale = [];
+        favDraftFemale = [];
+        saveSettings({ dubMaleOrder: nextMale, dubFemaleOrder: nextFemale });
+        applyDubVoiceOrders(nextMale, nextFemale, true);
+    }
+
+    function handleAutoVoiceToggle() {
+        if (!supportsVoiceDubbing) return;
+        const nextAuto = !settings.dubAutoVoice;
+        const needEnableDub = nextAuto && !settings.voiceDubEnabled;
+        saveSettings(needEnableDub
+            ? { voiceDubEnabled: true, dubAutoVoice: true }
+            : { dubAutoVoice: nextAuto });
+        if (needEnableDub) {
+            activateVoiceDubbing(true);
+        }
+        applyDubAutoVoiceToggle(nextAuto, !needEnableDub);
+    }
+
+    function handleDubHideSubsToggle() {
+        if (!supportsVoiceDubbing) return;
+        const nextHide = !settings.dubHideSubtitles;
+        saveSettings({ dubHideSubtitles: nextHide });
+        lastKaraokeKey = '';
+        lastDualRenderKey = '';
+        if (nextHide && settings.voiceDubEnabled) {
+            const textEl = document.getElementById('fysText');
+            if (textEl) hideText(textEl);
+        }
+        updateUI();
+    }
+
     function handleInPlayerDubVoiceSelect(nextVoiceRaw) {
         const nextVoice = normalizeDubVoiceId(nextVoiceRaw);
-        if (normalizeDubVoiceId(settings.dubVoice) === nextVoice) return;
-        saveSettings({ dubVoice: nextVoice });
+        if (!settings.dubAutoVoice && normalizeDubVoiceId(settings.dubVoice) === nextVoice) return;
+        settings.dubAutoVoice = false;
+        saveSettings({ dubVoice: nextVoice, dubAutoVoice: false });
         applyDubVoiceSwitch(nextVoice, true);
+    }
+
+    function sampleSpeakerAudio(video, intoProbe, force = false, bodyElapsedMs = 100) {
+        if (!settings.voiceDubEnabled || !settings.dubAutoVoice || !speakerTracker || !video) return false;
+        const nowMs = Date.now();
+        if (!force) {
+            if (!intoProbe && (nowMs - lastSpeakerSampleAtMs) < 22) return false;
+            if (intoProbe && (nowMs - lastSpeakerSampleAtMs) < 15) return false;
+        }
+        lastSpeakerSampleAtMs = nowMs;
+
+        const g = ensureVideoVocalDucker(video);
+        if (!g || g.mode !== 'webaudio' || !g.speakerAnalyser) return false;
+        if (g.ctx && g.ctx.state === 'suspended') {
+            g.ctx.resume().catch(() => { });
+        }
+        const analyser = g.speakerAnalyser;
+        if (!speakerTimeBuf || speakerTimeBuf.length !== analyser.fftSize) {
+            speakerTimeBuf = new Float32Array(analyser.fftSize);
+        }
+        if (!speakerFreqBuf || speakerFreqBuf.length !== analyser.frequencyBinCount) {
+            speakerFreqBuf = new Float32Array(analyser.frequencyBinCount);
+        }
+        analyser.getFloatTimeDomainData(speakerTimeBuf);
+        analyser.getFloatFrequencyData(speakerFreqBuf);
+        // Scale silence gate proportionally to user YouTube volume slider so quiet volume settings still track speech
+        const volFactor = Math.max(0.08, getUserVideoVolumeFactor(video));
+        const rmsFloor = Math.max(0.0018, 0.009 * volFactor);
+        const frame = speakerTracker.analyzer.analyzeFrame(speakerTimeBuf, speakerFreqBuf, (g.ctx && g.ctx.sampleRate) || 44100, rmsFloor);
+        if (!frame) return false;
+        const elapsedMs = (intoProbe && autoProbeStartMs > 0) ? Math.max(0, nowMs - autoProbeStartMs) : bodyElapsedMs;
+        speakerTracker.pushSample(frame, intoProbe, elapsedMs);
+        return true;
     }
 
     function getUserVideoVolumeFactor(video) {
@@ -3571,6 +4704,11 @@
                 dubPrefetchedKeys.clear();
                 dubReadyLabel = formatDubReadyLabel(dubReadyEp, settings.dubVoice, ui);
                 syncLiveDubGain(document.querySelector('video'));
+                syncMseTapControl(false);
+                if (cachedDubUnits.length > 0) {
+                    const vidEl = document.querySelector('video');
+                    scheduleLookaheadSpeakerScan(cachedDubUnits, vidEl ? vidEl.currentTime || 0 : 0);
+                }
                 updateUI();
                 if (showNotice) {
                     const epBadge = res.ep === 'webgpu' ? 'GPU' : (res.ep === 'wasm' ? 'CPU' : 'BETA');
@@ -3633,6 +4771,15 @@
                 const duckGain = ctx.createGain();
                 duckGain.gain.value = 1.0;
 
+                // Tap pre-duck raw audio into AnalyserNode so speaker pitch/formant detection hears clean speech even during ducking
+                let speakerAnalyser = null;
+                if (typeof ctx.createAnalyser === 'function') {
+                    speakerAnalyser = ctx.createAnalyser();
+                    speakerAnalyser.fftSize = 2048;
+                    speakerAnalyser.smoothingTimeConstant = 0;
+                    source.connect(speakerAnalyser);
+                }
+
                 source.connect(vocalFilter);
                 vocalFilter.connect(duckGain);
                 duckGain.connect(ctx.destination);
@@ -3641,7 +4788,7 @@
                     ctx.resume().catch(() => { });
                 }
                 cleanupDetachedVocalDuckers();
-                const graph = { mode: 'webaudio', ctx, vocalFilter, duckGain, isDucked: false };
+                const graph = { mode: 'webaudio', ctx, vocalFilter, duckGain, speakerAnalyser, isDucked: false };
                 videoAudioGraphMap.set(video, graph);
                 activeVocalDuckGraphs.add({ video, ctx });
                 return graph;
@@ -3735,6 +4882,8 @@
         }
         wasDubVideoPaused = true;
         dubClipPlaying = false;
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
         sendDubMessage({ type: 'DUB_PAUSE', playGeneration: dubPlayGen });
         setVideoDubDucking(video || document.querySelector('video'), false);
     }
@@ -3773,6 +4922,8 @@
         const hadActive = lastSpokenCueIdx !== -1 || wasDubVideoPaused || dubClipPlaying;
         lastSpokenCueIdx = -1;
         lastSpokenUnitText = '';
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
         lastDubLoopTime = -1;
         lastDubLoopWallMs = 0;
         wasDubVideoPaused = false;
@@ -3784,10 +4935,89 @@
         setVideoDubDucking(video || document.querySelector('video'), false);
     }
 
+    let lastRafTickMs = 0;
+    let dubBgInterval = null;
+
+    function pumpBackgroundVoiceDubbing(videoOverride) {
+        if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.subtitlesVisible || isGenerating || activeCues.length === 0) {
+            return;
+        }
+        const vid = getCurrentVideoId();
+        if (vid && vid !== currentVideoId) {
+            resetSubtitlesForNewVideo(vid);
+            return;
+        }
+        const video = videoOverride || document.querySelector('video');
+        if (!video) return;
+        const player = document.querySelector('#movie_player, .html5-video-player');
+        const adNow = syncAdPlaybackState(player);
+        const profile = getLangProfile(getEffectivePrimaryLang());
+        processVoiceDubbing(video, video.currentTime, adNow, profile);
+    }
+
+    function syncBackgroundDubTimer() {
+        const shouldRun = Boolean(
+            supportsVoiceDubbing
+            && settings.voiceDubEnabled
+            && typeof document !== 'undefined'
+            && document.hidden
+        );
+        if (shouldRun) {
+            if (!dubBgInterval) {
+                dubBgInterval = setInterval(() => {
+                    if (!settings.voiceDubEnabled || !document.hidden) {
+                        clearInterval(dubBgInterval);
+                        dubBgInterval = null;
+                        return;
+                    }
+                    pumpBackgroundVoiceDubbing();
+                }, 160);
+            }
+        } else if (dubBgInterval) {
+            clearInterval(dubBgInterval);
+            dubBgInterval = null;
+        }
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+            syncBackgroundDubTimer();
+            if (document.hidden && settings.voiceDubEnabled) {
+                pumpBackgroundVoiceDubbing();
+            }
+        });
+    }
+
+    function ensureSubtitlesReadyForDubbing() {
+        if (!getCurrentVideoId() || isYouTubeAdPlaying()) return;
+        if (activeCues.length === 0 && !isGenerating) {
+            generateNativeSubtitles(false);
+        } else if (activeCues.length > 0 && !settings.subtitlesVisible) {
+            saveSettings({ subtitlesVisible: true });
+        }
+    }
+
+    function activateVoiceDubbing(showNotice) {
+        const vid = document.querySelector('video');
+        hookDubVideoEvents(vid);
+        ensureVideoVocalDucker(vid);
+        syncMseTapControl(false);
+        syncBackgroundDubTimer();
+        prepareDubEngine(showNotice);
+        ensureSubtitlesReadyForDubbing();
+    }
+
     function hookDubVideoEvents(video) {
         if (!video || !dubHookedVideos || dubHookedVideos.has(video)) return;
         dubHookedVideos.add(video);
 
+        video.addEventListener('timeupdate', () => {
+            if (!supportsVoiceDubbing || !settings.voiceDubEnabled) return;
+            // Drive dubbing continuously from media playback clock whenever rAF is paused (background tab or occluded window)
+            if ((typeof document !== 'undefined' && document.hidden) || (lastRafTickMs > 0 && (Date.now() - lastRafTickMs) > 180)) {
+                pumpBackgroundVoiceDubbing(video);
+            }
+        });
         video.addEventListener('pause', () => {
             if (!supportsVoiceDubbing || !settings.voiceDubEnabled) return;
             pauseVoiceDubbing(video);
@@ -3795,6 +5025,7 @@
         video.addEventListener('play', () => {
             if (!supportsVoiceDubbing || !settings.voiceDubEnabled) return;
             resumeVoiceDubbing(video);
+            syncBackgroundDubTimer();
         });
         video.addEventListener('seeking', () => {
             if (!supportsVoiceDubbing) return;
@@ -3827,6 +5058,10 @@
     }
 
     function disposeDubEngine(video) {
+        if (dubBgInterval) {
+            clearInterval(dubBgInterval);
+            dubBgInterval = null;
+        }
         stopVoiceDubbing(video);
         dubEngineReady = false;
         dubEnginePreparing = false;
@@ -3836,6 +5071,12 @@
         cachedDubUnitsProfileKey = '';
         cachedDubUnits = [];
         lastSpokenUnitText = '';
+        autoDetectedVoiceId = '';
+        autoProbeCueIdx = -1;
+        autoProbeStartMs = 0;
+        if (speakerTracker) speakerTracker.reset(settings.dubVoice, getConfiguredVoiceOrders(), settings.dubGenderMode);
+        resetLookaheadSpeakerState(false);
+        syncMseTapControl(false);
         dubPrefetchedKeys.clear();
         cleanupDetachedVocalDuckers();
         sendDubMessage({ type: 'DUB_DISPOSE' });
@@ -3846,10 +5087,7 @@
         const nextVal = !settings.voiceDubEnabled;
         saveSettings({ voiceDubEnabled: nextVal });
         if (nextVal) {
-            const vid = document.querySelector('video');
-            hookDubVideoEvents(vid);
-            ensureVideoVocalDucker(vid);
-            prepareDubEngine(true);
+            activateVoiceDubbing(true);
         } else {
             hideMiniControlNotice();
             disposeDubEngine(document.querySelector('video'));
@@ -3974,27 +5212,61 @@
         return stripUniversalDubInterjections(cleaned);
     }
 
+    function collectSpeakerArrowStartTimesSec(json3) {
+        const times = [];
+        const evs = (json3 && Array.isArray(json3.events)) ? json3.events : null;
+        if (!evs) return times;
+        for (let i = 0; i < evs.length; i++) {
+            const ev = evs[i];
+            if (!ev || !Array.isArray(ev.segs)) continue;
+            const baseMs = typeof ev.tStartMs === 'number' ? ev.tStartMs : 0;
+            for (let k = 0; k < ev.segs.length; k++) {
+                const u = ev.segs[k] && ev.segs[k].utf8;
+                if (u && (u.includes('>>') || (k === 0 && /^\s*[-–—]\s*[A-Za-zÇĞIİÖŞÜçğıöşü"'“]/.test(u)))) {
+                    const off = typeof ev.segs[k].tOffsetMs === 'number' ? ev.segs[k].tOffsetMs : 0;
+                    times.push((baseMs + off) / 1000);
+                }
+            }
+        }
+        return times;
+    }
+
     /**
      * Merges rapid micro-cues ("Herkese selam." 0.28s + next line) into fluent natural phrases
      * so short utterances never get chopped mid-word while keeping exact visual sync.
      */
     function buildDubUnits(cues, profile) {
+        const arrowTimes = collectSpeakerArrowStartTimesSec(lastSourceJson3 || lastRawJson3);
+        let arrowPtr = 0;
         const items = [];
         for (let i = 0; i < cues.length; i++) {
-            const text = extractDubSpeakableText(cues[i].text, profile);
+            const c = cues[i];
+            const rawTrim = String(c.text || '').trim();
+            const hasDashTurn = /^[-–—]\s*[A-Za-zÇĞIİÖŞÜçğıöşü"'“]/.test(rawTrim);
+            const text = extractDubSpeakableText(c.text, profile);
             if (!text) continue;
-            items.push({ start: cues[i].start, end: cues[i].end, text });
+            let hasSpeakerArrow = hasDashTurn;
+            while (arrowPtr < arrowTimes.length && arrowTimes[arrowPtr] < c.start - 0.65) {
+                arrowPtr += 1;
+            }
+            if (arrowPtr < arrowTimes.length && arrowTimes[arrowPtr] <= c.start + 0.55) {
+                hasSpeakerArrow = true;
+            }
+            items.push({ start: c.start, end: c.end, text, hasSpeakerArrow });
         }
+        const autoVoiceActive = Boolean(settings.dubAutoVoice);
         const units = [];
         let i = 0;
         while (i < items.length) {
             let start = items[i].start;
             let end = items[i].end;
             let text = items[i].text;
+            const hasSpeakerArrow = items[i].hasSpeakerArrow;
             let merges = 0;
 
             while (i + 1 < items.length && merges < 2) {
                 const nxt = items[i + 1];
+                if (nxt.hasSpeakerArrow) break;
                 const gap = nxt.start - end;
                 if (gap > 0.28) break;
                 const curDur = end - start;
@@ -4002,11 +5274,17 @@
                 const combinedDur = nxt.end - start;
                 const combinedLen = text.length + 1 + nxt.text.length;
                 const curEndsSent = /[.!?…]["')\]»]*$/.test(text);
+                // In Auto Speaker mode, keep complete sentences separate so speaker changes aren't merged together
+                if (autoVoiceActive && curEndsSent) break;
 
+                const curCps = text.length / Math.max(0.35, curDur);
+                const nxtCps = nxt.text.length / Math.max(0.35, nxtDur);
+                const combinedCps = combinedLen / Math.max(0.35, combinedDur);
                 const shouldMerge =
                     (curDur < 1.15 && combinedLen <= 145 && combinedDur <= 6.8) ||
                     (nxtDur < 0.90 && nxt.text.length <= 28 && combinedLen <= 135 && combinedDur <= 5.2) ||
-                    (!curEndsSent && curDur < 2.2 && combinedLen <= 130 && combinedDur <= 3.8);
+                    (!curEndsSent && curDur < 2.2 && combinedLen <= 130 && combinedDur <= 3.8) ||
+                    (!curEndsSent && gap <= 0.22 && curCps > 24 && nxtCps < 23 && combinedCps <= curCps * 0.80 && combinedLen <= 195 && combinedDur <= 7.8);
 
                 if (!shouldMerge) break;
                 if (!/[.!?,;:…]["')\]»]*$/.test(text)) {
@@ -4021,7 +5299,9 @@
                 merges += 1;
             }
 
-            units.push({ unitIdx: units.length, start, end, text });
+            const prevUnit = units.length > 0 ? units[units.length - 1] : null;
+            const gapBefore = prevUnit ? Math.max(0, start - prevUnit.end) : 99;
+            units.push({ unitIdx: units.length, start, end, text, hasSpeakerArrow, gapBefore });
             i += 1;
         }
 
@@ -4030,27 +5310,33 @@
             const nxt = u + 1 < units.length ? units[u + 1] : null;
             const endsSent = /[.!?…]["')\]»]*$/.test(cur.text);
             const gapAfter = nxt ? (nxt.start - cur.end) : 99;
-            cur.keepContinuation = Boolean(!endsSent && nxt && gapAfter <= 0.25);
+            cur.keepContinuation = Boolean(!endsSent && nxt && !nxt.hasSpeakerArrow && gapAfter <= 0.25);
 
+            const curDensity = cur.text.length / Math.max(0.4, cur.end - cur.start);
+            const maxTailExt = curDensity > 20 ? 0.65 : 0.25;
             let hardEnd = cur.end;
             if (nxt) {
                 if (nxt.start < cur.end) {
                     hardEnd = nxt.start;
                 } else {
-                    hardEnd = Math.min(cur.end + 0.25, Math.max(cur.end, nxt.start - 0.04));
+                    hardEnd = Math.min(cur.end + maxTailExt, Math.max(cur.end, nxt.start - 0.04));
                 }
             }
-            cur.baseWindowSec = Math.min(11.5, Math.max(0.55, hardEnd - cur.start));
+            cur.baseWindowSec = Math.min(11.5, Math.max(0.40, hardEnd - cur.start));
         }
         return units;
     }
 
     function getActiveDubUnits(profile) {
-        const profileKey = (profile && profile.code) || '';
+        const profileKey = `${(profile && profile.code) || ''}|${settings.dubAutoVoice ? 'a1' : 'a0'}`;
         if (cachedDubSourceCues !== activeCues || cachedDubUnitsProfileKey !== profileKey) {
             cachedDubSourceCues = activeCues;
             cachedDubUnitsProfileKey = profileKey;
             cachedDubUnits = buildDubUnits(activeCues, profile);
+            lookaheadRunEpoch += 1;
+            lookaheadJobInFlight = false;
+            lookaheadSettledUnits.clear();
+            if (lookaheadClusterer) lookaheadClusterer.assignedByUnit.clear();
         }
         return cachedDubUnits;
     }
@@ -4117,38 +5403,135 @@
         const units = getActiveDubUnits(profile);
         if (units.length === 0) return;
 
+        const isBgClock = Boolean((typeof document !== 'undefined' && document.hidden) || (lastRafTickMs > 0 && (nowWallMs - lastRafTickMs) > 180));
+        const isAutoMode = Boolean(settings.dubAutoVoice && speakerTracker);
         let targetUnitIdx = findActiveCueIndex(units, t);
         const hangoverSec = Math.max(1.2, 1.8 * rate);
         if (dubClipPlaying && targetUnitIdx === -1 && lastSpokenCueIdx >= 0 && lastSpokenCueIdx < units.length && t > units[lastSpokenCueIdx].end + hangoverSec) {
             dubClipPlaying = false;
             setVideoDubDucking(video, false);
         }
+        // Pre-trigger early (-100ms foreground, -220ms background/occluded media clock) when ready
+        const preTriggerSec = isBgClock ? 0.22 : 0.10;
         if (targetUnitIdx === -1 && !dubClipPlaying) {
             const nextIdx = findUpcomingCueIdx(units, t);
-            if (nextIdx !== -1 && (units[nextIdx].start - t) / rate <= 0.10) {
-                targetUnitIdx = nextIdx;
+            if (nextIdx !== -1 && (units[nextIdx].start - t) / rate <= preTriggerSec) {
+                const hasLookaheadNext = Boolean(
+                    isAutoMode &&
+                    lookaheadClusterer &&
+                    lookaheadClusterer.assignedByUnit &&
+                    lookaheadClusterer.assignedByUnit.has(units[nextIdx].unitIdx)
+                );
+                if (!isAutoMode || hasLookaheadNext || isBgClock) {
+                    targetUnitIdx = nextIdx;
+                }
             }
         }
 
+        if (isAutoMode) {
+            if (mseTimeline) mseTimeline.pruneBefore(t, 25);
+            scheduleLookaheadSpeakerScan(units, t);
+        }
+
+        const isPendingDispatch = targetUnitIdx !== -1 && (targetUnitIdx !== lastSpokenCueIdx || units[targetUnitIdx].text !== lastSpokenUnitText);
+        if (isAutoMode && !isPendingDispatch) {
+            const bodyElapsedMs = targetUnitIdx !== -1
+                ? Math.max(0, Math.round(((t - units[targetUnitIdx].start) / rate) * 1000))
+                : 100;
+            sampleSpeakerAudio(video, false, false, bodyElapsedMs);
+        }
+
         // Dispatch active dub unit PLAY first (also re-sync if unit text updated dynamically via progressive AI)
-        if (targetUnitIdx !== -1 && (targetUnitIdx !== lastSpokenCueIdx || units[targetUnitIdx].text !== lastSpokenUnitText)) {
+        if (isPendingDispatch) {
             const unit = units[targetUnitIdx];
             const fullWinSec = unit.baseWindowSec / rate;
             const lateOffsetSec = Math.max(0, (t - unit.start) / rate);
-            const maxLateSec = Math.min(1.5, Math.max(0.50, fullWinSec * 0.55));
+            const maxLateSec = isBgClock
+                ? Math.min(2.0, Math.max(0.85, fullWinSec * 0.70))
+                : Math.min(1.5, Math.max(0.50, fullWinSec * 0.55));
             if (lateOffsetSec <= maxLateSec) {
+                let activeVoice = normalizeDubVoiceId(settings.dubVoice);
+                if (isAutoMode) {
+                    const lookaheadPick = lookaheadClusterer ? lookaheadClusterer.assignedByUnit.get(unit.unitIdx) : null;
+                    if (lookaheadPick && lookaheadPick.voiceId) {
+                        autoProbeCueIdx = -1;
+                        autoProbeStartMs = 0;
+                        activeVoice = normalizeDubVoiceId(lookaheadPick.voiceId);
+                        if (speakerTracker) {
+                            speakerTracker.currentVoiceId = activeVoice;
+                            speakerTracker.currentGender = lookaheadPick.gender || (activeVoice.startsWith('f') ? 'female' : 'male');
+                        }
+                    } else {
+                        const liveGraph = ensureVideoVocalDucker(video);
+                        const canProbeAudio = Boolean(liveGraph && liveGraph.mode === 'webaudio' && liveGraph.speakerAnalyser);
+                        const isContinuingProbe = autoProbeCueIdx === targetUnitIdx;
+                        const freshProbeN = isContinuingProbe
+                            ? (typeof speakerTracker.getFreshProbeCount === 'function' ? speakerTracker.getFreshProbeCount() : speakerTracker.probeSamples.length)
+                            : 0;
+                        const isTightContinuation = unit.gapBefore < 0.15 && !unit.hasSpeakerArrow && fullWinSec < 2.2;
+                        const adaptiveMaxSec = isTightContinuation
+                            ? Math.min(0.14, Math.max(0.06, fullWinSec * 0.18))
+                            : Math.min(0.42, Math.max(0.16, fullWinSec * 0.38));
+                        const maxHoldProbeSec = freshProbeN < 2
+                            ? (isTightContinuation ? adaptiveMaxSec : Math.max(0.22, adaptiveMaxSec))
+                            : Math.min(0.215, adaptiveMaxSec);
+                        const needsTurnProbe = !isBgClock
+                            && canProbeAudio
+                            && targetUnitIdx !== lastSpokenCueIdx
+                            && speakerTracker.shouldHoldForTurnProbe(unit)
+                            && lateOffsetSec < maxHoldProbeSec;
+                        if (needsTurnProbe) {
+                            let firstEntry = false;
+                            if (autoProbeCueIdx !== targetUnitIdx) {
+                                autoProbeCueIdx = targetUnitIdx;
+                                autoProbeStartMs = nowWallMs;
+                                speakerTracker.beginCueProbe(unit);
+                                firstEntry = true;
+                            }
+                            sampleSpeakerAudio(video, true, firstEntry);
+                            const elapsedProbeMs = nowWallMs - autoProbeStartMs;
+                            const curFreshN = typeof speakerTracker.getFreshProbeCount === 'function'
+                                ? speakerTracker.getFreshProbeCount()
+                                : speakerTracker.probeSamples.length;
+                            const curMaxHoldSec = curFreshN < 2
+                                ? (isTightContinuation ? adaptiveMaxSec : Math.max(0.22, adaptiveMaxSec))
+                                : Math.min(0.215, adaptiveMaxSec);
+                            const maxProbeMs = Math.round(curMaxHoldSec * 1000);
+                            const ready = typeof speakerTracker.hasReadyProbe === 'function'
+                                ? speakerTracker.hasReadyProbe(elapsedProbeMs)
+                                : speakerTracker.probeSamples.length >= 3;
+                            if (!ready && elapsedProbeMs < maxProbeMs) {
+                                return;
+                            }
+                        } else if (autoProbeCueIdx !== targetUnitIdx) {
+                            speakerTracker.beginCueProbe(unit);
+                            autoProbeStartMs = nowWallMs - Math.round(lateOffsetSec * 1000);
+                            sampleSpeakerAudio(video, true, true);
+                        }
+                        const picked = speakerTracker.selectVoiceForCue(unit);
+                        autoProbeCueIdx = -1;
+                        autoProbeStartMs = 0;
+                        activeVoice = normalizeDubVoiceId(picked.voiceId);
+                    }
+                    if (autoDetectedVoiceId !== activeVoice) {
+                        autoDetectedVoiceId = activeVoice;
+                        if (dubReadyEp) {
+                            dubReadyLabel = formatDubReadyLabel(dubReadyEp, activeVoice, getBrowserUiStrings());
+                        }
+                        updateUI();
+                    }
+                }
                 lastSpokenCueIdx = targetUnitIdx;
                 lastSpokenUnitText = unit.text;
                 if (dubDuckReleaseTimer) {
                     clearTimeout(dubDuckReleaseTimer);
                     dubDuckReleaseTimer = null;
                 }
-                const remSec = Math.max(0.45, fullWinSec - lateOffsetSec);
+                const remSec = Math.max(0.38, fullWinSec - lateOffsetSec);
                 dubClipPlaying = true;
                 setVideoDubDucking(video, true);
                 dubPlayGen += 1;
                 const playGenSent = dubPlayGen;
-                const activeVoice = normalizeDubVoiceId(settings.dubVoice);
                 sendDubMessage({
                     type: 'DUB_PLAY',
                     cueIdx: targetUnitIdx,
@@ -4167,14 +5550,20 @@
             }
         }
 
-        // Pre-synthesize the next 2 upcoming dub units at low priority using identical unit keys
+        // Pre-synthesize upcoming dub units (4 in background tabs for instant cache-hit transitions, 3 in foreground)
         const prefetchStart = targetUnitIdx !== -1 ? targetUnitIdx + 1 : findUpcomingCueIdx(units, t);
+        const prefetchWindow = isBgClock ? 4 : 3;
         if (prefetchStart >= 0) {
-            const activeVoice = normalizeDubVoiceId(settings.dubVoice);
-            for (let k = prefetchStart; k < Math.min(units.length, prefetchStart + 2); k++) {
+            const fallbackVoice = isAutoMode
+                ? normalizeDubVoiceId(autoDetectedVoiceId || (speakerTracker && speakerTracker.currentVoiceId) || settings.dubVoice)
+                : normalizeDubVoiceId(settings.dubVoice);
+            for (let k = prefetchStart; k < Math.min(units.length, prefetchStart + prefetchWindow); k++) {
                 const u = units[k];
+                const pfAssigned = isAutoMode && lookaheadClusterer ? lookaheadClusterer.assignedByUnit.get(u.unitIdx) : null;
+                if (isAutoMode && !pfAssigned && (u.hasSpeakerArrow || u.gapBefore >= 0.40)) break;
+                const pfVoice = pfAssigned ? normalizeDubVoiceId(pfAssigned.voiceId) : fallbackVoice;
                 const winSec = u.baseWindowSec / rate;
-                const pfKey = `${currentVideoId}|${activeVoice}|${k}|${u.text}|${Math.round(winSec * 5)}`;
+                const pfKey = `${currentVideoId}|${pfVoice}|${k}|${u.text}|${Math.round(winSec * 5)}`;
                 if (!dubPrefetchedKeys.has(pfKey)) {
                     rememberDubPrefetchKey(pfKey);
                     sendDubMessage({
@@ -4183,7 +5572,7 @@
                         text: u.text,
                         targetDurationSec: winSec,
                         keepContinuation: u.keepContinuation,
-                        voice: activeVoice
+                        voice: pfVoice
                     });
                 }
             }
@@ -4191,6 +5580,7 @@
     }
 
     function subtitleLoop() {
+        lastRafTickMs = Date.now();
         const vid = getCurrentVideoId();
         if (vid && vid !== currentVideoId) {
             resetSubtitlesForNewVideo(vid);
@@ -4217,6 +5607,12 @@
             } else {
                 const t = video.currentTime;
                 processVoiceDubbing(video, t, adNow, profile);
+                const hideVisualSubsForDub = Boolean(supportsVoiceDubbing && settings.voiceDubEnabled && settings.dubHideSubtitles);
+                if (hideVisualSubsForDub) {
+                    hideText(textEl);
+                    lastDualRenderKey = '';
+                    lastKaraokeKey = '';
+                } else {
                 const isDualActive = Boolean(settings.dualEnabled && hasDualTracks && dualCues.length > 0 && dualSecondaryTexts.length === dualCues.length);
                 if (isDualActive) {
                     const dualProfile = getLangProfile(normalizeDualLang(settings.dualLang, effectivePrimary));
@@ -4252,6 +5648,7 @@
                         else hideText(textEl);
                         lastKaraokeKey = '';
                     }
+                }
                 }
             }
         }
@@ -4298,8 +5695,21 @@
             settings.stripSoundTags = settings.stripSoundTags !== false;
             settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
             settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
+            settings.dubAutoVoice = Boolean(settings.dubAutoVoice);
+            settings.dubGenderMode = normalizeDubGenderMode(settings.dubGenderMode);
+            settings.dubHideSubtitles = Boolean(settings.dubHideSubtitles);
+            settings.dubMaleOrder = normalizeDubVoiceOrder(settings.dubMaleOrder, 'male');
+            settings.dubFemaleOrder = normalizeDubVoiceOrder(settings.dubFemaleOrder, 'female');
             settings.dubVolume = normalizeDubVolume(settings.dubVolume);
-            if (changes.dubVoice) {
+            if (changes.dubMaleOrder || changes.dubFemaleOrder) {
+                applyDubVoiceOrders(settings.dubMaleOrder, settings.dubFemaleOrder, false);
+            }
+            if (changes.dubGenderMode) {
+                applyDubGenderMode(settings.dubGenderMode, false);
+            } else if (changes.dubAutoVoice && !changes.dubVoice) {
+                applyDubAutoVoiceToggle(settings.dubAutoVoice, false);
+            }
+            if (changes.dubVoice && !settings.dubAutoVoice) {
                 applyDubVoiceSwitch(settings.dubVoice, false);
             }
             if (changes.dubVolume) {
@@ -4307,14 +5717,15 @@
             }
             if (changes.voiceDubEnabled) {
                 if (settings.voiceDubEnabled) {
-                    const vid = document.querySelector('video');
-                    hookDubVideoEvents(vid);
-                    ensureVideoVocalDucker(vid);
-                    prepareDubEngine(true);
+                    activateVoiceDubbing(true);
                 } else {
                     hideMiniControlNotice();
                     disposeDubEngine(document.querySelector('video'));
                 }
+            }
+            if (changes.dubHideSubtitles && settings.dubHideSubtitles && settings.voiceDubEnabled) {
+                const subTextEl = document.getElementById('fysText');
+                if (subTextEl) hideText(subTextEl);
             }
             settings.aiTranslateEnabled = Boolean(settings.aiTranslateEnabled);
             settings.geminiApiKey = String(settings.geminiApiKey || '');
@@ -4365,6 +5776,11 @@
                     subtitleMode: settings.subtitleMode,
                     fontSize: settings.fontSize,
                     stripSoundTags: settings.stripSoundTags !== false,
+                    voiceDubEnabled: Boolean(settings.voiceDubEnabled),
+                    dubAutoVoice: Boolean(settings.dubAutoVoice),
+                    dubGenderMode: normalizeDubGenderMode(settings.dubGenderMode),
+                    dubHideSubtitles: Boolean(settings.dubHideSubtitles),
+                    dubAutoLiveVoice: autoDetectedVoiceId || settings.dubVoice,
                     aiTranslateEnabled: Boolean(settings.aiTranslateEnabled),
                     activeUsingAi,
                     hasSubs: activeCues.length > 0,
@@ -4387,8 +5803,23 @@
                 return { ok: true };
             }
             if (msg.type === 'SYNC_DUB_VOICE') {
+                if (msg.dubAutoVoice === false) {
+                    settings.dubAutoVoice = false;
+                }
                 applyDubVoiceSwitch(msg.dubVoice, true);
                 return { ok: true, dubVoice: settings.dubVoice };
+            }
+            if (msg.type === 'SYNC_DUB_AUTO') {
+                applyDubAutoVoiceToggle(msg.dubAutoVoice, true);
+                return { ok: true, dubAutoVoice: settings.dubAutoVoice, dubAutoLiveVoice: autoDetectedVoiceId || settings.dubVoice };
+            }
+            if (msg.type === 'SYNC_DUB_GENDER_MODE') {
+                applyDubGenderMode(msg.dubGenderMode, true);
+                return { ok: true, dubGenderMode: settings.dubGenderMode, dubAutoVoice: settings.dubAutoVoice, dubAutoLiveVoice: autoDetectedVoiceId || settings.dubVoice };
+            }
+            if (msg.type === 'SYNC_DUB_VOICE_ORDER') {
+                applyDubVoiceOrders(msg.dubMaleOrder, msg.dubFemaleOrder, false);
+                return { ok: true, dubMaleOrder: settings.dubMaleOrder, dubFemaleOrder: settings.dubFemaleOrder };
             }
             if (msg.type === 'DUB_EVENT') {
                 if (msg.event === 'ended' && msg.playGeneration === dubPlayGen) {
@@ -4401,7 +5832,15 @@
                         }
                         setVideoDubDucking(video, false);
                     } else {
-                        scheduleDubDuckRelease(video, 160);
+                        // In background/occluded tabs where rAF is paused, immediately pump the next cue on clip end!
+                        const isBgWake = (typeof document !== 'undefined' && document.hidden)
+                            || (lastRafTickMs > 0 && (Date.now() - lastRafTickMs) > 180);
+                        if (isBgWake) {
+                            pumpBackgroundVoiceDubbing(video);
+                        }
+                        if (!dubClipPlaying) {
+                            scheduleDubDuckRelease(video, 160);
+                        }
                     }
                 }
                 return { ok: true };
@@ -4418,13 +5857,31 @@
                 card.style.display = 'none';
             }
         }
+        const dubCard = document.getElementById('fysDubCard');
+        const dubBtn = document.getElementById('fysDubBtn');
+        if (dubCard && dubCard.style.display === 'block') {
+            if (!dubCard.contains(e.target) && (!dubBtn || !dubBtn.contains(e.target))) {
+                if (favRankMode) cancelInPlayerFavRankMode(false);
+                dubCard.style.display = 'none';
+                updateUI();
+            }
+        }
     });
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            if (favRankMode) {
+                cancelInPlayerFavRankMode(true);
+                return;
+            }
             const card = document.getElementById('fysCard');
             if (card && card.style.display === 'block') {
                 card.style.display = 'none';
+            }
+            const dubCard = document.getElementById('fysDubCard');
+            if (dubCard && dubCard.style.display === 'block') {
+                dubCard.style.display = 'none';
+                updateUI();
             }
         }
     });
