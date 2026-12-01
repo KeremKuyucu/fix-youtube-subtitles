@@ -544,6 +544,43 @@
     margin-bottom: 0;
 }
 
+.fys-lang-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.fys-lang-row .fys-section-label {
+    margin-bottom: 0;
+    flex-shrink: 0;
+}
+
+.fys-lang-select {
+    flex: 1;
+    min-width: 0;
+    max-width: 158px;
+    height: 28px;
+    padding: 0 22px 0 8px;
+    border-radius: 7px;
+    border: 1px solid #dad3c5;
+    background-color: #faf8f3;
+    color: #16181d;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    outline: none;
+    text-overflow: ellipsis;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.fys-lang-select:hover,
+.fys-lang-select:focus {
+    border-color: #16181d;
+    background-color: #ffffff;
+}
+
 .fys-stepper {
     display: inline-flex;
     align-items: center;
@@ -656,7 +693,7 @@
     transition: opacity 0.14s ease;
 }
 
-.fys-toggle-row.active .fys-toggle-example {
+#fysSoundTagsToggle.active .fys-toggle-example {
     text-decoration: line-through;
     opacity: 0.65;
 }

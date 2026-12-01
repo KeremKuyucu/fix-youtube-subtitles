@@ -55,6 +55,7 @@
         dualSecondaryColor: '#FFE066',
         dualSecondaryScale: 85,
         stripSoundTags: true,
+        continuationEllipsis: false,
         voiceDubEnabled: false,
         dubVoice: 'm1',
         dubAutoVoice: false,
@@ -306,6 +307,7 @@
                 settings.dualSecondaryColor = normalizeHexColor(settings.dualSecondaryColor, STORAGE_DEFAULTS.dualSecondaryColor);
                 settings.dualSecondaryScale = normalizeDualScale(settings.dualSecondaryScale);
                 settings.stripSoundTags = settings.stripSoundTags !== false;
+                settings.continuationEllipsis = Boolean(settings.continuationEllipsis);
                 settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
                 settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
                 settings.dubAutoVoice = Boolean(settings.dubAutoVoice);
@@ -954,6 +956,19 @@
             ])
         ]);
 
+        // Compact in-player subtitle language selector (all 18 languages + original)
+        const langSelect = el('select', { id: 'fysLangSelect', className: 'fys-lang-select' });
+        langSelect.addEventListener('change', () => setTargetLangFromPlayer(langSelect.value));
+        langSelect.addEventListener('keydown', (e) => e.stopPropagation());
+        langSelect.addEventListener('click', (e) => e.stopPropagation());
+
+        const langSection = el('div', { className: 'fys-section' }, [
+            el('div', { className: 'fys-lang-row' }, [
+                el('span', { id: 'fysLabelLang', className: 'fys-section-label' }),
+                langSelect
+            ])
+        ]);
+
         // Style segmented switcher (KARAOKE | NORMAL)
         const modeKaraokeBtn = el('button', { id: 'fysModeKaraokeBtn', className: 'fys-seg-btn', type: 'button' });
         const modePlainBtn = el('button', { id: 'fysModePlainBtn', className: 'fys-seg-btn', type: 'button' });
@@ -1044,6 +1059,24 @@
         ]);
         soundTagsBtn.addEventListener('click', () => setStripSoundTags(!settings.stripSoundTags));
 
+        // Optional toggle for adding "..." on split/unfinished subtitle sentences (display-only, never sent to TTS)
+        const ellipsisBtn = el('button', {
+            id: 'fysEllipsisToggle',
+            className: 'fys-toggle-row',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(Boolean(settings.continuationEllipsis))
+        }, [
+            el('span', { className: 'fys-toggle-copy' }, [
+                el('span', { id: 'fysEllipsisLabel', className: 'fys-toggle-title' }),
+                el('span', { id: 'fysEllipsisExample', className: 'fys-toggle-example' })
+            ]),
+            el('span', { className: 'fys-switch-track' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        ellipsisBtn.addEventListener('click', () => setContinuationEllipsis(!settings.continuationEllipsis));
+
         // Clear toggle for optional Gemini AI translation (uses user's own API key from popup)
         const aiToggleBtn = el('button', {
             id: 'fysAiToggle',
@@ -1073,6 +1106,8 @@
             el('div', { className: 'fys-hairline' }),
             soundTagsBtn,
             el('div', { className: 'fys-hairline' }),
+            ellipsisBtn,
+            el('div', { className: 'fys-hairline' }),
             aiToggleBtn
         ]);
 
@@ -1092,6 +1127,7 @@
         const footer = el('div', { className: 'fys-footer' }, [genBtn, exportSrtBtn]);
 
         const cardBody = el('div', { className: 'fys-card-body' }, [
+            langSection,
             styleSection,
             sizeSection,
             el('div', { className: 'fys-hairline' }),
@@ -1473,6 +1509,36 @@
             }
         }
 
+        const labelLang = document.getElementById('fysLabelLang');
+        if (labelLang) labelLang.textContent = ui.nativeLangTitle;
+
+        const langSelect = document.getElementById('fysLangSelect');
+        if (langSelect) {
+            if (langSelect.options.length === 0) {
+                for (const item of POPULAR_LANGUAGES) {
+                    const opt = document.createElement('option');
+                    opt.value = item.code;
+                    opt.textContent = `${item.short} · ${item.name}`;
+                    langSelect.appendChild(opt);
+                }
+                const autoOpt = document.createElement('option');
+                autoOpt.value = 'auto';
+                autoOpt.id = 'fysLangAutoOpt';
+                langSelect.appendChild(autoOpt);
+            }
+            const autoOptEl = document.getElementById('fysLangAutoOpt');
+            if (autoOptEl) autoOptEl.textContent = `AUTO · ${ui.keepOriginalTitle || 'Orijinal'}`;
+            const curCode = isAuto ? 'auto' : String(settings.targetLang || DEFAULT_PRIMARY_LANG);
+            if (!Array.from(langSelect.options).some((o) => o.value === curCode)) {
+                const customOpt = document.createElement('option');
+                customOpt.value = curCode;
+                customOpt.textContent = `${langMeta.short} · ${langMeta.name}`;
+                langSelect.insertBefore(customOpt, autoOptEl || null);
+            }
+            if (langSelect.value !== curCode) langSelect.value = curCode;
+            langSelect.title = ui.nativeLangTitle;
+        }
+
         const labelStyle = document.getElementById('fysLabelStyle');
         if (labelStyle) labelStyle.textContent = ui.styleTitle;
 
@@ -1534,6 +1600,18 @@
         }
         if (soundLabel) soundLabel.textContent = ui.soundTagsTitle;
         if (soundEx) soundEx.textContent = ui.soundTagsExample;
+
+        const ellipsisBtn = document.getElementById('fysEllipsisToggle');
+        const ellipsisLabel = document.getElementById('fysEllipsisLabel');
+        const ellipsisEx = document.getElementById('fysEllipsisExample');
+        if (ellipsisBtn) {
+            const isEllipsisOn = Boolean(settings.continuationEllipsis);
+            ellipsisBtn.classList.toggle('active', isEllipsisOn);
+            ellipsisBtn.setAttribute('aria-checked', String(isEllipsisOn));
+            ellipsisBtn.title = `${ui.continuationEllipsisTitle}: ${ui.continuationEllipsisExample}`;
+        }
+        if (ellipsisLabel) ellipsisLabel.textContent = ui.continuationEllipsisTitle;
+        if (ellipsisEx) ellipsisEx.textContent = ui.continuationEllipsisExample;
 
         const aiBtn = document.getElementById('fysAiToggle');
         const aiLabel = document.getElementById('fysAiLabel');
@@ -2107,6 +2185,43 @@
         saveSettings({ stripSoundTags: nextVal });
         rebuildActiveSubtitlesFromCache();
         updateUI();
+    }
+
+    function setContinuationEllipsis(enabled) {
+        const nextVal = Boolean(enabled);
+        saveSettings({ continuationEllipsis: nextVal });
+        lastKaraokeKey = '';
+        lastDualRenderKey = '';
+        updateUI();
+    }
+
+    function setTargetLangFromPlayer(nextCode) {
+        const cleanCode = String(nextCode || '').trim();
+        if (!cleanCode) return;
+        if (isAutoLanguageCode(cleanCode)) {
+            const manualFallback = (!isAutoLanguageCode(settings.targetLang) && settings.targetLang)
+                ? settings.targetLang
+                : (settings.lastManualLang || DEFAULT_PRIMARY_LANG);
+            saveSettings({
+                lastManualLang: manualFallback,
+                targetLang: 'auto',
+                aiTranslateEnabled: false
+            });
+            activeUsingAi = false;
+        } else {
+            const patch = {
+                targetLang: cleanCode,
+                lastManualLang: cleanCode
+            };
+            if (normalizeDualLang(settings.dualLang, cleanCode) !== settings.dualLang) {
+                patch.dualLang = normalizeDualLang(settings.dualLang, cleanCode);
+            }
+            saveSettings(patch);
+        }
+        updateUI();
+        if ((activeCues.length > 0 || lastRawJson3 || lastSourceJson3) && loadedLang !== settings.targetLang && !isGenerating) {
+            generateNativeSubtitles(false);
+        }
     }
 
     function handleOriginalLangToggle() {
@@ -3827,6 +3942,67 @@
         }
     }
 
+    /**
+     * Determine whether two adjacent cues/segments belong to the same split sentence.
+     * Used strictly for optional visual continuation ellipses ("..."); never alters TTS or SRT text.
+     */
+    const CONTINUATION_MAX_GAP_SEC = 0.85;
+    const SENTENCE_TERMINAL_RE = /[.!?…。「」！？؟؛:;—–-]["'”’)\]}»›]*$/;
+    const PURE_TAG_RE = /^[\[(（【][^\]\)）】]{1,48}[\]\)）】]$/;
+    const SPEAKER_TURN_PREFIX_RE = /^(?:[-–—]\s+|>>+\s*|>\s+)/;
+
+    function isContinuationPair(prevItem, nextItem) {
+        if (!prevItem || !nextItem) return false;
+        const prevText = String(prevItem.text || '').trim();
+        const nextText = String(nextItem.text || '').trim();
+        if (!prevText || !nextText) return false;
+        if (PURE_TAG_RE.test(prevText) || PURE_TAG_RE.test(nextText)) return false;
+        if (SPEAKER_TURN_PREFIX_RE.test(nextText)) return false;
+        if (typeof prevItem.end === 'number' && typeof nextItem.start === 'number') {
+            if ((nextItem.start - prevItem.end) > CONTINUATION_MAX_GAP_SEC) return false;
+        }
+        return !SENTENCE_TERMINAL_RE.test(prevText);
+    }
+
+    function formatDisplayCueText(items, idx, enabled) {
+        if (!Array.isArray(items) || idx < 0 || idx >= items.length) return '';
+        const raw = String(items[idx].text || '');
+        if (!enabled) return raw;
+        let out = raw.trim();
+        if (!out) return raw;
+        const hasPrevCont = idx > 0 && isContinuationPair(items[idx - 1], items[idx]);
+        const hasNextCont = idx + 1 < items.length && isContinuationPair(items[idx], items[idx + 1]);
+        if (hasPrevCont && !/^(?:\.\.\.|…)/.test(out)) {
+            out = '...' + out;
+        }
+        if (hasNextCont && !/(?:\.\.\.|…)$/.test(out)) {
+            out = out.replace(/[,،、]\s*$/, '') + '...';
+        }
+        return out;
+    }
+
+    function applyContinuationEllipsisToWords(segments, segIdx, words, enabled) {
+        if (!enabled || !Array.isArray(words) || words.length === 0) return words;
+        const hasPrevCont = segIdx > 0 && isContinuationPair(segments[segIdx - 1], segments[segIdx]);
+        const hasNextCont = segIdx + 1 < segments.length && isContinuationPair(segments[segIdx], segments[segIdx + 1]);
+        if (!hasPrevCont && !hasNextCont) return words;
+        const cloned = words.slice();
+        if (hasPrevCont) {
+            const first = cloned[0];
+            if (first && first.word && !/^(?:\.\.\.|…)/.test(first.word)) {
+                cloned[0] = { ...first, word: '...' + first.word };
+            }
+        }
+        if (hasNextCont) {
+            const lastIdx = cloned.length - 1;
+            const last = cloned[lastIdx];
+            if (last && last.word && !/(?:\.\.\.|…)$/.test(last.word)) {
+                cloned[lastIdx] = { ...last, word: last.word.replace(/[,،、]\s*$/, '') + '...' };
+            }
+        }
+        return cloned;
+    }
+
     function renderDualSubtitle(textEl, primaryProfile, dualProfile, currentTime, playerNode) {
         let activeIdx = -1;
         let primaryFrag = null;
@@ -3843,12 +4019,14 @@
                     ? seg.words
                     : computeWordTimings(seg.text, seg.start, seg.end, primaryProfile);
                 if (words.length > 0) {
-                    const built = buildKaraokeFragment(getVisibleWordWindow(words, currentTime), currentTime, primaryProfile, true, primaryMaxPx, settings.fontSize);
+                    const dispWords = applyContinuationEllipsisToWords(dualSegments, activeIdx, words, Boolean(settings.continuationEllipsis));
+                    const built = buildKaraokeFragment(getVisibleWordWindow(dispWords, currentTime), currentTime, primaryProfile, true, primaryMaxPx, settings.fontSize);
                     primaryFrag = built.frag;
                     primaryKey = `k:${activeIdx}:${built.key}`;
                     hasPrimary = true;
                 } else if (seg.text) {
-                    primaryPlain = wrapLineSnugly(seg.text, settings.fontSize, primaryMaxPx, primaryProfile);
+                    const dispSegText = formatDisplayCueText(dualSegments, activeIdx, Boolean(settings.continuationEllipsis));
+                    primaryPlain = wrapLineSnugly(dispSegText, settings.fontSize, primaryMaxPx, primaryProfile);
                     primaryKey = `p:${activeIdx}:${primaryPlain}`;
                     hasPrimary = Boolean(primaryPlain);
                 }
@@ -3856,7 +4034,8 @@
         } else {
             activeIdx = findActiveCueIndex(dualCues, currentTime);
             if (activeIdx !== -1) {
-                primaryPlain = wrapLineSnugly(dualCues[activeIdx].text, settings.fontSize, primaryMaxPx, primaryProfile);
+                const dispCueText = formatDisplayCueText(dualCues, activeIdx, Boolean(settings.continuationEllipsis));
+                primaryPlain = wrapLineSnugly(dispCueText, settings.fontSize, primaryMaxPx, primaryProfile);
                 primaryKey = `p:${activeIdx}:${primaryPlain}`;
                 hasPrimary = Boolean(primaryPlain);
             }
@@ -5629,11 +5808,13 @@
                                 ? seg.words
                                 : computeWordTimings(seg.text, seg.start, seg.end, profile);
                             if (words.length > 0) {
-                                const windowWords = getVisibleWordWindow(words, t);
+                                const dispWords = applyContinuationEllipsisToWords(activeSegments, segIdx, words, Boolean(settings.continuationEllipsis));
+                                const windowWords = getVisibleWordWindow(dispWords, t);
                                 renderKaraokeDom(textEl, windowWords, t, profile, maxLinePx, settings.fontSize);
                                 showTextEl(textEl, false);
                             } else {
-                                showText(textEl, wrapLineSnugly(seg.text, settings.fontSize, maxLinePx, profile));
+                                const dispSegText = formatDisplayCueText(activeSegments, segIdx, Boolean(settings.continuationEllipsis));
+                                showText(textEl, wrapLineSnugly(dispSegText, settings.fontSize, maxLinePx, profile));
                             }
                         } else {
                             hideText(textEl);
@@ -5643,7 +5824,8 @@
                         // Normal clean segmented subtitles fitted snugly to text width
                         textEl.style.textAlign = 'center';
                         const cueIdx = findActiveCueIndex(activeCues, t);
-                        const currentLine = cueIdx !== -1 ? wrapLineSnugly(activeCues[cueIdx].text, settings.fontSize, maxLinePx, profile) : '';
+                        const dispText = cueIdx !== -1 ? formatDisplayCueText(activeCues, cueIdx, Boolean(settings.continuationEllipsis)) : '';
+                        const currentLine = dispText ? wrapLineSnugly(dispText, settings.fontSize, maxLinePx, profile) : '';
                         if (currentLine) showText(textEl, currentLine);
                         else hideText(textEl);
                         lastKaraokeKey = '';
@@ -5693,6 +5875,11 @@
             settings.dualSecondaryColor = normalizeHexColor(settings.dualSecondaryColor, STORAGE_DEFAULTS.dualSecondaryColor);
             settings.dualSecondaryScale = normalizeDualScale(settings.dualSecondaryScale);
             settings.stripSoundTags = settings.stripSoundTags !== false;
+            settings.continuationEllipsis = Boolean(settings.continuationEllipsis);
+            if (changes.continuationEllipsis) {
+                lastKaraokeKey = '';
+                lastDualRenderKey = '';
+            }
             settings.voiceDubEnabled = Boolean(settings.voiceDubEnabled);
             settings.dubVoice = normalizeDubVoiceId(settings.dubVoice);
             settings.dubAutoVoice = Boolean(settings.dubAutoVoice);
@@ -5776,6 +5963,7 @@
                     subtitleMode: settings.subtitleMode,
                     fontSize: settings.fontSize,
                     stripSoundTags: settings.stripSoundTags !== false,
+                    continuationEllipsis: Boolean(settings.continuationEllipsis),
                     voiceDubEnabled: Boolean(settings.voiceDubEnabled),
                     dubAutoVoice: Boolean(settings.dubAutoVoice),
                     dubGenderMode: normalizeDubGenderMode(settings.dubGenderMode),

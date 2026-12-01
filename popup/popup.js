@@ -45,6 +45,7 @@
         dualSecondaryColor: '#FFE066',
         dualSecondaryScale: 85,
         stripSoundTags: true,
+        continuationEllipsis: false,
         voiceDubEnabled: false,
         dubVoice: 'm1',
         dubAutoVoice: false,
@@ -658,6 +659,16 @@
         soundToggle.title = `${ui.soundTagsTitle}: ${ui.soundTagsExample}`;
         document.getElementById('popSoundTagsLabel').textContent = ui.soundTagsTitle;
         document.getElementById('popSoundTagsExample').textContent = ui.soundTagsExample;
+
+        const ellipsisToggle = document.getElementById('popEllipsisToggle');
+        if (ellipsisToggle) {
+            const isEllipsisOn = Boolean(state.continuationEllipsis);
+            ellipsisToggle.classList.toggle('active', isEllipsisOn);
+            ellipsisToggle.setAttribute('aria-checked', String(isEllipsisOn));
+            ellipsisToggle.title = `${ui.continuationEllipsisTitle}: ${ui.continuationEllipsisExample}`;
+            document.getElementById('popEllipsisLabel').textContent = ui.continuationEllipsisTitle;
+            document.getElementById('popEllipsisExample').textContent = ui.continuationEllipsisExample;
+        }
 
         function normalizeDubVolume(val) {
             const n = Number(val);
@@ -1525,6 +1536,9 @@
         document.getElementById('popSoundTagsToggle').addEventListener('click', () => {
             savePatch({ stripSoundTags: !(state.stripSoundTags !== false) });
         });
+        document.getElementById('popEllipsisToggle').addEventListener('click', () => {
+            savePatch({ continuationEllipsis: !Boolean(state.continuationEllipsis) });
+        });
         let popDubVolSaveTimer = null;
         function applyPopupDubVolume(rawVal, flushSave) {
             const num = Number(rawVal);
@@ -1932,6 +1946,7 @@
             state.dualSecondaryColor = normalizeHexColor(state.dualSecondaryColor, DEFAULTS.dualSecondaryColor);
             state.dualSecondaryScale = normalizeDualScale(state.dualSecondaryScale);
             state.stripSoundTags = state.stripSoundTags !== false;
+            state.continuationEllipsis = Boolean(state.continuationEllipsis);
             state.voiceDubEnabled = Boolean(state.voiceDubEnabled);
             state.dubVoice = normalizeDubVoiceId(state.dubVoice);
             state.dubAutoVoice = Boolean(state.dubAutoVoice);

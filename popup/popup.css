@@ -437,6 +437,11 @@ body {
     flex-direction: column;
 }
 
+.deck-section[hidden],
+.hairline-divider[hidden] {
+    display: none;
+}
+
 .section-head {
     display: flex;
     align-items: baseline;
@@ -752,7 +757,7 @@ body {
     transition: opacity 0.14s ease;
 }
 
-.filter-toggle-row.active .filter-toggle-example {
+#popSoundTagsToggle.active .filter-toggle-example {
     text-decoration: line-through;
     opacity: 0.68;
 }
