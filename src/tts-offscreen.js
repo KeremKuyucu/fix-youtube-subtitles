@@ -14,12 +14,17 @@
     } = globalThis.FixYtSubSupertonicFrontend;
 
     const MAX_PCM_CACHE = 48;
+    const MAX_PCM_CACHE_PERF = 16;
     const MAX_RAW_CACHE_ENTRIES = 16;
+    const MAX_RAW_CACHE_PERF = 10;
+    const MAX_VOICE_STYLES_PERF = 3;
     const MAX_PREFETCH_QUEUE = 4;
     const MAX_QUEUED_CLIPS = 2;
     const MAX_NO_CHOP_SPILLOVER_SEC = 0.65;
     const WEBGPU_STEPS = 7;
-    const WASM_STEPS = 3;
+    const WEBGPU_STEPS_PERF = 5;
+    const WASM_STEPS = 5;
+    const WASM_STEPS_PERF = 5;
     const VOICE_STYLE_PATHS = {
         m1: 'tts/supertonic3/M1.json',
         m2: 'tts/supertonic3/M2.json',
@@ -312,6 +317,7 @@
             this.vectorEstOrt = null;
             this.vocoderOrt = null;
             this.activeEp = 'wasm';
+            this.performanceMode = false;
             this.stepsPerUtterance = WASM_STEPS;
             this.pcmCache = new Map();
 
@@ -556,8 +562,84 @@
         warmSpeakerWorker(warmGender = true) {
             return this.postSpeakerWorker({
                 action: 'WARM',
-                warmGender: Boolean(warmGender)
+                warmGender: Boolean(warmGender),
+                performanceMode: Boolean(this.performanceMode),
+                skipSegmentation: Boolean(this.performanceMode)
             });
+        }
+
+        getStepsPerUtterance() {
+            if (this.performanceMode) {
+                return this.activeEp === 'webgpu' ? WEBGPU_STEPS_PERF : WASM_STEPS_PERF;
+            }
+            return this.activeEp === 'webgpu' ? WEBGPU_STEPS : WASM_STEPS;
+        }
+
+        trimPcmCacheLimits() {
+            const maxCache = this.performanceMode ? MAX_PCM_CACHE_PERF : MAX_PCM_CACHE;
+            const maxRaw = this.performanceMode ? MAX_RAW_CACHE_PERF : MAX_RAW_CACHE_ENTRIES;
+            while (this.pcmCache.size > maxCache) {
+                const oldest = this.pcmCache.keys().next().value;
+                this.pcmCache.delete(oldest);
+            }
+            if (this.pcmCache.size > maxRaw) {
+                let dropCount = this.pcmCache.size - maxRaw;
+                for (const cachedEntry of this.pcmCache.values()) {
+                    if (dropCount <= 0) break;
+                    if (cachedEntry && cachedEntry.basePcm) {
+                        cachedEntry.basePcm = null;
+                    }
+                    dropCount -= 1;
+                }
+            }
+        }
+
+        trimVoiceStyleMap(keepVoiceId = '') {
+            if (!this.performanceMode) return;
+            const keepId = normalizeDubVoiceId(keepVoiceId || this.activeVoiceId);
+            while (this.voiceStyleMap.size > MAX_VOICE_STYLES_PERF) {
+                let evicted = false;
+                for (const [k, entry] of this.voiceStyleMap.entries()) {
+                    if (k === keepId || k === this.activeVoiceId) continue;
+                    safeDispose(entry && entry.styleTtlTensor);
+                    safeDispose(entry && entry.styleDpTensor);
+                    this.voiceStyleMap.delete(k);
+                    evicted = true;
+                    break;
+                }
+                if (!evicted) break;
+            }
+        }
+
+        async setPerformanceMode(enabled) {
+            const prevPerf = this.performanceMode;
+            const nextPerf = Boolean(enabled);
+            this.performanceMode = nextPerf;
+            if (this.dpOrt) {
+                this.stepsPerUtterance = this.getStepsPerUtterance();
+            }
+            if (nextPerf) {
+                this.trimPcmCacheLimits();
+                this.trimVoiceStyleMap(this.activeVoiceId);
+                if (this.segOrt && typeof this.segOrt.release === 'function') {
+                    const s = this.segOrt;
+                    this.segOrt = null;
+                    this.segInitPromise = null;
+                    try { await s.release(); } catch (_e) { }
+                }
+            }
+            if (this.speakerWorker) {
+                try {
+                    await this.postSpeakerWorker({
+                        action: 'SET_PERF_MODE',
+                        performanceMode: nextPerf
+                    });
+                } catch (_e) { }
+                // Terminate idle worker on Normal->Performance switch so Chromium reclaims bloated PyAnnote WASM heap
+                if (!prevPerf && nextPerf && this.performanceMode && this.speakerWorker && this.speakerWorkerPending.size === 0) {
+                    this.terminateSpeakerWorker();
+                }
+            }
         }
 
         async extractSpeakerEmbeddings(cueItems, audioWindow = null, computeAcoustics = false, inlineGenderCount = 0) {
@@ -569,7 +651,9 @@
                 cues: cueItems,
                 audioWindow,
                 computeAcoustics: Boolean(computeAcoustics),
-                inlineGenderCount: Math.max(0, Math.min(4, Number(inlineGenderCount) || 0))
+                inlineGenderCount: Math.max(0, Math.min(4, Number(inlineGenderCount) || 0)),
+                performanceMode: Boolean(this.performanceMode),
+                skipSegmentation: Boolean(this.performanceMode)
             });
             if (workerPromise) return workerPromise;
 
@@ -589,7 +673,7 @@
                     windowPcm16 = this.decodeInt16Base64ToFloat32(audioWindow.pcm16Int16B64);
                     windowStartSec = Number(audioWindow.startSec) || 0;
                     windowDurSec = windowPcm16.length / 16000;
-                    if (windowPcm16.length >= 4800) {
+                    if (!this.performanceMode && windowPcm16.length >= 4800) {
                         frameClasses = await this.runPyannoteWindow(windowPcm16);
                     }
                 }
@@ -767,6 +851,7 @@
                 );
                 const entry = { styleTtlTensor, styleDpTensor };
                 this.voiceStyleMap.set(vId, entry);
+                this.trimVoiceStyleMap(vId);
                 return entry;
             })();
             this.voiceStylePromises.set(vId, p);
@@ -869,7 +954,7 @@
                         try {
                             sessions = await this.createSessionsForEp('webgpu', modelUrls);
                             this.activeEp = 'webgpu';
-                            this.stepsPerUtterance = WEBGPU_STEPS;
+                            this.stepsPerUtterance = this.getStepsPerUtterance();
                         } catch (e) {
                             useWebGpu = false;
                         }
@@ -877,7 +962,7 @@
                     if (!sessions) {
                         sessions = await this.createSessionsForEp('wasm', modelUrls);
                         this.activeEp = 'wasm';
-                        this.stepsPerUtterance = WASM_STEPS;
+                        this.stepsPerUtterance = this.getStepsPerUtterance();
                     }
 
                     this.dpOrt = sessions.dpOrt;
@@ -932,20 +1017,7 @@
             const key = this.getCacheKey(normKey, targetSec, voiceId, tempoScale);
             if (this.pcmCache.has(key)) this.pcmCache.delete(key);
             this.pcmCache.set(key, entry);
-            while (this.pcmCache.size > MAX_PCM_CACHE) {
-                const oldest = this.pcmCache.keys().next().value;
-                this.pcmCache.delete(oldest);
-            }
-            if (this.pcmCache.size > MAX_RAW_CACHE_ENTRIES) {
-                let dropCount = this.pcmCache.size - MAX_RAW_CACHE_ENTRIES;
-                for (const cachedEntry of this.pcmCache.values()) {
-                    if (dropCount <= 0) break;
-                    if (cachedEntry && cachedEntry.basePcm) {
-                        cachedEntry.basePcm = null;
-                    }
-                    dropCount -= 1;
-                }
-            }
+            this.trimPcmCacheLimits();
         }
 
         async disposeSpeakerResources() {
@@ -1113,6 +1185,7 @@
                             logVerbosityLevel: 0
                         });
                     });
+                    modelBuf = null;
                     this.mdxOrt = sess;
                     this.mdxEp = 'webgpu';
                     return { ok: true, ep: 'webgpu', cached: fromCache };
@@ -1272,12 +1345,12 @@
                 let effectiveTarget = targetDurationSec;
                 if (adjustForLiveDelay) {
                     const elapsedSec = (performance.now() - stageStartMs) / 1000;
-                    const estRenderSec = this.activeEp === 'webgpu' ? 0.18 : 0.45;
+                    const estRenderSec = this.activeEp === 'webgpu' ? 0.18 : 0.62;
                     const extraRenderDelay = Math.max(0, (elapsedSec + estRenderSec) - Math.max(0, parallelWaitSec || 0));
                     effectiveTarget = Math.max(0.35, targetDurationSec - extraRenderDelay);
                 }
                 const durationFactor = computeSupertonicDurationFactor(totalRawDurSec, effectiveTarget, interChunkGapSec, safeTempo);
-                const totalStep = stepOverride > 0 ? stepOverride : this.stepsPerUtterance;
+                const totalStep = stepOverride > 0 ? stepOverride : this.getStepsPerUtterance();
 
                 for (let cIdx = 0; cIdx < stage1Items.length; cIdx += 1) {
                     const { textIdsT, textMaskT, rawDur } = stage1Items[cIdx];
@@ -1582,6 +1655,17 @@
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!msg || msg.target !== 'fys-offscreen') return false;
 
+        if (msg.performanceMode !== undefined && Boolean(msg.performanceMode) !== runner.performanceMode && msg.action !== 'SET_PERF_MODE') {
+            runner.setPerformanceMode(msg.performanceMode).catch(() => { });
+        }
+
+        if (msg.action === 'SET_PERF_MODE') {
+            runner.setPerformanceMode(msg.performanceMode)
+                .then(() => sendResponse({ ok: true, performanceMode: runner.performanceMode }))
+                .catch(() => sendResponse({ ok: true, performanceMode: runner.performanceMode }));
+            return true;
+        }
+
         if (msg.action === 'PREPARE') {
             ensureAudioContext();
             if (msg.warmSpeakers) {
@@ -1589,7 +1673,7 @@
                 if (warmP && typeof warmP.catch === 'function') warmP.catch(() => { });
             }
             runner.ensureReady(msg.voice, true)
-                .then(() => sendResponse({ ok: true, ep: runner.activeEp, voice: runner.activeVoiceId }))
+                .then(() => sendResponse({ ok: true, ep: runner.activeEp, voice: runner.activeVoiceId, performanceMode: runner.performanceMode }))
                 .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
             return true;
         }

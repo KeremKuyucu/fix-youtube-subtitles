@@ -144,7 +144,11 @@
         'GIBI', 'KADAR', 'OYLE', 'BOYLE', 'SOYLE', 'SIMDI', 'ORADA', 'BURADA',
         'NEDEN', 'NASIL', 'KIMSE', 'HERKES', 'AMAN', 'TANRIM', 'ALLAH', 'VAY',
         'HAD', 'HADI', 'YAW', 'LAN', 'ABI', 'ABLA', 'KANKA', 'DOST', 'ADAM',
-        'KADIN', 'COCUK', 'INSAN', 'DUNYA', 'ZAMAN', 'SAAT', 'GUN', 'YIL', 'AY'
+        'KADIN', 'COCUK', 'INSAN', 'DUNYA', 'ZAMAN', 'SAAT', 'GUN', 'YIL', 'AY',
+        'ANA', 'ARA', 'YAZ', 'BAS', 'YOL', 'YER', 'SOL', 'SAG', 'ALT', 'UST',
+        'DIS', 'HIZ', 'YON', 'GUC', 'KIZ', 'BAY', 'KIS', 'ARKA', 'ORTA', 'KISA',
+        'UZUN', 'YENI', 'ESKI', 'ACIK', 'OZEL', 'GENEL', 'YAYIN', 'CANLI', 'HABER',
+        'BILGI', 'DOSYA', 'AYAR', 'GIRIS', 'CIKIS'
     ]);
 
     // Native Turkish words that happen to contain sequences like th, ph, oo, ee, ea, ing.
@@ -236,6 +240,19 @@
         ['ray bradbury', 'rey bredberi'],
         ['x-ray', 'eks rey'],
         ['blu-ray', 'blu rey'],
+        ['game theory', 'geym tiyori'],
+        ['film theory', 'film tiyori'],
+        ['food theory', 'fud tiyori'],
+        ['style theory', 'stayl tiyori'],
+        ['theory verse', 'tiyori vörs'],
+        ['mad pad', 'med ped'],
+        ['mat pat', 'met pet'],
+        ['pat chat', 'pet çet'],
+        ['mad max', 'med meks'],
+        ['ant-man', 'ent men'],
+        ['ant man', 'ent men'],
+        ['black lives matter', 'blek layvs metır'],
+        ['me too', 'mi tu'],
         ['elden ring', 'eldın ring'],
         ['red dead redemption', 'red ded ridempşın'],
         ['red dead', 'red ded'],
@@ -1332,7 +1349,36 @@
         railgun: 'reylgan',
         shotgun: 'şatgan',
         handgun: 'hendgan',
-        minigun: 'minigan'
+        minigun: 'minigan',
+        theory: 'tiyori',
+        theories: 'tiyoris',
+        theoretical: 'tiyoretikıl',
+        theoretically: 'tiyoretikıli',
+        theorist: 'tiyorist',
+        theorists: 'tiyorists',
+        theology: 'tiyolıci',
+        audio: 'odiyo',
+        theater: 'tiyıtır',
+        theatre: 'tiyıtır',
+        geography: 'ciyogrıfi',
+        geographic: 'ciyogrıfik',
+        geology: 'ciyolıci',
+        geologist: 'ciyolıcıst',
+        geologists: 'ciyolıcısts',
+        idea: 'aydiya',
+        matpat: 'metpet',
+        patchat: 'petçet',
+        mad: 'med',
+        pad: 'ped',
+        stephanie: 'stefani',
+        ollie: 'oli',
+        chance: 'çens',
+        beast: 'bist',
+        mike: 'mayk',
+        guy: 'gay',
+        onlyfans: 'onlifens',
+        snapchat: 'snepçet',
+        spotlight: 'spotlayt'
     };
 
     // Numeric+unit patterns (applied BEFORE Turkish number expansion so "16GB'lık" -> "16 cigabaytlık").
@@ -1822,6 +1868,8 @@
                 const longMap = { a: 'ey', e: 'i', i: 'ay', o: 'o', u: 'yu' };
                 return `${longMap[v] || v}${c}`;
             })
+            // Strip silent trailing -e after coda clusters when an earlier vowel exists (chance -> çans, voice -> voys)
+            .replace(/([aeiou][bcdfgklmnprsştvz]*?)([nlr]s|[nlr]c|rv|lv|st)e$/, '$1$2')
             .replace(/tion$/, 'şın')
             .replace(/sion$/, 'jın')
             .replace(/([bcdfghklmnprstvzy])er(s?)$/, '$1ır$2')
@@ -2091,7 +2139,7 @@
         // Step 1: Dotted English initialisms, titles, and common web domains ("vessi.com'a" -> "vessi nokta koma")
         text = text
             .replace(/\bPh\.?\s*D\.?(?=$|[\s.,!?;:)'"’])/g, 'pi eyç di')
-            .replace(/\bMr\.(?=\s+[A-ZÇĞIİÖŞÜ])/g, 'mistır')
+            .replace(/\bMr\.(?=$|[\s,.)'"\]])/g, 'mistır')
             .replace(/\bMrs\.(?=\s+[A-ZÇĞIİÖŞÜ])/g, 'misıs')
             .replace(/\bMs\.(?=\s+[A-ZÇĞIİÖŞÜ])/g, 'miz')
             .replace(/([A-Za-z0-9ÇĞIİÖŞÜçğıöşü]{2,})\.(com|org|gov|edu)(?:['’]([a-zçğıöşüA-ZÇĞİÖŞÜ]{1,10}))?(?![A-Za-z0-9ÇĞIİÖŞÜçğıöşü])/gi, (_, host, tld, suf) => {

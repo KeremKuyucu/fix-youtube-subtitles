@@ -85,6 +85,7 @@
         stripSoundTags: true,
         continuationEllipsis: false,
         wordLookupEnabled: false,
+        dubPerformanceMode: false,
         autoSkipSameLang: true,
         voiceDubEnabled: false,
         dubVoice: 'm1',
@@ -367,6 +368,11 @@
                 settings.stripSoundTags = settings.stripSoundTags !== false;
                 settings.continuationEllipsis = Boolean(settings.continuationEllipsis);
                 settings.wordLookupEnabled = Boolean(settings.wordLookupEnabled);
+                settings.dubPerformanceMode = Boolean(settings.dubPerformanceMode);
+                if (mseTimeline) {
+                    mseTimeline.maxBufferedSec = settings.dubPerformanceMode ? 50 : 220;
+                    mseTimeline.recomputeTotal();
+                }
                 settings.autoSkipSameLang = settings.autoSkipSameLang !== false;
                 settings.dubDuckLevel = normalizeDuckLevel(settings.dubDuckLevel);
                 settings.channelRules = normalizeChannelRules(settings.channelRules);
@@ -1293,6 +1299,23 @@
         ]);
         wordLookupBtn.addEventListener('click', () => setWordLookupEnabled(!settings.wordLookupEnabled));
 
+        const perfModeBtn = el('button', {
+            id: 'fysPerfModeToggle',
+            className: 'fys-toggle-row',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(Boolean(settings.dubPerformanceMode))
+        }, [
+            el('span', { className: 'fys-toggle-copy' }, [
+                el('span', { id: 'fysPerfModeLabel', className: 'fys-toggle-title' }),
+                el('span', { id: 'fysPerfModeHint', className: 'fys-toggle-example' })
+            ]),
+            el('span', { className: 'fys-switch-track' }, [
+                el('span', { className: 'fys-switch-thumb' })
+            ])
+        ]);
+        perfModeBtn.addEventListener('click', () => setPerformanceMode(!settings.dubPerformanceMode));
+
         // Clear toggle for optional Gemini AI translation (uses user's own API key from popup)
         const aiToggleBtn = el('button', {
             id: 'fysAiToggle',
@@ -1325,6 +1348,8 @@
             ellipsisBtn,
             el('div', { className: 'fys-hairline' }),
             wordLookupBtn,
+            el('div', { className: 'fys-hairline' }),
+            perfModeBtn,
             el('div', { className: 'fys-hairline' }),
             aiToggleBtn
         ]);
@@ -1917,6 +1942,18 @@
         }
         if (wordLookupLabel) wordLookupLabel.textContent = ui.wordLookupTitle;
         if (wordLookupHint) wordLookupHint.textContent = ui.wordLookupHint;
+
+        const perfModeBtn = document.getElementById('fysPerfModeToggle');
+        const perfModeLabel = document.getElementById('fysPerfModeLabel');
+        const perfModeHint = document.getElementById('fysPerfModeHint');
+        if (perfModeBtn) {
+            const isPerfOn = Boolean(settings.dubPerformanceMode);
+            perfModeBtn.classList.toggle('active', isPerfOn);
+            perfModeBtn.setAttribute('aria-checked', String(isPerfOn));
+            perfModeBtn.title = `${ui.performanceModeTitle}: ${ui.performanceModeHint}`;
+        }
+        if (perfModeLabel) perfModeLabel.textContent = ui.performanceModeTitle;
+        if (perfModeHint) perfModeHint.textContent = ui.performanceModeHint;
 
         const aiBtn = document.getElementById('fysAiToggle');
         const aiLabel = document.getElementById('fysAiLabel');
@@ -2612,6 +2649,33 @@
             wordLookup.close(false);
         }
         invalidateSubtitleRenderCache(true);
+        updateUI();
+    }
+
+    function applyPerformanceModeChange(enabled) {
+        const isPerf = Boolean(enabled);
+        settings.dubPerformanceMode = isPerf;
+        if (mseTimeline) {
+            mseTimeline.maxBufferedSec = isPerf ? 50 : 220;
+            mseTimeline.recomputeTotal();
+        }
+        if (lookaheadRetryTimer) {
+            clearTimeout(lookaheadRetryTimer);
+            lookaheadRetryTimer = null;
+        }
+        if (supportsVoiceDubbing && settings.voiceDubEnabled) {
+            sendDubMessage({ type: 'DUB_SET_PERF_MODE', performanceMode: isPerf });
+            if (settings.dubAutoVoice && cachedDubUnits.length > 0 && dubEngineReady) {
+                const vid = document.querySelector('video');
+                scheduleLookaheadSpeakerScan(cachedDubUnits, vid ? vid.currentTime || 0 : 0);
+            }
+        }
+    }
+
+    function setPerformanceMode(enabled) {
+        const nextVal = Boolean(enabled);
+        saveSettings({ dubPerformanceMode: nextVal });
+        applyPerformanceModeChange(nextVal);
         updateUI();
     }
 
@@ -4108,10 +4172,38 @@
             prioResp = await makeBatchRequest(prioBatch, true);
         }
 
-        // Retry priority batch once cleanly if parse_error / server_error occurred (dropping roster meta if needed)
+        // Retry priority batch once cleanly (dropping roster meta) or split in half if a single blocked phrase failed it
         if (!prioResp.ok && (prioResp.code === 'parse_error' || prioResp.code === 'server_error')) {
             diagnostics.record('gemini', `Priority retry after ${prioResp.code}: ${prioResp.message || ''}`);
             prioResp = await makeBatchRequest(prioBatch, false);
+        }
+
+        if (!prioResp.ok && (prioResp.code === 'content_blocked' || prioResp.code === 'parse_error')) {
+            const pIdxs = getBatchIndices(prioBatch);
+            if (pIdxs.length > 8) {
+                const mid = Math.ceil(pIdxs.length / 2);
+                const leftResp = await makeBatchRequest({ indices: pIdxs.slice(0, mid) }, false);
+                const rightResp = await makeBatchRequest({ indices: pIdxs.slice(mid) }, false);
+                const recovered = {};
+                const recTags = {};
+                const recSpoken = {};
+                for (const subResp of [leftResp, rightResp]) {
+                    if (subResp && subResp.ok && subResp.translations) {
+                        Object.assign(recovered, subResp.translations);
+                        Object.assign(recTags, subResp.speakerTags || {});
+                        Object.assign(recSpoken, subResp.spokenTexts || {});
+                    }
+                }
+                if (Object.keys(recovered).length > 0) {
+                    prioResp = {
+                        ok: true,
+                        translations: recovered,
+                        speakerTags: recTags,
+                        spokenTexts: recSpoken,
+                        speakerRoster: (leftResp && leftResp.speakerRoster) || (rightResp && rightResp.speakerRoster) || ''
+                    };
+                }
+            }
         }
 
         if (runToken !== activeAiRunToken || (videoId && getCurrentVideoId() !== videoId)) {
@@ -5020,6 +5112,7 @@
     let mseDecodeChain = Promise.resolve();
     let lookaheadJobInFlight = false;
     let lookaheadRunEpoch = 0;
+    let lookaheadRetryTimer = null;
     let mseTimelineEpoch = 0;
     const lookaheadSettledUnits = new Set();
     let autoDetectedVoiceId = '';
@@ -5042,6 +5135,9 @@
     const mdxRawSegments = [];
     const mdxInstSlots = new Map();
     const mdxInFlightSlots = new Set();
+    const mdxFailedSlots = new Map();
+    let mdxLastScanAtMs = 0;
+    let mdxDisposeTimer = null;
     let mdxActiveSource = null;
     let mdxActiveSrcGain = null;
     let mdxActiveSlotIdx = -1;
@@ -5114,7 +5210,13 @@
     function resetMdxVocalRemovalState(clearRaw = true) {
         mdxRunEpoch += 1;
         mdxJobInFlight = false;
+        mdxLastScanAtMs = 0;
+        if (mdxDisposeTimer) {
+            clearTimeout(mdxDisposeTimer);
+            mdxDisposeTimer = null;
+        }
         mdxInFlightSlots.clear();
+        mdxFailedSlots.clear();
         mdxInstSlots.clear();
         if (clearRaw) {
             mdxRawSegments.length = 0;
@@ -5158,6 +5260,14 @@
         mdxRawSegments.push({ startSec, endSec, left, right });
         mdxRawSegments.sort((a, b) => a.startSec - b.startSec);
 
+        if (mdxFailedSlots.size > 0) {
+            const sFirst = Math.max(0, Math.floor((startSec - 0.5) / MDX_SLOT_STEP_SEC));
+            const sLast = Math.max(sFirst, Math.floor(endSec / MDX_SLOT_STEP_SEC));
+            for (let s = sFirst; s <= sLast; s += 1) {
+                mdxFailedSlots.delete(s);
+            }
+        }
+
         // Keep compact rolling window around playback head so stereo RAM stays bounded (~10 MB max)
         const minKeep = Math.max(0, (Number.isFinite(videoTime) ? videoTime : 0) - 8);
         while (mdxRawSegments.length > 10 && mdxRawSegments[0].endSec < minKeep) {
@@ -5171,13 +5281,13 @@
     function extractMdxRawSlot(startSec, durationSec) {
         const totalSamples = Math.min(MDX_CHUNK_SAMPLES, Math.max(4096, Math.round(durationSec * MDX_SR)));
         const endSec = startSec + totalSamples / MDX_SR;
-        const left = new Float32Array(totalSamples);
-        const right = new Float32Array(totalSamples);
+        const spans = [];
         let coveredSamples = 0;
         let lastCoveredEnd = 0;
         let minDst = totalSamples;
         let maxDst = 0;
 
+        // Collect overlap spans before allocating 2.1 MB stereo Float32 buffers
         for (let i = 0; i < mdxRawSegments.length; i += 1) {
             const seg = mdxRawSegments[i];
             if (seg.endSec <= startSec || seg.startSec >= endSec) continue;
@@ -5191,8 +5301,7 @@
                 Math.max(0, Math.round((ovEnd - ovStart) * MDX_SR))
             );
             if (count <= 0) continue;
-            left.set(seg.left.subarray(srcOff, srcOff + count), dstOff);
-            right.set(seg.right.subarray(srcOff, srcOff + count), dstOff);
+            spans.push({ seg, srcOff, dstOff, count });
             minDst = Math.min(minDst, dstOff);
             maxDst = Math.max(maxDst, dstOff + count);
             const effStart = Math.max(dstOff, lastCoveredEnd);
@@ -5206,6 +5315,14 @@
         const maxTailGapSamples = Math.round(0.35 * MDX_SR);
         if (coverage < 0.85 || minDst > maxLeadGapSamples || (totalSamples - maxDst) > maxTailGapSamples) {
             return null;
+        }
+
+        const left = new Float32Array(totalSamples);
+        const right = new Float32Array(totalSamples);
+        for (let i = 0; i < spans.length; i += 1) {
+            const sp = spans[i];
+            left.set(sp.seg.left.subarray(sp.srcOff, sp.srcOff + sp.count), sp.dstOff);
+            right.set(sp.seg.right.subarray(sp.srcOff, sp.srcOff + sp.count), sp.dstOff);
         }
         return { left, right, samples: totalSamples };
     }
@@ -5248,6 +5365,10 @@
 
     function prepareMdxVocalRemover(showNotice) {
         if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.dubVocalRemoval) return;
+        if (mdxDisposeTimer) {
+            clearTimeout(mdxDisposeTimer);
+            mdxDisposeTimer = null;
+        }
         if (mdxReady || mdxPreparing) return;
         mdxPreparing = true;
         mdxStatusText = 'MDX-Net kontrol ediliyor...';
@@ -5267,7 +5388,7 @@
                     showMiniControlNotice('AI Vokal Silme (MDX-Net) hazır', false, 'GPU', 2200);
                 }
                 const vid = document.querySelector('video');
-                if (vid) scheduleMdxSeparationScan(vid);
+                if (vid) scheduleMdxSeparationScan(vid, false);
                 return;
             }
             mdxReady = false;
@@ -5282,28 +5403,45 @@
         });
     }
 
-    function scheduleMdxSeparationScan(video) {
+    function scheduleMdxSeparationScan(video, fromRaf = false) {
         if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.dubVocalRemoval || !mdxReady || mdxJobInFlight || lastAdPlayingState) {
             return;
         }
+        const nowMs = Date.now();
+        if (fromRaf && (nowMs - mdxLastScanAtMs) < 150) {
+            return;
+        }
+        mdxLastScanAtMs = nowMs;
+
         const vid = video || document.querySelector('video');
         if (!vid) return;
         const curTime = Math.max(0, vid.currentTime || 0);
         const curSlot = Math.floor(curTime / MDX_SLOT_STEP_SEC);
+        const isPerf = Boolean(settings.dubPerformanceMode);
+        const minKeepSlot = curSlot - (isPerf ? 1 : 2);
+        const maxKeepSlot = curSlot + (isPerf ? 2 : 8);
+        const maxLookaheadOffset = isPerf ? 1 : 3;
 
-        // Evict stale separated slots far behind or ahead of playback head
+        // Evict stale separated slots and old failure entries outside playback window
         for (const k of Array.from(mdxInstSlots.keys())) {
-            if (k < curSlot - 2 || k > curSlot + 8) {
+            if (k < minKeepSlot || k > maxKeepSlot) {
                 mdxInstSlots.delete(k);
             }
         }
+        if (mdxFailedSlots.size > 0) {
+            for (const k of Array.from(mdxFailedSlots.keys())) {
+                if (k < minKeepSlot || k > maxKeepSlot) {
+                    mdxFailedSlots.delete(k);
+                }
+            }
+        }
 
-        // Prioritize current slot first, then up to 3 slots ahead (~20s lookahead)
+        // Prioritize current slot first, then up to maxLookaheadOffset slots ahead
         let targetSlot = -1;
         let slotPayload = null;
-        for (let offset = 0; offset <= 3; offset += 1) {
+        for (let offset = 0; offset <= maxLookaheadOffset; offset += 1) {
             const cand = curSlot + offset;
-            if (mdxInstSlots.has(cand) || mdxInFlightSlots.has(cand)) continue;
+            if (mdxInstSlots.has(cand) || mdxInFlightSlots.has(cand) || (mdxFailedSlots.get(cand) || 0) >= 2) continue;
             const slotStart = cand * MDX_SLOT_STEP_SEC;
             const extracted = extractMdxRawSlot(slotStart, MDX_CHUNK_SEC);
             if (extracted) {
@@ -5333,6 +5471,7 @@
             mdxInFlightSlots.delete(targetSlot);
             if (!settings.voiceDubEnabled || !settings.dubVocalRemoval) return;
             if (res && res.ok && res.pcmB64) {
+                mdxFailedSlots.delete(targetSlot);
                 const liveVid = document.querySelector('video');
                 const g = liveVid ? ensureVideoVocalDucker(liveVid) : null;
                 const audioCtx = (g && g.ctx) || getMseDecodeContext(true);
@@ -5356,16 +5495,25 @@
                 mdxStatusText = `Hata: ${String(res.message || 'WebGPU').slice(0, 48)}`;
                 updateUI();
                 return;
+            } else {
+                const fails = (mdxFailedSlots.get(targetSlot) || 0) + 1;
+                mdxFailedSlots.set(targetSlot, fails);
+                if (res && res.reason === 'not_ready') {
+                    mdxReady = false;
+                    return;
+                }
+                if (fails >= 2) return;
             }
-            // Chain immediately to next lookahead slot while MSE chunks are available
+            // Chain to next lookahead slot while MSE chunks are available
             const nextVid = document.querySelector('video');
             if (nextVid && settings.voiceDubEnabled && settings.dubVocalRemoval && mdxReady) {
-                setTimeout(() => scheduleMdxSeparationScan(nextVid), 20);
+                setTimeout(() => scheduleMdxSeparationScan(nextVid, false), settings.dubPerformanceMode ? 80 : 20);
             }
         }).catch(() => {
             if (jobEpoch !== mdxRunEpoch) return;
             mdxJobInFlight = false;
             mdxInFlightSlots.delete(targetSlot);
+            mdxFailedSlots.set(targetSlot, (mdxFailedSlots.get(targetSlot) || 0) + 1);
         });
     }
 
@@ -5484,12 +5632,16 @@
         appliedDubVocalRemoval = nextVal;
         const vid = document.querySelector('video');
         if (nextVal) {
+            if (mdxDisposeTimer) {
+                clearTimeout(mdxDisposeTimer);
+                mdxDisposeTimer = null;
+            }
             syncMseTapControl(false);
             if (settings.voiceDubEnabled) {
                 if (mdxReady) {
                     mdxStatusText = 'Hazır · Vokalsiz arka plan (WebGPU)';
                     if (vid && !vid.paused) syncMdxInstrumentalPlayback(vid, dubClipPlaying);
-                    scheduleMdxSeparationScan(vid);
+                    scheduleMdxSeparationScan(vid, false);
                 } else {
                     mdxStatusText = 'MDX-Net başlatılıyor...';
                     prepareMdxVocalRemover(showNotice);
@@ -5498,14 +5650,24 @@
                 showMiniControlNotice('Dublaj açıldığında MDX-Net vokal silme etkinleşecek', false, 'MDX', 2600);
             }
         } else {
-            // Stop instrumental playback cleanly while keeping decoded slots/segments for this video
-            // so re-enabling resumes immediately without losing buffer continuity.
+            // Stop instrumental playback immediately and release WebGPU ONNX session after 12s grace
             mdxRunEpoch += 1;
             mdxJobInFlight = false;
             mdxInFlightSlots.clear();
             mdxStatusText = '';
             stopMdxInstrumentalPlayback(vid, true);
             syncMseTapControl(false);
+            if (mdxDisposeTimer) clearTimeout(mdxDisposeTimer);
+            mdxDisposeTimer = setTimeout(() => {
+                mdxDisposeTimer = null;
+                if (!settings.dubVocalRemoval) {
+                    mdxReady = false;
+                    mdxInstSlots.clear();
+                    mdxRawSegments.length = 0;
+                    mdxFailedSlots.clear();
+                    sendDubMessage({ type: 'DUB_MDX_DISPOSE' });
+                }
+            }, 12000);
         }
         updateUI();
     }
@@ -5520,13 +5682,20 @@
     function resetLookaheadSpeakerState(clearMseTimeline = false) {
         lookaheadRunEpoch += 1;
         lookaheadJobInFlight = false;
+        if (lookaheadRetryTimer) {
+            clearTimeout(lookaheadRetryTimer);
+            lookaheadRetryTimer = null;
+        }
         lookaheadSettledUnits.clear();
         if (lookaheadClusterer) {
             lookaheadClusterer.reset(settings.dubVoice, getConfiguredVoiceOrders(), settings.dubGenderMode);
         }
         if (clearMseTimeline) {
             mseTimelineEpoch += 1;
-            if (mseTimeline) mseTimeline.clear();
+            if (mseTimeline) {
+                mseTimeline.maxBufferedSec = settings.dubPerformanceMode ? 50 : 220;
+                mseTimeline.clear();
+            }
             resetMdxVocalRemovalState(true);
             syncMseTapControl(true);
         }
@@ -5621,9 +5790,10 @@
 
     function scheduleLookaheadSpeakerScan(units, videoTime) {
         if (!supportsVoiceDubbing || !settings.voiceDubEnabled || !settings.dubAutoVoice || (!dubEngineReady && !dubEnginePreparing)) return;
-        if (!mseTimeline || !lookaheadClusterer || !SpeakerDetectorApi || lookaheadJobInFlight) return;
+        if (!mseTimeline || !lookaheadClusterer || !SpeakerDetectorApi || lookaheadJobInFlight || lookaheadRetryTimer) return;
         if (!Array.isArray(units) || units.length === 0) return;
 
+        const isPerf = Boolean(settings.dubPerformanceMode);
         const isInitialScan = !(lookaheadClusterer.speakers && lookaheadClusterer.speakers.length > 0);
         // On initial cold scan (e.g. toggling dubbing on mid-video), include the last ~3s of already-buffered audio
         // so active speakers lock in immediately before the next cue even starts.
@@ -5636,14 +5806,16 @@
             }
         }
 
-        // Fast progressive micro-batches: 4 cues (<=9s) with inline ECAPA for instant cold start, then 8 cues (~22s)
-        const batchCap = isInitialScan ? 4 : 8;
-        const maxWinSec = isInitialScan ? 9 : 22;
+        // Normal mode keeps full buffer lookahead; Performance mode caps horizon to +26s ahead
+        const batchCap = isPerf ? 4 : (isInitialScan ? 4 : 8);
+        const maxWinSec = isPerf ? 10 : (isInitialScan ? 9 : 22);
+        const maxLookaheadStartSec = isPerf ? (videoTime + 26) : Infinity;
         const batchMeta = [];
         let firstWinStart = -1;
         for (let i = startIdx; i < units.length && batchMeta.length < batchCap; i++) {
             const u = units[i];
             if (lookaheadSettledUnits.has(u.unitIdx)) continue;
+            if (u.start > maxLookaheadStartSec) break;
             if (!mseTimeline.hasCoverage(u.start, u.end)) {
                 if (u.start > videoTime + 2.0) break;
                 continue;
@@ -5737,10 +5909,22 @@
             if (myEpoch !== lookaheadRunEpoch || !settings.voiceDubEnabled || !settings.dubAutoVoice || !lookaheadClusterer) {
                 return;
             }
-            const vid = document.querySelector('video');
-            const activeUnits = cachedDubUnits.length > 0 ? cachedDubUnits : [];
-            if (vid && activeUnits.length > 0) {
-                scheduleLookaheadSpeakerScan(activeUnits, vid.currentTime || 0);
+            const scheduleNext = () => {
+                lookaheadRetryTimer = null;
+                if (myEpoch !== lookaheadRunEpoch || !settings.voiceDubEnabled || !settings.dubAutoVoice || !lookaheadClusterer) {
+                    return;
+                }
+                const vid = document.querySelector('video');
+                const activeUnits = cachedDubUnits.length > 0 ? cachedDubUnits : [];
+                if (vid && activeUnits.length > 0) {
+                    scheduleLookaheadSpeakerScan(activeUnits, vid.currentTime || 0);
+                }
+            };
+            if (settings.dubPerformanceMode) {
+                if (lookaheadRetryTimer) clearTimeout(lookaheadRetryTimer);
+                lookaheadRetryTimer = setTimeout(scheduleNext, 90);
+            } else {
+                scheduleNext();
             }
         };
 
@@ -5838,8 +6022,8 @@
             return;
         }
 
-        const inlineGenderCount = (genderMode === 'auto' && isInitialScan) ? 3 : 0;
-        sendDubMessage({ type: 'DUB_EMBED_SPEAKERS', cues: embedPayload, audioWindow, computeAcoustics, inlineGenderCount })
+        const inlineGenderCount = (genderMode === 'auto' && isInitialScan) ? (isPerf ? 1 : 3) : 0;
+        sendDubMessage({ type: 'DUB_EMBED_SPEAKERS', cues: embedPayload, audioWindow, computeAcoustics, inlineGenderCount, performanceMode: isPerf })
             .then((res) => finalizeBatch(res && res.ok ? res.results : []))
             .catch(() => finalizeBatch([]));
     }
@@ -6264,7 +6448,8 @@
         const activeVoice = normalizeDubVoiceId(settings.dubVoice);
         const warmSpeakers = Boolean(settings.dubAutoVoice);
         const warmGender = Boolean(warmSpeakers && normalizeDubGenderMode(settings.dubGenderMode) === 'auto');
-        sendDubMessage({ type: 'DUB_PREPARE', voice: activeVoice, warmSpeakers, warmGender }).then((res) => {
+        const isPerf = Boolean(settings.dubPerformanceMode);
+        sendDubMessage({ type: 'DUB_PREPARE', voice: activeVoice, warmSpeakers, warmGender, performanceMode: isPerf }).then((res) => {
             dubEnginePreparing = false;
             if (!settings.voiceDubEnabled) {
                 hideMiniControlNotice();
@@ -6699,6 +6884,10 @@
             // so re-enabling dubbing resumes immediately with the exact speaker gender on frame 1.
             lookaheadRunEpoch += 1;
             lookaheadJobInFlight = false;
+            if (lookaheadRetryTimer) {
+                clearTimeout(lookaheadRetryTimer);
+                lookaheadRetryTimer = null;
+            }
             if (lookaheadClusterer && lookaheadClusterer.assignedByUnit) {
                 for (const unitIdx of Array.from(lookaheadSettledUnits)) {
                     if (!lookaheadClusterer.assignedByUnit.has(unitIdx)) {
@@ -7103,7 +7292,7 @@
                 prepareMdxVocalRemover(false);
             } else if (mdxReady) {
                 syncMdxInstrumentalPlayback(video, dubClipPlaying);
-                scheduleMdxSeparationScan(video);
+                scheduleMdxSeparationScan(video, true);
             }
         }
 
@@ -7136,7 +7325,7 @@
         }
 
         if (isAutoMode) {
-            if (mseTimeline) mseTimeline.pruneBefore(t, 25);
+            if (mseTimeline) mseTimeline.pruneBefore(t, settings.dubPerformanceMode ? 10 : 25);
             scheduleLookaheadSpeakerScan(units, t);
         }
 
@@ -7263,6 +7452,7 @@
                 setVideoDubDucking(video, true);
                 dubPlayGen += 1;
                 const playGenSent = dubPlayGen;
+                const isPerfMode = Boolean(settings.dubPerformanceMode);
                 sendDubMessage({
                     type: 'DUB_PLAY',
                     cueIdx: targetUnitIdx,
@@ -7272,7 +7462,8 @@
                     playGeneration: playGenSent,
                     dubGain: getEffectiveDubGain(video),
                     voice: activeVoice,
-                    speakerTempo: activeTempo
+                    speakerTempo: activeTempo,
+                    performanceMode: isPerfMode
                 }).then((res) => {
                     if (playGenSent === dubPlayGen && (!res || (!res.ok && !res.pausedDeferred))) {
                         dubClipPlaying = false;
@@ -7282,9 +7473,10 @@
             }
         }
 
-        // Pre-synthesize upcoming dub units (4 in background tabs for instant cache-hit transitions, 3 in foreground)
+        // Pre-synthesize upcoming dub units (fewer in Performance Mode to lower GPU/CPU bursts)
+        const isPerfMode = Boolean(settings.dubPerformanceMode);
         const prefetchStart = targetUnitIdx !== -1 ? targetUnitIdx + 1 : findUpcomingCueIdx(units, t);
-        const prefetchWindow = isBgClock ? 4 : 3;
+        const prefetchWindow = isPerfMode ? (isBgClock ? 2 : 1) : (isBgClock ? 4 : 3);
         const waitingInitialCluster = Boolean(isAutoMode && lookaheadJobInFlight && (!lookaheadClusterer || !lookaheadClusterer.speakers || lookaheadClusterer.speakers.length === 0));
         if (prefetchStart >= 0) {
             const fallbackVoice = isAutoMode
@@ -7310,7 +7502,8 @@
                         targetDurationSec: winSec,
                         keepContinuation: u.keepContinuation,
                         voice: pfVoice,
-                        speakerTempo: pfTempo
+                        speakerTempo: pfTempo,
+                        performanceMode: isPerfMode
                     });
                 }
             }
@@ -7459,12 +7652,22 @@
             }
         }
 
-        // Throttle idle/paused/non-watch ticks so Home/Search pages consume ~0 CPU
+        // Throttle idle/paused/non-watch ticks, and ease active rAF frequency in Performance Mode when not rendering word-level karaoke
+        const perfThrottleActive = Boolean(
+            settings.dubPerformanceMode
+            && !isGenerating
+            && (settings.subtitleMode !== 'karaoke' || (isVoiceDubEffectivelyEnabled() && settings.dubHideSubtitles))
+        );
         if ((!video || video.paused || !currentVideoId) && !isGenerating) {
             pausedThrottleTimer = setTimeout(() => {
                 pausedThrottleTimer = null;
                 requestAnimationFrame(subtitleLoop);
             }, (!video || !currentVideoId) ? 320 : 140);
+        } else if (perfThrottleActive) {
+            pausedThrottleTimer = setTimeout(() => {
+                pausedThrottleTimer = null;
+                requestAnimationFrame(subtitleLoop);
+            }, 45);
         } else {
             requestAnimationFrame(subtitleLoop);
         }
@@ -7517,6 +7720,10 @@
             settings.wordLookupEnabled = Boolean(settings.wordLookupEnabled);
             if (changedKeys.has('wordLookupEnabled') && !settings.wordLookupEnabled && wordLookup) {
                 wordLookup.close(false);
+            }
+            settings.dubPerformanceMode = Boolean(settings.dubPerformanceMode);
+            if (changedKeys.has('dubPerformanceMode')) {
+                applyPerformanceModeChange(settings.dubPerformanceMode);
             }
             settings.autoSkipSameLang = settings.autoSkipSameLang !== false;
             settings.dubDuckLevel = normalizeDuckLevel(settings.dubDuckLevel);

@@ -437,8 +437,30 @@
             if (start !== -1 && end > start) {
                 try {
                     return unwrap(JSON.parse(cleaned.slice(start, end + 1)));
-                } catch (e2) {
-                    return null;
+                } catch (e2) { }
+            }
+            // Rescue complete leading JSON objects if MAX_TOKENS truncated a long array mid-entry
+            if (start !== -1) {
+                let inStr = false;
+                let esc = false;
+                let depth = 0;
+                let lastObjEnd = -1;
+                for (let i = start + 1; i < cleaned.length; i++) {
+                    const ch = cleaned[i];
+                    if (esc) { esc = false; continue; }
+                    if (ch === '\\' && inStr) { esc = true; continue; }
+                    if (ch === '"') { inStr = !inStr; continue; }
+                    if (inStr) continue;
+                    if (ch === '{') depth++;
+                    else if (ch === '}') {
+                        depth--;
+                        if (depth === 0) lastObjEnd = i;
+                    }
+                }
+                if (lastObjEnd > start) {
+                    try {
+                        return unwrap(JSON.parse(`${cleaned.slice(start, lastObjEnd + 1)}]`));
+                    } catch (_e3) { }
                 }
             }
             return null;
@@ -775,7 +797,7 @@
                                 cleanedP !== cleanedText &&
                                 !NON_LATIN_TTS_RE.test(cleanedP) &&
                                 cleanedP.length >= Math.max(2, Math.floor(cleanedText.length * 0.45)) &&
-                                cleanedP.length <= Math.max(40, Math.ceil(cleanedText.length * 2.2))
+                                cleanedP.length <= Math.max(56, Math.ceil(cleanedText.length * 2.8))
                             ) {
                                 spokenTexts[numId] = cleanedP;
                             }
@@ -793,9 +815,10 @@
             const rawText = extractTextFromResponse(first.data);
             const arr = parseTranslationArray(rawText);
             if (!arr) {
+                const blockReason = first.data && first.data.promptFeedback && first.data.promptFeedback.blockReason;
                 const finishReason = first.data && first.data.candidates && first.data.candidates[0] && first.data.candidates[0].finishReason;
-                if (finishReason === 'SAFETY' || finishReason === 'RECITATION' || finishReason === 'PROHIBITED_CONTENT') {
-                    return { ok: false, code: 'content_blocked', usage: first.usage, message: `Gemini response filtered (${finishReason})` };
+                if (blockReason || finishReason === 'SAFETY' || finishReason === 'RECITATION' || finishReason === 'PROHIBITED_CONTENT') {
+                    return { ok: false, code: 'content_blocked', usage: first.usage, message: `Gemini response filtered (${blockReason || finishReason})` };
                 }
                 return { ok: false, code: 'parse_error', usage: first.usage, message: 'Model did not return valid JSON array' };
             }
@@ -860,12 +883,22 @@
 
     const DUB_OFFSCREEN_PATH = 'tts-offscreen.html';
     const DUB_IDLE_UNLOAD_MS = 4 * 60 * 1000;
+    const DUB_IDLE_UNLOAD_PERF_MS = 60 * 1000;
+    let dubPerformanceMode = false;
     let dubOffscreenPromise = null;
     let dubDisposePromise = null;
     let dubIdleTimer = null;
     let dubDispatchSeq = 0;
     let dubSessionEpoch = 0;
     const dubTabLatestState = new Map();
+
+    if (hasExtStorage) {
+        extStorageGet({ dubPerformanceMode: false }).then((stored) => {
+            if (stored && stored.dubPerformanceMode !== undefined) {
+                dubPerformanceMode = Boolean(stored.dubPerformanceMode);
+            }
+        }).catch(() => { });
+    }
 
     function clearDubIdleUnload() {
         if (dubIdleTimer) {
@@ -874,7 +907,10 @@
         }
     }
 
-    function scheduleDubIdleUnload(delayMs = DUB_IDLE_UNLOAD_MS) {
+    function scheduleDubIdleUnload(delayMs) {
+        const effectiveDelay = Number.isFinite(delayMs)
+            ? delayMs
+            : (dubPerformanceMode ? DUB_IDLE_UNLOAD_PERF_MS : DUB_IDLE_UNLOAD_MS);
         clearDubIdleUnload();
         if (!rawExtApi || !rawExtApi.offscreen) return;
         const scheduledEpoch = dubSessionEpoch;
@@ -883,7 +919,7 @@
             if (scheduledEpoch === dubSessionEpoch) {
                 closeDubOffscreenDocument();
             }
-        }, delayMs);
+        }, effectiveDelay);
     }
 
     async function hasDubOffscreenDocument() {
@@ -977,6 +1013,9 @@
             return closeDubOffscreenDocument();
         }
         dubSessionEpoch += 1;
+        if (msg && msg.performanceMode !== undefined) {
+            dubPerformanceMode = Boolean(msg.performanceMode);
+        }
         if (
             action === 'PLAY' || action === 'PREFETCH' || action === 'RESUME' || action === 'PREPARE'
             || action === 'SET_VOICE' || action === 'EMBED_SPEAKERS' || action === 'CLASSIFY_GENDER'
@@ -994,7 +1033,7 @@
             dubTabLatestState.set(stateKey, { action, seq: playSeq });
         }
 
-        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME' || action === 'SET_VOICE' || action === 'MDX_DISPOSE' || action === 'SPEAKER_DISPOSE') {
+        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME' || action === 'SET_VOICE' || action === 'SET_PERF_MODE' || action === 'MDX_DISPOSE' || action === 'SPEAKER_DISPOSE') {
             if (dubOffscreenPromise) {
                 try { await dubOffscreenPromise; } catch (e) { }
             }
@@ -1029,6 +1068,7 @@
             inlineGenderCount: Number(msg && msg.inlineGenderCount) || 0,
             warmSpeakers: Boolean(msg && msg.warmSpeakers),
             warmGender: msg && msg.warmGender !== false,
+            performanceMode: msg && msg.performanceMode !== undefined ? Boolean(msg.performanceMode) : dubPerformanceMode,
             genderItems: msg && msg.genderItems,
             pcmB64: msg && msg.pcmB64,
             sampleRate: msg && msg.sampleRate,
@@ -1215,6 +1255,7 @@
         if (msg.type === 'DUB_STOP') return forwardToDubOffscreen('STOP', msg, sender);
         if (msg.type === 'DUB_SET_VOLUME') return forwardToDubOffscreen('SET_VOLUME', msg, sender);
         if (msg.type === 'DUB_SET_VOICE') return forwardToDubOffscreen('SET_VOICE', msg, sender);
+        if (msg.type === 'DUB_SET_PERF_MODE') return forwardToDubOffscreen('SET_PERF_MODE', msg, sender);
         if (msg.type === 'DUB_EMBED_SPEAKERS') return forwardToDubOffscreen('EMBED_SPEAKERS', msg, sender);
         if (msg.type === 'DUB_CLASSIFY_GENDER') return forwardToDubOffscreen('CLASSIFY_GENDER', msg, sender);
         if (msg.type === 'DUB_MDX_PREPARE') return forwardToDubOffscreen('MDX_PREPARE', msg, sender);
@@ -1230,7 +1271,15 @@
     if (rawExtApi && rawExtApi.storage && rawExtApi.storage.onChanged) {
         try {
             rawExtApi.storage.onChanged.addListener(async (changes, area) => {
-                if (area !== 'local' || !changes || !changes.voiceDubEnabled) return;
+                if (area !== 'local' || !changes) return;
+                if (changes.dubPerformanceMode && changes.dubPerformanceMode.newValue !== undefined) {
+                    const nextPerf = Boolean(changes.dubPerformanceMode.newValue);
+                    dubPerformanceMode = nextPerf;
+                    if (await hasDubOffscreenDocument()) {
+                        await forwardToDubOffscreen('SET_PERF_MODE', { performanceMode: nextPerf }, null).catch(() => { });
+                    }
+                }
+                if (!changes.voiceDubEnabled) return;
                 if (changes.voiceDubEnabled.newValue === false) {
                     if (await hasDubOffscreenDocument()) {
                         await forwardToDubOffscreen('STOP', {}, null).catch(() => { });

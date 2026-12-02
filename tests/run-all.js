@@ -14,10 +14,24 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 let passed = 0;
+const asyncJobs = [];
 
 function test(name, fn) {
     try {
-        fn();
+        const ret = fn();
+        if (ret && typeof ret.then === 'function') {
+            asyncJobs.push(
+                ret.then(() => {
+                    passed++;
+                    console.log(`  [PASS] ${name}`);
+                }).catch((err) => {
+                    console.error(`  [FAIL] ${name}`);
+                    console.error(`         ${err && err.stack ? err.stack : err}`);
+                    process.exitCode = 1;
+                })
+            );
+            return;
+        }
         passed++;
         console.log(`  [PASS] ${name}`);
     } catch (err) {
@@ -676,6 +690,9 @@ test('Perfection audit fixes: Ray Gun phonetics, ordinal boundary, speaker prior
     assert.strictEqual(fe.normalizeTurkishTtsText('Sayısı 3. Herkes şaşırdı.'), 'Sayısı üç. Herkes şaşırdı.');
     assert.strictEqual(fe.normalizeTurkishTtsText('3. Bölüm başlıyor ve 1990\'lardaki gibi 15:30 buluşması.'), 'üçüncü Bölüm başlıyor ve bin dokuz yüz doksanlardaki gibi on beş otuz buluşması.');
     assert.strictEqual(fe.normalizeTurkishTtsText('Süre 1:15:30 oldu.'), 'Süre bir:on beş:otuz oldu.');
+    assert.strictEqual(fe.normalizeTurkishTtsText('En sevdiğim Theory bölümlerinin hangileri olduğu ve Theory Verse.'), 'En sevdiğim tiyori bölümlerinin hangileri olduğu ve tiyori vörs.');
+    assert.strictEqual(fe.normalizeTurkishTtsText('Scarface? Scarface Mad Pad mi?'), 'skarfeys? skarfeys med ped mi?');
+    assert.strictEqual(fe.normalizeTurkishTtsText('MatPat, Ollie ve Audio ile madde, maden, padişah.'), 'metpet, oli ve odiyo ile madde, maden, padişah.');
 
     // Speaker gender mode 'auto' roundtrip preserves AI male prior
     const sdCtx = vm.createContext({ console, Math, Float32Array, Int32Array, Map, Set, Array, Object, Number, String, Boolean });
@@ -801,6 +818,350 @@ test('Gender detection accuracy & toggle OFF->ON startup recovery', () => {
     assert.ok(offSrc.includes('warmSpeakerWorker') && offSrc.includes('compactSpeechForGender'), 'tts-offscreen must warm worker and compact speech for gender');
     assert.ok(bgSrc.includes('scheduleDubIdleUnload(10000)'), 'background must use 10s standby grace instead of cold-killing offscreen on quick toggle');
     assert.ok(contentSrc.includes('resolveInstantMseVoice') && contentSrc.includes('changedKeys.has(') && contentSrc.includes('hardDispose'), 'content.js must use instant MSE fallback, debounce duplicate storage events, and keep clusters across same-video toggle');
+    assert.ok(contentSrc.includes('const pIdxs = getBatchIndices(prioBatch);'), 'content.js must split priority batch on persistent block/parse errors');
 });
 
-console.log(`\nSummary: ${passed} test groups passed${process.exitCode ? ' (with failures)' : ''}.`);
+// 14. End-to-end G2P silent-e, uppercase Turkish safety & full Gemini batch engine resilience tests
+test('End-to-end G2P silent-e, uppercase TR words, unicode_indexer parity & Gemini failure recovery', async () => {
+    const fe = require(path.join(ROOT, 'src', 'supertonic-frontend.js'));
+    const ph = require(path.join(ROOT, 'src', 'tr-tts-phonetics.js'));
+    assert.strictEqual(fe.normalizeTurkishTtsText("Chance'i ve Beast'i gördüm."), 'çensi ve bisti gördüm.');
+    assert.strictEqual(fe.normalizeTurkishTtsText("Dr. Mike'ın OnlyFans ve Snapchat Spotlight videosu."), 'Dr. maykın onlifens ve snepçet spotlayt videosu.');
+    assert.strictEqual(fe.normalizeTurkishTtsText('ANA API durumu: CANLI YAYIN.'), 'ana ey pi ay durumu: canlı yayın.');
+    assert.strictEqual(fe.normalizeTurkishTtsText('Mr. Beast'), 'mistır bist');
+    assert.strictEqual(fe.normalizeTurkishTtsText('Mr.'), 'mistır');
+    assert.strictEqual(ph.englishWordToTurkishPhonetic('chance'), 'çens');
+    assert.strictEqual(ph.englishWordToTurkishPhonetic('force'), 'fors');
+    assert.strictEqual(ph.englishWordToTurkishPhonetic('prince'), 'prins');
+
+    // Verify all curated phonetics only emit symbols supported by Supertonic unicode_indexer.json
+    const indexerPath = path.join(ROOT, 'tts', 'supertonic3', 'unicode_indexer.json');
+    if (fs.existsSync(indexerPath)) {
+        const indexer = JSON.parse(fs.readFileSync(indexerPath, 'utf8'));
+        for (const [k, v] of Object.entries(ph.ENGLISH_WORD_LEXICON)) {
+            const enc = fe.encodeSupertonicInputs(v, indexer, 'tr', false, false);
+            assert.strictEqual(enc.unsupportedChars.length, 0, `Unsupported char in ENGLISH_WORD_LEXICON[${k}]=${v}: ${enc.unsupportedChars}`);
+        }
+    }
+
+    // Load background.js in isolated mock runtime to test handleTranslateBatch async behaviors
+    const mockStore = { fysGeminiUsage: null };
+    const bgCtx = vm.createContext({
+        console, Math, Date, Promise, JSON, URL, Set, Map, Array, Object, Number, String, Boolean, Error,
+        AbortController, setTimeout, clearTimeout,
+        fetch: async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }),
+        chrome: {
+            runtime: { onMessage: { addListener(fn) { bgCtx._onMsg = fn; } }, lastError: null, getURL: (p) => p },
+            storage: {
+                local: {
+                    get: (_d, cb) => cb({ ...mockStore }),
+                    set: (p, cb) => { Object.assign(mockStore, p); if (cb) cb(); }
+                },
+                onChanged: { addListener() {} }
+            }
+        }
+    });
+    bgCtx.globalThis = bgCtx;
+    loadBrowserScript('src/background.js', bgCtx);
+    const callBg = (msg) => new Promise((resolve) => bgCtx._onMsg(msg, {}, (res) => resolve(res)));
+
+    // 14a. promptFeedback.blockReason (empty candidates) must classify as content_blocked
+    bgCtx.fetch = async () => ({
+        ok: true, status: 200, headers: { get: () => null },
+        text: async () => JSON.stringify({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } })
+    });
+    const pfBlock = await callBg({
+        type: 'GEMINI_TRANSLATE_BATCH',
+        apiKey: 'mock-key-abcdef1234',
+        targetLangName: 'Turkish',
+        targetLangCode: 'tr',
+        cues: [{ id: 0, t: 'Test cue' }]
+    });
+    assert.strictEqual(pfBlock.ok, false);
+    assert.strictEqual(pfBlock.code, 'content_blocked', 'Empty-candidates promptFeedback block must return content_blocked');
+
+    // 14b. Truncated MAX_TOKENS JSON salvages complete items and retries missing cue automatically
+    let callN = 0;
+    bgCtx.fetch = async () => {
+        callN++;
+        if (callN === 1) {
+            return {
+                ok: true, status: 200, headers: { get: () => null },
+                text: async () => JSON.stringify({
+                    candidates: [{
+                        finishReason: 'MAX_TOKENS',
+                        content: { parts: [{ text: '[{"id":0,"t":"Birinci satır","s":"M1"},{"id":1,"t":"GPU hızı","p":"Ci pi yu hızı"},{"id":2,"t":"Yarım kesil' }] }
+                    }]
+                })
+            };
+        }
+        return {
+            ok: true, status: 200, headers: { get: () => null },
+            text: async () => JSON.stringify({
+                candidates: [{
+                    finishReason: 'STOP',
+                    content: { parts: [{ text: JSON.stringify([{ id: 2, t: 'Tamamlandı.', s: 'F1', p: 'Tamamlandı.' }]) }] }
+                }]
+            })
+        };
+    };
+    const maxTokRes = await callBg({
+        type: 'GEMINI_TRANSLATE_BATCH',
+        apiKey: 'mock-key-abcdef1234',
+        targetLangName: 'Turkish',
+        targetLangCode: 'tr',
+        dubbingMode: true,
+        includeSpeakerTags: true,
+        cues: [
+            { id: 0, t: 'First line', d: 1.8 },
+            { id: 1, t: 'GPU speed', d: 1.5 },
+            { id: 2, t: 'Completed.', d: 1.4 }
+        ]
+    });
+    assert.strictEqual(maxTokRes.ok, true, 'Truncated MAX_TOKENS batch must recover complete items and retry missing cue');
+    assert.strictEqual(maxTokRes.matchedCount, 3);
+    assert.strictEqual(maxTokRes.translations['2'], 'Tamamlandı.');
+    assert.strictEqual(maxTokRes.spokenTexts['1'], 'Ci pi yu hızı');
+
+    // 14c. Non-Latin script rejection inside "p" & valid long acronym "p" acceptance
+    bgCtx.fetch = async () => ({
+        ok: true, status: 200, headers: { get: () => null },
+        text: async () => JSON.stringify({
+            candidates: [{
+                finishReason: 'STOP',
+                content: { parts: [{ text: JSON.stringify([
+                    { id: 0, t: 'Simon konuştu.', s: 'M1', p: 'Саймон konuştu.' },
+                    { id: 1, t: 'CGI, VFX, FPS.', s: 'M1', p: 'Si ci ay, Vi ef eks, Ef pi es.' }
+                ]) }] }
+            }]
+        })
+    });
+    const filterRes = await callBg({
+        type: 'GEMINI_TRANSLATE_BATCH',
+        apiKey: 'mock-key-abcdef1234',
+        targetLangName: 'Turkish',
+        targetLangCode: 'tr',
+        dubbingMode: true,
+        includeSpeakerTags: true,
+        cues: [
+            { id: 0, t: 'Simon spoke.', d: 1.6 },
+            { id: 1, t: 'CGI, VFX, FPS.', d: 2.2 }
+        ]
+    });
+    assert.strictEqual(filterRes.ok, true);
+    assert.strictEqual(filterRes.spokenTexts['0'], undefined, 'Cyrillic inside "p" must be rejected');
+    assert.strictEqual(filterRes.spokenTexts['1'], 'Si ci ay, Vi ef eks, Ef pi es.', 'Acronym-heavy "p" must be preserved');
+
+    // 14d. Backup key failover on HTTP 429 rate limit
+    bgCtx.fetch = async (_url, init) => {
+        if (init.headers['x-goog-api-key'] === 'mock-key-abcdef1234') {
+            return { ok: false, status: 429, headers: { get: () => '1' }, text: async () => JSON.stringify({ error: { message: 'Quota exceeded' } }) };
+        }
+        return {
+            ok: true, status: 200, headers: { get: () => null },
+            text: async () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify([{ id: 0, t: 'Yedekten çevrildi.' }]) }] } }] })
+        };
+    };
+    const failoverRes = await callBg({
+        type: 'GEMINI_TRANSLATE_BATCH',
+        apiKeys: ['mock-key-abcdef1234', 'mock-backup-567890'],
+        targetLangName: 'Turkish',
+        targetLangCode: 'tr',
+        cues: [{ id: 0, t: 'Translated from backup.' }]
+    });
+    assert.strictEqual(failoverRes.ok, true);
+    assert.strictEqual(failoverRes.usedKeyIndex, 1);
+});
+
+// 15. Performance Mode UI, speaker-worker & tts-offscreen lossless vs perf isolation tests
+test('Performance Mode toggles, speaker-worker skipSegmentation & tts-offscreen step/memory controls', async () => {
+    const langMod = require(path.join(ROOT, 'src', 'languages.js'));
+    const trUi = langMod.getUiStrings('tr');
+    const enUi = langMod.getUiStrings('en');
+    const deUi = langMod.getUiStrings('de');
+    assert.ok(trUi.performanceModeTitle && trUi.performanceModeHint, 'Turkish locale must include performanceMode strings');
+    assert.ok(enUi.performanceModeTitle && enUi.performanceModeHint, 'English locale must include performanceMode strings');
+    assert.strictEqual(deUi.performanceModeTitle, enUi.performanceModeTitle, 'Fallback locale must inherit performanceModeTitle');
+
+    const popHtml = fs.readFileSync(path.join(ROOT, 'popup', 'popup.html'), 'utf8');
+    const popJs = fs.readFileSync(path.join(ROOT, 'popup', 'popup.js'), 'utf8');
+    const contentJs = fs.readFileSync(path.join(ROOT, 'src', 'content.js'), 'utf8');
+    const bgJs = fs.readFileSync(path.join(ROOT, 'src', 'background.js'), 'utf8');
+    assert.ok(popHtml.includes('id="popPerfModeToggle"'), 'popup.html must expose popPerfModeToggle in main General tab');
+    assert.ok(popJs.includes('dubPerformanceMode') && popJs.includes('popPerfModeToggle'), 'popup.js must wire dubPerformanceMode');
+    assert.ok(contentJs.includes('fysPerfModeToggle') && contentJs.includes('DUB_SET_PERF_MODE'), 'content.js must wire fysPerfModeToggle and DUB_SET_PERF_MODE');
+    assert.ok(contentJs.includes('mdxFailedSlots') && contentJs.includes('Collect overlap spans before allocating'), 'content.js must check MDX slot coverage before allocation and guard failed slots');
+    assert.ok(bgJs.includes('SET_PERF_MODE') && bgJs.includes('DUB_IDLE_UNLOAD_PERF_MS'), 'background.js must handle DUB_SET_PERF_MODE and performance idle unload');
+
+    // MseAudioTimeline shrinking under Performance Mode
+    const { MseAudioTimeline } = require(path.join(ROOT, 'src', 'speaker-detector.js'));
+    const tl = new MseAudioTimeline(220);
+    for (let s = 0; s < 12; s += 1) {
+        tl.addSegment(s * 10, new Float32Array(16000 * 10));
+    }
+    assert.strictEqual(Math.round(tl.totalSec), 120);
+    tl.maxBufferedSec = 50;
+    tl.recomputeTotal();
+    assert.ok(tl.totalSec <= 50, `Expected <=50s after shrinking maxBufferedSec, got ${tl.totalSec}`);
+
+    // Mock speaker-worker.js in isolated vm context
+    const createdModels = [];
+    const releasedModels = [];
+    let pyannoteRuns = 0;
+    const workerCode = fs.readFileSync(path.join(ROOT, 'src', 'speaker-worker.js'), 'utf8');
+    const spkDetCode = fs.readFileSync(path.join(ROOT, 'src', 'speaker-detector.js'), 'utf8');
+    const workerSandbox = {
+        console, Math, Date, Number, String, Array, Object, Boolean, Promise, Map, Set, Uint8Array, Float32Array, Int16Array, URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        setTimeout, clearTimeout,
+        location: { href: 'https://example.invalid/src/speaker-worker.js' },
+        posted: [],
+        importScripts: () => { },
+        postMessage: (m) => workerSandbox.posted.push(m)
+    };
+    workerSandbox.self = workerSandbox;
+    vm.createContext(workerSandbox);
+    vm.runInContext(spkDetCode, workerSandbox, { filename: 'src/speaker-detector.js' });
+    workerSandbox.ort = {
+        env: { wasm: {} },
+        Tensor: class { constructor(t, d, dims) { this.type = t; this.data = d; this.dims = dims; } dispose() { } },
+        InferenceSession: {
+            create: async (url) => {
+                createdModels.push(url);
+                const isSeg = url.includes('pyannote');
+                return {
+                    inputNames: ['in'], outputNames: ['out'],
+                    run: async () => {
+                        if (isSeg) {
+                            pyannoteRuns += 1;
+                            return { out: { dims: [1, 10, 7], data: new Float32Array(70) } };
+                        }
+                        return { out: { dims: [1, 2], data: new Float32Array([0.1, 0.9]) } };
+                    },
+                    release: async () => { releasedModels.push(url); }
+                };
+            }
+        }
+    };
+    vm.runInContext(workerCode, workerSandbox, { filename: 'src/speaker-worker.js' });
+    const sendWorker = (msg) => new Promise((resolve) => {
+        const beforeLen = workerSandbox.posted.length;
+        workerSandbox.onmessage({ data: msg });
+        const poll = () => {
+            const found = workerSandbox.posted.slice(beforeLen).find((m) => m.id === msg.id);
+            if (found) return resolve(found);
+            setTimeout(poll, 5);
+        };
+        setTimeout(poll, 5);
+    });
+
+    const wPerf = await sendWorker({ id: 1, action: 'WARM', warmGender: true, performanceMode: true, skipSegmentation: true });
+    assert.strictEqual(wPerf.ok, true);
+    assert.ok(!createdModels.some((u) => u.includes('pyannote')), 'Performance mode WARM must skip loading pyannote_seg_fp32.onnx');
+    const pcmI16 = new Int16Array(16000); // 1s silence -> valid PCM payload
+    const pcmB64 = Buffer.from(pcmI16.buffer).toString('base64');
+    const embPerf = await sendWorker({
+        id: 2, action: 'EMBED_SPEAKERS', performanceMode: true, skipSegmentation: true,
+        audioWindow: { startSec: 0, durSec: 1.0, pcm16Int16B64: pcmB64 },
+        cues: [{ cueIdx: 0, startSec: 0, endSec: 0.9 }]
+    });
+    assert.strictEqual(embPerf.ok, true);
+    assert.strictEqual(pyannoteRuns, 0, 'Performance mode EMBED_SPEAKERS must skip PyAnnote segmentation inference');
+    await sendWorker({ id: 3, action: 'WARM', warmGender: true, performanceMode: false, skipSegmentation: false });
+    assert.ok(createdModels.some((u) => u.includes('pyannote')), 'Normal mode WARM must still load PyAnnote for full accuracy');
+    await sendWorker({ id: 4, action: 'SET_PERF_MODE', performanceMode: true });
+    assert.ok(releasedModels.some((u) => u.includes('pyannote')), 'Switching to Performance mode must release loaded PyAnnote session');
+
+    // Mock tts-offscreen.js WebGPU step counts in Normal vs Performance mode
+    let vecStepsObserved = 0;
+    let listenerFn = null;
+    const offCode = fs.readFileSync(path.join(ROOT, 'src', 'tts-offscreen.js'), 'utf8');
+    const styleData = new Array(50).fill(0);
+    const makeStyleJson = () => ({
+        style_ttl: { type: 'float32', dims: [1, 50, 256], data: new Array(50 * 256).fill(0) },
+        style_dp: { type: 'float32', dims: [1, 8, 16], data: new Array(8 * 16).fill(0) }
+    });
+    const offSandbox = {
+        console, Math, Date, Number, String, Array, Object, Boolean, Promise, Map, Set, Uint8Array, Float32Array, Int16Array, URL,
+        performance: { now: () => Date.now() },
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+        setTimeout, clearTimeout,
+        TextDecoder: class { decode(b) { return Buffer.from(b).toString('utf8'); } },
+        Worker: undefined,
+        navigator: { gpu: { requestAdapter: async () => ({}) } },
+        AudioContext: class {
+            constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+            createDynamicsCompressor() { return { threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect: () => {} }; }
+            createBuffer(_ch, len, sr) { return { duration: len / sr, copyToChannel: () => {} }; }
+            createBufferSource() { return { buffer: null, connect: () => {}, start: () => {}, stop: () => {}, onended: null }; }
+            createGain() { return { gain: { value: 1, cancelScheduledValues: () => {}, setValueAtTime: () => {}, linearRampToValueAtTime: () => {} }, connect: () => {} }; }
+            resume() { return Promise.resolve(); }
+            close() { return Promise.resolve(); }
+        },
+        fetch: async (url) => {
+            if (url.includes('tts.json')) {
+                return { ok: true, json: async () => ({ ae: { sample_rate: 44100, base_chunk_size: 512 }, ttl: { chunk_compress_factor: 6, latent_dim: 24 } }) };
+            }
+            if (url.includes('unicode_indexer.json')) {
+                const idx = new Array(256).fill(1);
+                return { ok: true, json: async () => idx };
+            }
+            return { ok: true, json: async () => makeStyleJson(styleData) };
+        },
+        chrome: {
+            runtime: {
+                getURL: (p) => `chrome-extension://test/${p}`,
+                sendMessage: async () => ({ ok: true }),
+                onMessage: { addListener: (fn) => { listenerFn = fn; } }
+            }
+        },
+        ort: {
+            env: { wasm: {} },
+            Tensor: class { constructor(t, d, dims) { this.type = t; this.data = d; this.dims = dims; } dispose() { } },
+            InferenceSession: {
+                create: async (src) => ({
+                    inputNames: ['in'], outputNames: ['out'],
+                    run: async (feeds) => {
+                        if (String(src).includes('duration_predictor')) return { duration: { data: new Float32Array([1.0]) } };
+                        if (String(src).includes('text_encoder')) return { text_emb: { dispose: () => {} } };
+                        if (String(src).includes('vector_estimator')) {
+                            vecStepsObserved += 1;
+                            return { denoised_latent: { data: new Float32Array(feeds.noisy_latent.data.length) } };
+                        }
+                        if (String(src).includes('vocoder')) {
+                            return { wav_tts: { data: new Float32Array(44100) } };
+                        }
+                        return {};
+                    },
+                    release: async () => { }
+                })
+            }
+        }
+    };
+    offSandbox.globalThis = offSandbox;
+    vm.createContext(offSandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'supertonic-frontend.js'), 'utf8'), offSandbox);
+    vm.runInContext(offCode, offSandbox, { filename: 'src/tts-offscreen.js' });
+
+    const callOff = (msg) => new Promise((resolve) => {
+        listenerFn({ target: 'fys-offscreen', ...msg }, {}, resolve);
+    });
+    await callOff({ action: 'PREPARE', voice: 'm1', performanceMode: false });
+    vecStepsObserved = 0;
+    await callOff({ action: 'PLAY', tabId: 1, cueIdx: 10, text: 'Merhaba.', targetDurationSec: 1.5, playGeneration: 1, voice: 'm1', performanceMode: false });
+    assert.strictEqual(vecStepsObserved, 7, 'Normal mode on WebGPU must preserve full 7 diffusion steps');
+
+    await callOff({ action: 'SET_PERF_MODE', performanceMode: true });
+    vecStepsObserved = 0;
+    await callOff({ action: 'PLAY', tabId: 1, cueIdx: 11, text: 'Selam.', targetDurationSec: 1.5, playGeneration: 2, voice: 'm1', performanceMode: true });
+    assert.strictEqual(vecStepsObserved, 5, 'Performance mode on WebGPU must keep minimum 5 diffusion steps for clean audio');
+
+    const offRawSrc = fs.readFileSync(path.join(ROOT, 'src', 'tts-offscreen.js'), 'utf8');
+    const wasmStepsMatch = offRawSrc.match(/const\s+WASM_STEPS\s*=\s*(\d+)/);
+    assert.ok(wasmStepsMatch && Number(wasmStepsMatch[1]) >= 5, 'WASM fallback steps must be >= 5 to prevent distorted audio on CPU systems');
+});
+
+Promise.all(asyncJobs).then(() => {
+    console.log(`\nSummary: ${passed} test groups passed${process.exitCode ? ' (with failures)' : ''}.`);
+});

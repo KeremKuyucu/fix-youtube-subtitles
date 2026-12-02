@@ -33,6 +33,7 @@ let segOrt = null;
 let segInitP = null;
 let genderOrt = null;
 let genderInitP = null;
+let workerPerfMode = false;
 let runChain = Promise.resolve();
 
 function modelUrl(relPath) {
@@ -211,8 +212,23 @@ async function runGenderOnPcm(pcm) {
     return null;
 }
 
+async function releaseSegModel() {
+    const sess = segOrt;
+    segOrt = null;
+    segInitP = null;
+    if (sess && typeof sess.release === 'function') {
+        try { await sess.release(); } catch (e) { }
+    }
+}
+
 async function handleWarm(msg) {
-    await ensureSegModel().catch(() => null);
+    if (msg && msg.performanceMode !== undefined) {
+        workerPerfMode = Boolean(msg.performanceMode);
+    }
+    const skipSeg = Boolean((msg && msg.skipSegmentation) || workerPerfMode);
+    if (!skipSeg) {
+        await ensureSegModel().catch(() => null);
+    }
     await ensureSpeakerModel().catch(() => null);
     if (msg && msg.warmGender !== false) {
         await ensureGenderModel().catch(() => null);
@@ -221,6 +237,10 @@ async function handleWarm(msg) {
 }
 
 async function handleEmbedSpeakers(msg) {
+    if (msg && msg.performanceMode !== undefined) {
+        workerPerfMode = Boolean(msg.performanceMode);
+    }
+    const skipSeg = Boolean((msg && msg.skipSegmentation) || workerPerfMode);
     const cueItems = Array.isArray(msg.cues) ? msg.cues : [];
     if (cueItems.length === 0) return [];
     const sess = await ensureSpeakerModel();
@@ -240,13 +260,14 @@ async function handleEmbedSpeakers(msg) {
         windowPcm16 = decodeInt16Base64ToFloat32(audioWindow.pcm16Int16B64);
         windowStartSec = Number(audioWindow.startSec) || 0;
         windowDurSec = windowPcm16.length / 16000;
-        if (windowPcm16.length >= 4800) {
+        if (!skipSeg && windowPcm16.length >= 4800) {
             frameClasses = await runPyannoteWindow(windowPcm16);
         }
     }
 
-    // Cap clean speech slice to 2.2s per cue (optimal VoxCeleb speed/accuracy sweet spot: ~40% faster on weak CPUs)
-    const MAX_EMBED_SEC = 2.2;
+    // Normal mode uses 2.2s PyAnnote-cleaned slices; Performance mode uses 1.5s without PyAnnote segmentation
+    const MAX_EMBED_SEC = skipSeg ? 1.5 : 2.2;
+    const breatherMs = skipSeg ? 42 : 16;
     const results = [];
 
     for (let i = 0; i < cueItems.length; i++) {
@@ -348,7 +369,7 @@ async function handleEmbedSpeakers(msg) {
         }
         // Cooperative breather between cues to keep CPU utilization smooth on low-end laptops
         if (i + 1 < cueItems.length) {
-            await new Promise((r) => setTimeout(r, 16));
+            await new Promise((r) => setTimeout(r, breatherMs));
         }
     }
     return results;
@@ -410,6 +431,12 @@ self.onmessage = (ev) => {
             } else if (msg.action === 'CLASSIFY_GENDER') {
                 const results = await handleClassifyGender(msg);
                 self.postMessage({ id: msg.id, ok: true, results });
+            } else if (msg.action === 'SET_PERF_MODE') {
+                workerPerfMode = Boolean(msg.performanceMode);
+                if (workerPerfMode) {
+                    await releaseSegModel();
+                }
+                self.postMessage({ id: msg.id, ok: true });
             } else if (msg.action === 'DISPOSE') {
                 await handleDispose();
                 self.postMessage({ id: msg.id, ok: true });

@@ -47,6 +47,7 @@
         stripSoundTags: true,
         continuationEllipsis: false,
         wordLookupEnabled: false,
+        dubPerformanceMode: false,
         autoSkipSameLang: true,
         voiceDubEnabled: false,
         dubVoice: 'm1',
@@ -682,6 +683,16 @@
             wordLookupToggle.title = `${ui.wordLookupTitle}: ${ui.wordLookupHint}`;
             document.getElementById('popWordLookupLabel').textContent = ui.wordLookupTitle;
             document.getElementById('popWordLookupHint').textContent = ui.wordLookupHint;
+        }
+
+        const perfModeToggle = document.getElementById('popPerfModeToggle');
+        if (perfModeToggle) {
+            const isPerfOn = Boolean(state.dubPerformanceMode);
+            perfModeToggle.classList.toggle('active', isPerfOn);
+            perfModeToggle.setAttribute('aria-checked', String(isPerfOn));
+            perfModeToggle.title = `${ui.performanceModeTitle}: ${ui.performanceModeHint}`;
+            document.getElementById('popPerfModeLabel').textContent = ui.performanceModeTitle;
+            document.getElementById('popPerfModeHint').textContent = ui.performanceModeHint;
         }
 
         function normalizeDubVolume(val) {
@@ -1606,6 +1617,12 @@
                 savePatch({ wordLookupEnabled: !Boolean(state.wordLookupEnabled) });
             });
         }
+        const popPerfModeToggleEl = document.getElementById('popPerfModeToggle');
+        if (popPerfModeToggleEl) {
+            popPerfModeToggleEl.addEventListener('click', () => {
+                savePatch({ dubPerformanceMode: !Boolean(state.dubPerformanceMode) });
+            });
+        }
         let popDubVolSaveTimer = null;
         function applyPopupDubVolume(rawVal, flushSave) {
             const num = Number(rawVal);
@@ -2125,6 +2142,7 @@
                 : Math.max(0, Math.min(50, Math.round(Number(state.dubDuckLevel) || 15)));
             state.autoSkipSameLang = state.autoSkipSameLang !== false;
             state.wordLookupEnabled = Boolean(state.wordLookupEnabled);
+            state.dubPerformanceMode = Boolean(state.dubPerformanceMode);
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');
             state.geminiBackupKeys = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
@@ -2213,6 +2231,10 @@
             }
             if (changes.wordLookupEnabled && changes.wordLookupEnabled.newValue !== undefined) {
                 state.wordLookupEnabled = Boolean(changes.wordLookupEnabled.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubPerformanceMode && changes.dubPerformanceMode.newValue !== undefined) {
+                state.dubPerformanceMode = Boolean(changes.dubPerformanceMode.newValue);
                 shouldRender = true;
             }
             if (changes.autoSkipSameLang && changes.autoSkipSameLang.newValue !== undefined) {
