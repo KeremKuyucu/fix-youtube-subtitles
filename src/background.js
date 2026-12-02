@@ -410,16 +410,33 @@
             .trim();
         if (!cleaned) return null;
 
+        const unwrap = (val) => {
+            if (Array.isArray(val)) return val;
+            if (val && typeof val === 'object') {
+                // Tolerate wrapper objects like {"roster":"...","translations":[...]}
+                const rosterVal = typeof val.roster === 'string'
+                    ? val.roster
+                    : (typeof val.speakerRoster === 'string' ? val.speakerRoster : '');
+                for (const v of Object.values(val)) {
+                    if (Array.isArray(v)) {
+                        if (rosterVal) {
+                            return [{ id: -1, t: rosterVal }, ...v];
+                        }
+                        return v;
+                    }
+                }
+            }
+            return null;
+        };
+
         try {
-            const parsed = JSON.parse(cleaned);
-            return Array.isArray(parsed) ? parsed : null;
+            return unwrap(JSON.parse(cleaned));
         } catch (e) {
             const start = cleaned.indexOf('[');
             const end = cleaned.lastIndexOf(']');
             if (start !== -1 && end > start) {
                 try {
-                    const sliced = JSON.parse(cleaned.slice(start, end + 1));
-                    return Array.isArray(sliced) ? sliced : null;
+                    return unwrap(JSON.parse(cleaned.slice(start, end + 1)));
                 } catch (e2) {
                     return null;
                 }
@@ -567,17 +584,90 @@
         }
     }
 
-    function buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext, channelName) {
+    const AI_SPEAKER_TAG_RE = /^([MFS])([1-5])$/i;
+    const INLINE_TAG_LEAK_RE = /^\s*\[(?:M|F|S|VOICE)[1-5]\]\s*/i;
+    // Reject hallucinated non-Latin script characters (Cyrillic/Greek/Hebrew/Arabic/Devanagari/CJK/Hangul/Thai) inside Turkish TTS phonetic field "p"
+    const NON_LATIN_TTS_RE = /[\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+    const STRAY_LATIN_ACCENT_MAP = {
+        á: 'a', à: 'a', â: 'a', ä: 'a', ã: 'a',
+        é: 'e', è: 'e', ê: 'e', ë: 'e',
+        í: 'i', ì: 'i', î: 'i', ï: 'i',
+        ó: 'o', ò: 'o', ô: 'o', õ: 'o',
+        ú: 'u', ù: 'u', û: 'u',
+        ñ: 'n',
+        Á: 'A', À: 'A', Â: 'A', Ä: 'A', Ã: 'A',
+        É: 'E', È: 'E', Ê: 'E', Ë: 'E',
+        Í: 'I', Ì: 'I', Î: 'I', Ï: 'I',
+        Ó: 'O', Ò: 'O', Ô: 'O', Õ: 'O',
+        Ú: 'U', Ù: 'U', Û: 'U',
+        Ñ: 'N'
+    };
+
+    function sanitizePhoneticFieldText(rawP) {
+        return String(rawP || '')
+            .replace(INLINE_TAG_LEAK_RE, '')
+            .replace(/[áàâäãéèêëíìîïóòôõúùûñÁÀÂÄÃÉÈÊËÍÌÎÏÓÒÔÕÚÙÛÑ]/g, (ch) => STRAY_LATIN_ACCENT_MAP[ch] || ch)
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function normalizeSpeakerTagFromModel(raw, allowSkip = false) {
+        if (typeof raw !== 'string') return '';
+        const clean = raw.trim().replace(/^\[|\]$/g, '');
+        if (allowSkip && /^(?:SKIP|COMMENTATOR|ANNOUNCER)$/i.test(clean)) return 'SKIP';
+        const m = AI_SPEAKER_TAG_RE.exec(clean);
+        return m ? `${m[1].toUpperCase()}${m[2]}` : '';
+    }
+
+    function sanitizeRosterString(raw) {
+        if (typeof raw !== 'string') return '';
+        return raw.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+    }
+
+    function buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext, channelName, opts = {}) {
+        const includeSpeakerTags = Boolean(opts && opts.includeSpeakerTags);
+        const includeSportsSkip = Boolean(includeSpeakerTags && opts && opts.includeSportsSkip);
+        const dubbingMode = Boolean(opts && opts.dubbingMode);
+        const includeDubPhonetics = Boolean(dubbingMode && opts && opts.includeDubPhonetics);
+        const videoDescription = includeSpeakerTags ? String((opts && opts.videoDescription) || '').slice(0, 380) : '';
+        const speakerRoster = includeSpeakerTags ? sanitizeRosterString(opts && opts.speakerRoster) : '';
+        const requestRoster = Boolean(includeSpeakerTags && opts && opts.requestRoster);
+        const returnShapeDesc = includeSpeakerTags && includeDubPhonetics
+            ? '[{"id": <number>, "t": "<translated text>", "s": "<tag or empty string>", "p": "<phonetic Turkish TTS sentence or empty string>"}]'
+            : includeSpeakerTags
+                ? '[{"id": <number>, "t": "<translated text>", "s": "<tag or empty string>"}]'
+                : includeDubPhonetics
+                    ? '[{"id": <number>, "t": "<translated text>", "p": "<phonetic Turkish TTS sentence or empty string>"}]'
+                    : '[{"id": <number>, "t": "<translated text>"}]';
         const sysLines = [
             `You are a professional YouTube subtitle translator translating captions into natural, idiomatic ${targetLangName}.`,
             videoTitle ? `Video title for domain context: "${videoTitle}".` : '',
             channelName ? `Channel name for speaker/domain context: "${channelName}".` : '',
+            videoDescription ? `Video description summary (hosts/guests/roles): "${videoDescription}".` : '',
+            speakerRoster ? `Known speaker roster (USE THESE EXACT TAGS CONSISTENTLY): ${speakerRoster}` : '',
             'Rules:',
             '- Translate each item\'s "t" field accurately using surrounding cues and context.',
-            '- Preserve the EXACT array length and EVERY "id" 1-to-1. Never merge, drop, reorder, or invent items.',
+            '- Preserve EVERY input "id" 1-to-1. Never merge, drop, reorder, or invent subtitle items.',
             '- Keep translations concise and natural for on-screen subtitle reading (no notes, no markdown, no hallucinated pet names).',
             '- Keep technical terms, software/brand names, and domain vocabulary accurate for the video topic.',
-            '- Return ONLY a valid JSON array: [{"id": <number>, "t": "<translated text>"}].'
+            dubbingMode
+                ? `- Voice dubbing timing (isochronous): each item includes its spoken window "d" in seconds. Phrase translations in natural spoken ${targetLangName} that fits comfortably within "d" seconds (~13-16 chars/sec) without losing core meaning; prefer crisp spoken phrasing over wordy literal expansions and drop redundant filler when "d" is tight.`
+                : '',
+            includeDubPhonetics
+                ? '- Spoken TTS phonetic field "p" (hidden Turkish dubbing pronunciation ONLY — subtitles ALWAYS display "t"): keep "t" in normal standard spelling. Whenever "t" contains ANY foreign/English words, person names (e.g. "Simon"->"Saymın", "Brad Bird"->"Bred Börd", "Michael"->"Maykıl", "Phil Tippett"->"Fil Tipıt"), movie/game/show titles even if short (e.g. "Ray Gun"->"Rey Gan", "Top Gun"->"Tap Gan", "God of War"->"Gad of Vor"), brands ("PlayStation"->"Pleysteyşın"), or acronyms ("CGI"->"si ci ay", "CG"->"si ci", "VFX"->"vi ef eks"), set "p" to the full Turkish sentence with EVERY foreign token respelled using ONLY plain Turkish alphabet letters (a-z, ç, ğ, ı, i, ö, ş, ü — NEVER use non-Latin scripts or accent marks, never drop vowels like "Betlstar", keep spelling identical across lines, keep numbers as digits, keep Turkish words intact). If "t" is 100% native Turkish with zero foreign tokens/names/acronyms, omit "p" or set "".'
+                : '',
+            includeSpeakerTags
+                ? '- Speaker tag field "s": assign the matching speaker tag ("M1".."M5" for male, "F1".."F5" for female, "S1".."S5" if gender unclear) to EVERY line whose speaker is inferable from title, description, roster, person names/pronouns/honorifics (e.g. "Mr./Ms./he/she"), or ongoing dialogue turn continuity. Keep the exact same tag for the same speaker. Set "s" to "" ONLY when genuinely ambiguous. NEVER put tags inside "t".'
+                : '',
+            includeSportsSkip
+                ? '- First verify from the video title, channel, description, and dialogue whether this video is actually about a sports match (football/basketball/etc.). ONLY if it truly is a sports match video AND a line is spoken by a background TV broadcast commentator / play-by-play announcer (NOT the YouTuber/host reacting), still translate "t" normally for subtitles, but set "s" to "SKIP" so dubbing stays silent. If this is NOT a sports match video, NEVER use "SKIP".'
+                : '',
+            requestRoster
+                ? (includeDubPhonetics
+                    ? '- Also include ONE metadata item first with id -1 listing ALL identified speakers in compact form, e.g. {"id": -1, "t": "M1=Host; M2=Matt Aitken", "s": "", "p": ""} (under 160 chars).'
+                    : '- Also include ONE metadata item first with id -1 listing ALL identified speakers in compact form, e.g. {"id": -1, "t": "M1=Host; M2=Matt Aitken", "s": ""} (under 160 chars).')
+                : '',
+            `- Return ONLY a valid JSON array: ${returnShapeDesc}.`
         ].filter(Boolean);
 
         const userLines = [];
@@ -588,15 +678,44 @@
             userLines.push(`Following context (do NOT include in output): ${nextContext.join(' | ')}`);
         }
         userLines.push('Translate this JSON array:');
-        userLines.push(JSON.stringify(cues.map(c => ({ id: c.id, t: c.t }))));
+        userLines.push(JSON.stringify(cues.map(c => {
+            if (dubbingMode && Number.isFinite(c.d) && c.d > 0) {
+                return { id: c.id, t: c.t, d: c.d };
+            }
+            return { id: c.id, t: c.t };
+        })));
+
+        const generationConfig = {
+            temperature: 0.2,
+            responseMimeType: 'application/json'
+        };
+        if (includeSpeakerTags || includeDubPhonetics) {
+            const props = {
+                id: { type: 'INTEGER' },
+                t: { type: 'STRING' }
+            };
+            // Keep only id and t required so pure-Turkish lines omit empty "p" (cuts output tokens ~35% & prevents truncation)
+            const req = ['id', 't'];
+            if (includeSpeakerTags) {
+                props.s = { type: 'STRING' };
+            }
+            if (includeDubPhonetics) {
+                props.p = { type: 'STRING' };
+            }
+            generationConfig.responseSchema = {
+                type: 'ARRAY',
+                items: {
+                    type: 'OBJECT',
+                    properties: props,
+                    required: req
+                }
+            };
+        }
 
         return {
             systemInstruction: { parts: [{ text: sysLines.join('\n') }] },
             contents: [{ role: 'user', parts: [{ text: userLines.join('\n') }] }],
-            generationConfig: {
-                temperature: 0.2,
-                responseMimeType: 'application/json'
-            }
+            generationConfig
         };
     }
 
@@ -606,8 +725,19 @@
             : normalizeKeyPool(msg && msg.apiKey, msg && msg.backupKeys);
         const model = String((msg && msg.model) || DEFAULT_GEMINI_MODEL).trim();
         const targetLangName = String((msg && msg.targetLangName) || 'English').trim();
+        const targetLangCode = String((msg && msg.targetLangCode) || '').trim().toLowerCase();
         const videoTitle = String((msg && msg.videoTitle) || '').slice(0, 140);
         const channelName = String((msg && msg.channelName) || '').slice(0, 80);
+        const includeSpeakerTags = Boolean(msg && msg.includeSpeakerTags);
+        const includeSportsSkip = Boolean(includeSpeakerTags && msg && msg.includeSportsSkip);
+        const dubbingMode = Boolean(msg && msg.dubbingMode);
+        const includeDubPhonetics = Boolean(dubbingMode && (targetLangCode === 'tr' || /turkish/i.test(targetLangName)));
+        const videoDescription = includeSpeakerTags ? String((msg && msg.videoDescription) || '').slice(0, 380) : '';
+        const speakerRoster = includeSpeakerTags ? sanitizeRosterString(msg && msg.speakerRoster) : '';
+        const requestRoster = Boolean(includeSpeakerTags && msg && msg.requestRoster);
+        const promptOpts = includeSpeakerTags
+            ? { includeSpeakerTags: true, includeSportsSkip, dubbingMode, includeDubPhonetics, videoDescription, speakerRoster, requestRoster }
+            : (dubbingMode ? { dubbingMode: true, includeDubPhonetics } : {});
         const cues = Array.isArray(msg && msg.cues) ? msg.cues : [];
         const prevContext = Array.isArray(msg && msg.prevContext) ? msg.prevContext : [];
         const nextContext = Array.isArray(msg && msg.nextContext) ? msg.nextContext : [];
@@ -615,47 +745,76 @@
         if (keyPool.length === 0) return { ok: false, code: 'invalid_key', message: 'API key is missing' };
         if (cues.length === 0) {
             await loadUsageState();
-            return { ok: true, translations: {}, latencyMs: 0, usage: getPoolUsageSnapshot(keyPool) };
+            return { ok: true, translations: {}, speakerTags: {}, spokenTexts: {}, speakerRoster: '', latencyMs: 0, usage: getPoolUsageSnapshot(keyPool) };
         }
 
+        let extractedRoster = '';
+        const collectItems = (arr, translations, speakerTags, spokenTexts) => {
+            for (const item of arr) {
+                if (item && (typeof item.id === 'number' || typeof item.id === 'string') && typeof item.t === 'string') {
+                    const numId = Number(item.id);
+                    if (includeSpeakerTags && numId === -1) {
+                        const r = sanitizeRosterString(item.t);
+                        if (r) extractedRoster = r;
+                        continue;
+                    }
+                    const cleanedText = includeSpeakerTags
+                        ? item.t.replace(INLINE_TAG_LEAK_RE, '').trim()
+                        : item.t.trim();
+                    if (Number.isFinite(numId) && numId >= 0 && cleanedText) {
+                        translations[numId] = cleanedText;
+                        if (includeSpeakerTags) {
+                            const rawTag = item.s !== undefined ? item.s : (item.speaker !== undefined ? item.speaker : item.tag);
+                            const tag = normalizeSpeakerTagFromModel(rawTag, includeSportsSkip);
+                            if (tag) speakerTags[numId] = tag;
+                        }
+                        if (includeDubPhonetics && typeof item.p === 'string') {
+                            const cleanedP = sanitizePhoneticFieldText(item.p);
+                            if (
+                                cleanedP &&
+                                cleanedP !== cleanedText &&
+                                !NON_LATIN_TTS_RE.test(cleanedP) &&
+                                cleanedP.length >= Math.max(2, Math.floor(cleanedText.length * 0.45)) &&
+                                cleanedP.length <= Math.max(40, Math.ceil(cleanedText.length * 2.2))
+                            ) {
+                                spokenTexts[numId] = cleanedP;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
         try {
-            const payload = buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext, channelName);
+            const payload = buildBatchPromptPayload(cues, targetLangName, videoTitle, prevContext, nextContext, channelName, promptOpts);
             const first = await callGeminiWithFailover(keyPool, model, payload);
             if (!first.ok) return first;
 
             const rawText = extractTextFromResponse(first.data);
             const arr = parseTranslationArray(rawText);
             if (!arr) {
+                const finishReason = first.data && first.data.candidates && first.data.candidates[0] && first.data.candidates[0].finishReason;
+                if (finishReason === 'SAFETY' || finishReason === 'RECITATION' || finishReason === 'PROHIBITED_CONTENT') {
+                    return { ok: false, code: 'content_blocked', usage: first.usage, message: `Gemini response filtered (${finishReason})` };
+                }
                 return { ok: false, code: 'parse_error', usage: first.usage, message: 'Model did not return valid JSON array' };
             }
 
             const translations = {};
-            for (const item of arr) {
-                if (item && (typeof item.id === 'number' || typeof item.id === 'string') && typeof item.t === 'string') {
-                    const numId = Number(item.id);
-                    if (Number.isFinite(numId) && item.t.trim()) {
-                        translations[numId] = item.t.trim();
-                    }
-                }
-            }
+            const speakerTags = {};
+            const spokenTexts = {};
+            collectItems(arr, translations, speakerTags, spokenTexts);
 
             // If a small subset of IDs were dropped and pool headroom remains, retry missing IDs once
             const missing = cues.filter(c => !(c.id in translations));
             const snap = getPoolUsageSnapshot(keyPool);
             if (missing.length > 0 && missing.length <= Math.max(8, Math.floor(cues.length * 0.25)) && snap.waitMs === 0 && !snap.dailyExhausted) {
-                const retryPayload = buildBatchPromptPayload(missing, targetLangName, videoTitle, prevContext, nextContext, channelName);
+                const retryPayload = buildBatchPromptPayload(missing, targetLangName, videoTitle, prevContext, nextContext, channelName, promptOpts);
                 const retry = await callGeminiWithFailover(keyPool, model, retryPayload);
                 if (retry.ok) {
                     const retryArr = parseTranslationArray(extractTextFromResponse(retry.data));
                     if (retryArr) {
-                        for (const item of retryArr) {
-                            if (item && typeof item.t === 'string') {
-                                const numId = Number(item.id);
-                                if (Number.isFinite(numId) && item.t.trim()) {
-                                    translations[numId] = item.t.trim();
-                                }
-                            }
-                        }
+                        collectItems(retryArr, translations, speakerTags, spokenTexts);
                     }
                 }
             }
@@ -663,6 +822,9 @@
             return {
                 ok: true,
                 translations,
+                speakerTags,
+                spokenTexts,
+                speakerRoster: extractedRoster,
                 latencyMs: first.elapsedMs,
                 usedKeyIndex: first.usedKeyIndex,
                 matchedCount: cues.filter(c => c.id in translations).length,
@@ -815,9 +977,11 @@
             return closeDubOffscreenDocument();
         }
         dubSessionEpoch += 1;
-        if (action === 'PLAY' || action === 'PREFETCH' || action === 'RESUME' || action === 'PREPARE' || action === 'SET_VOICE' || action === 'EMBED_SPEAKERS' || action === 'CLASSIFY_GENDER') {
-            scheduleDubIdleUnload();
-        } else if (action === 'STOP' || action === 'PAUSE') {
+        if (
+            action === 'PLAY' || action === 'PREFETCH' || action === 'RESUME' || action === 'PREPARE'
+            || action === 'SET_VOICE' || action === 'EMBED_SPEAKERS' || action === 'CLASSIFY_GENDER'
+            || action === 'MDX_PREPARE' || action === 'MDX_SEPARATE' || action === 'STOP' || action === 'PAUSE'
+        ) {
             scheduleDubIdleUnload();
         }
 
@@ -830,7 +994,7 @@
             dubTabLatestState.set(stateKey, { action, seq: playSeq });
         }
 
-        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME' || action === 'SET_VOICE') {
+        if (action === 'STOP' || action === 'PAUSE' || action === 'SET_VOLUME' || action === 'SET_VOICE' || action === 'MDX_DISPOSE' || action === 'SPEAKER_DISPOSE') {
             if (dubOffscreenPromise) {
                 try { await dubOffscreenPromise; } catch (e) { }
             }
@@ -858,10 +1022,19 @@
             keepContinuation: Boolean(msg && msg.keepContinuation),
             dubGain: msg && msg.dubGain,
             voice: msg && msg.voice,
+            speakerTempo: msg && msg.speakerTempo,
             cues: msg && msg.cues,
             audioWindow: msg && msg.audioWindow,
             computeAcoustics: Boolean(msg && msg.computeAcoustics),
-            genderItems: msg && msg.genderItems
+            inlineGenderCount: Number(msg && msg.inlineGenderCount) || 0,
+            warmSpeakers: Boolean(msg && msg.warmSpeakers),
+            warmGender: msg && msg.warmGender !== false,
+            genderItems: msg && msg.genderItems,
+            pcmB64: msg && msg.pcmB64,
+            sampleRate: msg && msg.sampleRate,
+            slotIdx: msg && msg.slotIdx,
+            startSec: msg && msg.startSec,
+            outSamples: msg && msg.outSamples
         });
     }
 
@@ -874,7 +1047,11 @@
                     event: msg.event,
                     reason: msg.reason,
                     cueIdx: msg.cueIdx,
-                    playGeneration: msg.playGeneration
+                    playGeneration: msg.playGeneration,
+                    pct: msg.pct,
+                    received: msg.received,
+                    total: msg.total,
+                    message: msg.message
                 });
             } catch (e) { }
         }
@@ -920,7 +1097,7 @@
         const pairSrc = (rawSrc && rawSrc !== 'auto') ? rawSrc : 'auto';
         // If clicked subtitle line is already in targetLang, translate to English (or show EN definition)
         if (pairSrc !== 'auto' && pairSrc === pairTgt) {
-            pairTgt = pairSrc === 'en' ? 'en' : 'en';
+            pairTgt = 'en';
         }
         if (pairTgt === 'auto') pairTgt = 'en';
 
@@ -1014,6 +1191,7 @@
         try {
             if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
                 const deleted = await caches.delete('fys-tts-models-v1');
+                await caches.delete('fys-mdx-models-v1').catch(() => false);
                 return { ok: true, deleted };
             }
         } catch (_e) {
@@ -1039,17 +1217,27 @@
         if (msg.type === 'DUB_SET_VOICE') return forwardToDubOffscreen('SET_VOICE', msg, sender);
         if (msg.type === 'DUB_EMBED_SPEAKERS') return forwardToDubOffscreen('EMBED_SPEAKERS', msg, sender);
         if (msg.type === 'DUB_CLASSIFY_GENDER') return forwardToDubOffscreen('CLASSIFY_GENDER', msg, sender);
+        if (msg.type === 'DUB_MDX_PREPARE') return forwardToDubOffscreen('MDX_PREPARE', msg, sender);
+        if (msg.type === 'DUB_MDX_SEPARATE') return forwardToDubOffscreen('MDX_SEPARATE', msg, sender);
+        if (msg.type === 'DUB_MDX_DISPOSE') return forwardToDubOffscreen('MDX_DISPOSE', msg, sender);
+        if (msg.type === 'DUB_SPEAKER_DISPOSE') return forwardToDubOffscreen('SPEAKER_DISPOSE', msg, sender);
         if (msg.type === 'DUB_DISPOSE') return forwardToDubOffscreen('DISPOSE', msg, sender);
         if (msg.type === 'DUB_OFFSCREEN_EVENT') return forwardDubEventToTab(msg);
         return undefined;
     }
 
-    // Automatically free offscreen WebGPU/ONNX RAM whenever user disables dubbing or closes all YouTube tabs
+    // Keep offscreen warm on brief standby (10s) when toggling dubbing off->on, then free 100% WebGPU/ONNX RAM cleanly
     if (rawExtApi && rawExtApi.storage && rawExtApi.storage.onChanged) {
         try {
-            rawExtApi.storage.onChanged.addListener((changes, area) => {
-                if (area === 'local' && changes && changes.voiceDubEnabled && changes.voiceDubEnabled.newValue === false) {
-                    closeDubOffscreenDocument();
+            rawExtApi.storage.onChanged.addListener(async (changes, area) => {
+                if (area !== 'local' || !changes || !changes.voiceDubEnabled) return;
+                if (changes.voiceDubEnabled.newValue === false) {
+                    if (await hasDubOffscreenDocument()) {
+                        await forwardToDubOffscreen('STOP', {}, null).catch(() => { });
+                        scheduleDubIdleUnload(10000);
+                    }
+                } else if (changes.voiceDubEnabled.newValue === true) {
+                    clearDubIdleUnload();
                 }
             });
         } catch (e) { }

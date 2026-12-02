@@ -79,6 +79,12 @@
         return Math.max(0, Math.min(2.5, num));
     }
 
+    function normalizeSpeakerTempo(val) {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num <= 0) return 1.0;
+        return Math.max(0.90, Math.min(1.12, num));
+    }
+
     function getRemainingPlaybackSec() {
         if (!activeSource || !activePlayMeta || !audioCtx || isVideoPaused) return 0;
         const elapsed = Math.max(0, audioCtx.currentTime - activeStartedCtxTime);
@@ -325,6 +331,22 @@
             this.genderOrt = null;
             this.genderInitPromise = null;
             this.speakerRunMutex = Promise.resolve();
+            this.mdxOrt = null;
+            this.mdxInitPromise = null;
+            this.mdxEp = '';
+            this.mdxRunMutex = Promise.resolve();
+            this.webgpuLock = Promise.resolve();
+        }
+
+        /**
+         * Serializes all WebGPU InferenceSession.create / InferenceSession.run calls across
+         * Supertonic 3 and experimental MDX-Net so onnxruntime-web never throws
+         * "Session already started" or collides on the shared WebGPU device queue.
+         */
+        runWithWebGpuLock(fn) {
+            const next = this.webgpuLock.then(fn, fn);
+            this.webgpuLock = next.then(() => { }, () => { });
+            return next;
         }
 
         ensureSpeakerWorker() {
@@ -531,7 +553,14 @@
             return merged;
         }
 
-        async extractSpeakerEmbeddings(cueItems, audioWindow = null, computeAcoustics = false) {
+        warmSpeakerWorker(warmGender = true) {
+            return this.postSpeakerWorker({
+                action: 'WARM',
+                warmGender: Boolean(warmGender)
+            });
+        }
+
+        async extractSpeakerEmbeddings(cueItems, audioWindow = null, computeAcoustics = false, inlineGenderCount = 0) {
             if (!Array.isArray(cueItems) || cueItems.length === 0) return [];
             // Offload heavy PyAnnote + WeSpeaker + acoustic DSP to dedicated OS-thread Web Worker
             // so Supertonic TTS playback never stalls even for 1ms on low-end CPUs.
@@ -539,7 +568,8 @@
                 action: 'EMBED_SPEAKERS',
                 cues: cueItems,
                 audioWindow,
-                computeAcoustics: Boolean(computeAcoustics)
+                computeAcoustics: Boolean(computeAcoustics),
+                inlineGenderCount: Math.max(0, Math.min(4, Number(inlineGenderCount) || 0))
             });
             if (workerPromise) return workerPromise;
 
@@ -663,6 +693,7 @@
             const inName = (sess.inputNames && sess.inputNames[0]) || 'input_values';
             const outName = (sess.outputNames && sess.outputNames[0]) || 'logits';
 
+            const spkApi = typeof globalThis !== 'undefined' ? globalThis.FixYtSubSpeakerDetector : null;
             const runTask = async () => {
                 const results = [];
                 for (let i = 0; i < genderItems.length; i++) {
@@ -673,7 +704,10 @@
                     const item = genderItems[i];
                     const pcm = this.decodeInt16Base64ToFloat32(item && item.pcm16Int16B64);
                     if (pcm.length < 6400) continue; // need >= 0.4s of speech
-                    const capped = pcm.length > 72000 ? pcm.subarray(0, 72000) : pcm; // cap at 4.5s
+                    const voiced = (spkApi && typeof spkApi.compactSpeechForGender === 'function')
+                        ? spkApi.compactSpeechForGender(pcm)
+                        : pcm;
+                    const capped = voiced.length > 72000 ? voiced.subarray(0, 72000) : voiced; // cap at 4.5s
                     const inpT = new ortRuntime.Tensor('float32', capped, [1, capped.length]);
                     let outMap = null;
                     try {
@@ -864,21 +898,23 @@
             await this.getVoiceStyle(targetVoice);
         }
 
-        getCacheKey(normKey, targetSec, voiceId) {
+        getCacheKey(normKey, targetSec, voiceId, tempoScale = 1.0) {
             const vId = normalizeDubVoiceId(voiceId || this.activeVoiceId);
             const bucket = Math.round(Math.max(0.3, targetSec) * 5);
-            return `${vId}|${normKey}|${bucket}`;
+            const tBucket = Math.round(normalizeSpeakerTempo(tempoScale) * 20);
+            return `${vId}|t${tBucket}|${normKey}|${bucket}`;
         }
 
-        getCached(normKey, targetSec, voiceId) {
+        getCached(normKey, targetSec, voiceId, tempoScale = 1.0) {
             const vId = normalizeDubVoiceId(voiceId || this.activeVoiceId);
             const bucket = Math.round(Math.max(0.3, targetSec) * 5);
-            const exactKey = `${vId}|${normKey}|${bucket}`;
+            const tBucket = Math.round(normalizeSpeakerTempo(tempoScale) * 20);
+            const exactKey = `${vId}|t${tBucket}|${normKey}|${bucket}`;
             let hitKey = this.pcmCache.has(exactKey) ? exactKey : '';
             if (!hitKey) {
                 // Reuse nearby prefetched bucket if lateOffsetSec nudged target duration across a 0.2s boundary
                 for (const delta of [1, -1, 2, -2, 3]) {
-                    const altKey = `${vId}|${normKey}|${Math.max(1, bucket + delta)}`;
+                    const altKey = `${vId}|t${tBucket}|${normKey}|${Math.max(1, bucket + delta)}`;
                     if (this.pcmCache.has(altKey)) {
                         hitKey = altKey;
                         break;
@@ -892,8 +928,8 @@
             return hit;
         }
 
-        putCache(normKey, targetSec, entry, voiceId) {
-            const key = this.getCacheKey(normKey, targetSec, voiceId);
+        putCache(normKey, targetSec, entry, voiceId, tempoScale = 1.0) {
+            const key = this.getCacheKey(normKey, targetSec, voiceId, tempoScale);
             if (this.pcmCache.has(key)) this.pcmCache.delete(key);
             this.pcmCache.set(key, entry);
             while (this.pcmCache.size > MAX_PCM_CACHE) {
@@ -908,6 +944,22 @@
                         cachedEntry.basePcm = null;
                     }
                     dropCount -= 1;
+                }
+            }
+        }
+
+        async disposeSpeakerResources() {
+            this.terminateSpeakerWorker();
+            const sessions = [this.speakerOrt, this.segOrt, this.genderOrt];
+            this.speakerOrt = null;
+            this.speakerInitPromise = null;
+            this.segOrt = null;
+            this.segInitPromise = null;
+            this.genderOrt = null;
+            this.genderInitPromise = null;
+            for (const s of sessions) {
+                if (s && typeof s.release === 'function') {
+                    try { await s.release(); } catch (e) { }
                 }
             }
         }
@@ -927,18 +979,15 @@
             this.voiceStyleMap.clear();
             this.voiceStylePromises.clear();
 
-            this.terminateSpeakerWorker();
-            const sessions = [this.dpOrt, this.textEncOrt, this.vectorEstOrt, this.vocoderOrt, this.speakerOrt, this.segOrt, this.genderOrt];
+            await this.disposeSpeakerResources();
+            const sessions = [this.dpOrt, this.textEncOrt, this.vectorEstOrt, this.vocoderOrt, this.mdxOrt];
             this.dpOrt = null;
             this.textEncOrt = null;
             this.vectorEstOrt = null;
             this.vocoderOrt = null;
-            this.speakerOrt = null;
-            this.speakerInitPromise = null;
-            this.segOrt = null;
-            this.segInitPromise = null;
-            this.genderOrt = null;
-            this.genderInitPromise = null;
+            this.mdxOrt = null;
+            this.mdxInitPromise = null;
+            this.mdxEp = '';
             for (const s of sessions) {
                 if (s && typeof s.release === 'function') {
                     try { await s.release(); } catch (e) { }
@@ -946,18 +995,242 @@
             }
         }
 
-        async synthesizeUncached(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false, voiceId = null, parallelWaitSec = 0) {
+        /**
+         * Lazily downloads (with Cache API persistence) and initializes UVR-MDX-NET-Inst_Main
+         * on WebGPU for experimental background vocal removal. Requires a WebGPU adapter so
+         * CPU-only systems never stall playback.
+         */
+        async ensureMdxModel(tabId) {
+            const mdxApi = globalThis.FixYtSubMdxVocalRemover;
+            if (!mdxApi) {
+                return { ok: false, reason: 'missing_module', message: 'MDX-Net modülü yüklenemedi' };
+            }
+            if (this.mdxOrt) {
+                return { ok: true, ep: this.mdxEp || 'webgpu', cached: true };
+            }
+            if (this.mdxInitPromise) {
+                return this.mdxInitPromise;
+            }
+            this.mdxInitPromise = (async () => {
+                try {
+                    let hasGpu = Boolean(typeof navigator !== 'undefined' && navigator.gpu && typeof navigator.gpu.requestAdapter === 'function');
+                    if (hasGpu) {
+                        try {
+                            const adapter = await navigator.gpu.requestAdapter();
+                            if (!adapter) hasGpu = false;
+                        } catch (_e) {
+                            hasGpu = false;
+                        }
+                    }
+                    if (!hasGpu) {
+                        return { ok: false, reason: 'no_webgpu', message: 'MDX-Net için WebGPU destekli GPU gerekli' };
+                    }
+
+                    const modelUrl = mdxApi.MDX_MODEL_URL;
+                    const cacheName = mdxApi.MDX_CACHE_NAME;
+                    const cacheAvailable = typeof caches !== 'undefined' && typeof caches.open === 'function';
+                    let modelBuf = null;
+                    let fromCache = false;
+
+                    if (cacheAvailable) {
+                        try {
+                            const cache = await caches.open(cacheName);
+                            const cached = await cache.match(modelUrl);
+                            if (cached && cached.ok) {
+                                modelBuf = await cached.arrayBuffer();
+                                fromCache = true;
+                            }
+                        } catch (_e) { }
+                    }
+
+                    if (!modelBuf) {
+                        if (tabId !== undefined) {
+                            emitEventToTab(tabId, { event: 'mdx_progress', pct: 0, received: 0, total: 52786726 });
+                        }
+                        const resp = await fetch(modelUrl);
+                        if (!resp || !resp.ok) {
+                            return { ok: false, reason: 'download_failed', message: `MDX-Net indirilemedi (HTTP ${resp ? resp.status : 'ağ'})` };
+                        }
+                        const total = Number(resp.headers.get('content-length') || 52786726);
+                        if (resp.body && typeof resp.body.getReader === 'function') {
+                            const reader = resp.body.getReader();
+                            const chunks = [];
+                            let received = 0;
+                            let lastPct = -1;
+                            while (true) {
+                                const { done, value } = await reader.read();
+                                if (done) break;
+                                if (value) {
+                                    chunks.push(value);
+                                    received += value.byteLength;
+                                    const pct = total > 0 ? Math.min(99, Math.floor((received / total) * 100)) : 0;
+                                    if (tabId !== undefined && pct !== lastPct && (pct - lastPct >= 4 || pct === 99)) {
+                                        lastPct = pct;
+                                        emitEventToTab(tabId, { event: 'mdx_progress', pct, received, total });
+                                    }
+                                }
+                            }
+                            const merged = new Uint8Array(received);
+                            let off = 0;
+                            for (const c of chunks) {
+                                merged.set(c, off);
+                                off += c.byteLength;
+                            }
+                            modelBuf = merged.buffer;
+                        } else {
+                            modelBuf = await resp.arrayBuffer();
+                        }
+
+                        if (cacheAvailable && modelBuf && modelBuf.byteLength > 1000000) {
+                            try {
+                                const cache = await caches.open(cacheName);
+                                await cache.put(modelUrl, new Response(modelBuf.slice(0), {
+                                    status: 200,
+                                    headers: { 'Content-Type': 'application/octet-stream' }
+                                }));
+                            } catch (_e) { }
+                        }
+                    }
+
+                    if (!modelBuf || modelBuf.byteLength < 1000000) {
+                        return { ok: false, reason: 'corrupt_model', message: 'MDX-Net model dosyası eksik' };
+                    }
+                    if (tabId !== undefined) {
+                        emitEventToTab(tabId, { event: 'mdx_progress', pct: 100, received: modelBuf.byteLength, total: modelBuf.byteLength });
+                    }
+
+                    const sess = await this.runWithWebGpuLock(async () => {
+                        if (this.initPromise) {
+                            try { await this.initPromise; } catch (_e) { }
+                        }
+                        while (this.pendingPlayJob) {
+                            await new Promise((r) => setTimeout(r, 20));
+                        }
+                        return ortRuntime.InferenceSession.create(new Uint8Array(modelBuf), {
+                            executionProviders: ['webgpu'],
+                            graphOptimizationLevel: 'all',
+                            logSeverityLevel: 3,
+                            logVerbosityLevel: 0
+                        });
+                    });
+                    this.mdxOrt = sess;
+                    this.mdxEp = 'webgpu';
+                    return { ok: true, ep: 'webgpu', cached: fromCache };
+                } catch (err) {
+                    return { ok: false, reason: 'init_failed', message: (err && err.message) || 'MDX-Net başlatılamadı' };
+                } finally {
+                    this.mdxInitPromise = null;
+                }
+            })();
+            return this.mdxInitPromise;
+        }
+
+        async disposeMdxModel() {
+            return this.runWithWebGpuLock(async () => {
+                const sess = this.mdxOrt;
+                this.mdxOrt = null;
+                this.mdxInitPromise = null;
+                this.mdxEp = '';
+                if (sess && typeof sess.release === 'function') {
+                    try { await sess.release(); } catch (_e) { }
+                }
+            });
+        }
+
+        /**
+         * Runs UVR-MDX-NET-Inst_Main on one pre-buffered stereo chunk (up to 5.92s at 44.1 kHz).
+         * Always yields to urgent Supertonic PLAY jobs so live dubbing never stalls.
+         */
+        async separateMdxChunk(pcmB64, sampleRate, slotIdx, startSec, outSamples, tabId) {
+            const mdxApi = globalThis.FixYtSubMdxVocalRemover;
+            if (!mdxApi || !pcmB64) return { ok: false, reason: 'invalid_input' };
+            if (!this.mdxOrt) {
+                const initRes = await this.ensureMdxModel(tabId);
+                if (!initRes || !initRes.ok || !this.mdxOrt) return initRes || { ok: false, reason: 'not_ready' };
+            }
+
+            const runTask = async () => {
+                if (!this.mdxOrt) return { ok: false, reason: 'disposed' };
+                while (this.pendingPlayJob) {
+                    await new Promise((r) => setTimeout(r, 15));
+                }
+                if (!this.mdxOrt) return { ok: false, reason: 'disposed' };
+
+                const t0 = performance.now();
+                const decoded = mdxApi.decodeStereoInt16Base64ToFloat32(pcmB64);
+                if (!decoded.left || decoded.left.length < 1024) return { ok: false, reason: 'too_short' };
+
+                const srcRate = Number(sampleRate) || mdxApi.MDX_SR;
+                const resampled = srcRate === mdxApi.MDX_SR
+                    ? decoded
+                    : mdxApi.resampleStereo(decoded.left, decoded.right, srcRate, mdxApi.MDX_SR);
+                const validSamples = Math.min(mdxApi.MDX_CHUNK_SAMPLES, Math.max(1024, Number(outSamples) || resampled.left.length));
+                const inpData = mdxApi.stftStereoToMdxTensor(resampled.left, resampled.right);
+
+                while (this.pendingPlayJob || this.isWorkerRunning) {
+                    await new Promise((r) => setTimeout(r, 20));
+                }
+                if (!this.mdxOrt) return { ok: false, reason: 'disposed' };
+
+                const inName = (this.mdxOrt.inputNames && this.mdxOrt.inputNames[0]) || 'input';
+                const outName = (this.mdxOrt.outputNames && this.mdxOrt.outputNames[0]) || 'output';
+                let outData = null;
+                try {
+                    outData = await this.runWithWebGpuLock(async () => {
+                        if (!this.mdxOrt) return null;
+                        const inpT = new ortRuntime.Tensor('float32', inpData, [1, 4, mdxApi.MDX_DIM_F, mdxApi.MDX_DIM_T]);
+                        let outMap = null;
+                        try {
+                            outMap = await this.mdxOrt.run({ [inName]: inpT });
+                            const outT = outMap && (outMap[outName] || outMap[Object.keys(outMap)[0]]);
+                            return outT && outT.data ? new Float32Array(outT.data) : null;
+                        } finally {
+                            safeDispose(inpT);
+                            disposeTensorMap(outMap);
+                        }
+                    });
+                } catch (err) {
+                    return { ok: false, reason: 'infer_failed', message: (err && err.message) || 'MDX-Net WebGPU hatası' };
+                }
+                if (!outData) return { ok: false, reason: 'empty_output' };
+                const inst = mdxApi.istftMdxTensorToStereo(outData, validSamples, mdxApi.MDX_COMPENSATE);
+                const outB64 = mdxApi.encodeStereoFloat32ToInt16Base64(inst.left, inst.right);
+                return {
+                    ok: true,
+                    slotIdx,
+                    startSec,
+                    sampleRate: mdxApi.MDX_SR,
+                    durationSec: validSamples / mdxApi.MDX_SR,
+                    pcmB64: outB64,
+                    inferMs: Math.round(performance.now() - t0)
+                };
+            };
+
+            const next = this.mdxRunMutex.then(runTask, runTask);
+            this.mdxRunMutex = next.then(() => { }, () => { });
+            return next;
+        }
+
+        async synthesizeUncached(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false, voiceId = null, parallelWaitSec = 0, speakerTempo = 1.0) {
+            return this.runWithWebGpuLock(() => this._synthesizeUncachedInner(
+                rawText, targetDurationSec, isStaleFn, adjustForLiveDelay, stepOverride, keepContinuation, voiceId, parallelWaitSec, speakerTempo
+            ));
+        }
+
+        async _synthesizeUncachedInner(rawText, targetDurationSec, isStaleFn, adjustForLiveDelay = false, stepOverride = 0, keepContinuation = false, voiceId = null, parallelWaitSec = 0, speakerTempo = 1.0) {
             const cfgs = this.cfgs;
             if (!cfgs || !this.dpOrt || !this.textEncOrt || !this.vectorEstOrt || !this.vocoderOrt) {
                 return null;
             }
             const targetVoice = normalizeDubVoiceId(voiceId || this.activeVoiceId);
+            const safeTempo = normalizeSpeakerTempo(speakerTempo);
             const voiceStyle = await this.getVoiceStyle(targetVoice);
             if (!voiceStyle || !voiceStyle.styleDpTensor || !voiceStyle.styleTtlTensor) {
                 return null;
             }
             const sr = cfgs.ae.sample_rate;
-            const chunks = typeof prepareSupertonicChunks === 'function'
+            const chunksPrepared = typeof prepareSupertonicChunks === 'function';
+            const chunks = chunksPrepared
                 ? prepareSupertonicChunks(rawText, 'tr')
                 : chunkSupertonicText(rawText);
             if (chunks.length === 0) return { pcm: null, durationSec: 0, sampleRate: sr };
@@ -971,7 +1244,7 @@
                 for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
                     if (isStaleFn && isStaleFn()) return null;
                     const isLastChunk = cIdx === chunks.length - 1;
-                    const encoded = encodeSupertonicInputs(chunks[cIdx], this.indexer, 'tr', isLastChunk ? keepContinuation : false);
+                    const encoded = encodeSupertonicInputs(chunks[cIdx], this.indexer, 'tr', isLastChunk ? keepContinuation : false, chunksPrepared);
                     if (encoded.length === 0) continue;
 
                     const textIdsT = new ortRuntime.Tensor('int64', encoded.ids, [1, encoded.length]);
@@ -1003,7 +1276,7 @@
                     const extraRenderDelay = Math.max(0, (elapsedSec + estRenderSec) - Math.max(0, parallelWaitSec || 0));
                     effectiveTarget = Math.max(0.35, targetDurationSec - extraRenderDelay);
                 }
-                const durationFactor = computeSupertonicDurationFactor(totalRawDurSec, effectiveTarget, interChunkGapSec);
+                const durationFactor = computeSupertonicDurationFactor(totalRawDurSec, effectiveTarget, interChunkGapSec, safeTempo);
                 const totalStep = stepOverride > 0 ? stepOverride : this.stepsPerUtterance;
 
                 for (let cIdx = 0; cIdx < stage1Items.length; cIdx += 1) {
@@ -1095,7 +1368,7 @@
                 };
                 const cacheKeyText = preprocessSupertonicText(rawText, 'tr', keepContinuation);
                 if (cacheKeyText && stepOverride === 0) {
-                    this.putCache(cacheKeyText, targetDurationSec, entry, targetVoice);
+                    this.putCache(cacheKeyText, targetDurationSec, entry, targetVoice, safeTempo);
                 }
                 return entry;
             } finally {
@@ -1123,7 +1396,7 @@
 
         schedulePrefetch(job) {
             if (isVideoPaused) return Promise.resolve({ ok: true, skipped: true });
-            const dup = this.pendingPrefetchQueue.some((q) => q.cueIdx === job.cueIdx && q.text === job.text && q.voiceId === job.voiceId);
+            const dup = this.pendingPrefetchQueue.some((q) => q.cueIdx === job.cueIdx && q.text === job.text && q.voiceId === job.voiceId && q.speakerTempo === job.speakerTempo);
             if (dup) return Promise.resolve({ ok: true });
             this.pendingPrefetchQueue.push(job);
             while (this.pendingPrefetchQueue.length > MAX_PREFETCH_QUEUE) {
@@ -1165,7 +1438,7 @@
                         }
 
                         const reqVoice = normalizeDubVoiceId(job.voiceId || this.activeVoiceId);
-                        await this.ensureReady(reqVoice);
+                        await this.ensureReady(reqVoice, true);
                         if (job.epoch !== playbackEpoch || isVideoPaused) {
                             job.resolve({ ok: false, stale: true });
                             continue;
@@ -1187,7 +1460,8 @@
                         const catchupTarget = Math.max(0.35, job.targetDurationSec - preRemSpillover);
 
                         let entry = null;
-                        const cached = this.getCached(normKey, job.targetDurationSec, reqVoice);
+                        const reqTempo = normalizeSpeakerTempo(job.speakerTempo);
+                        const cached = this.getCached(normKey, job.targetDurationSec, reqVoice, reqTempo);
                         if (cached) {
                             const liveCatchupTarget = catchupTarget;
                             if (cached.durationSec > liveCatchupTarget + 0.025) {
@@ -1203,16 +1477,21 @@
                                 entry = cached;
                             }
                         } else {
-                            entry = await this.synthesizeUncached(
-                                job.text,
-                                catchupTarget,
-                                () => job.epoch !== playbackEpoch || isVideoPaused,
-                                true,
-                                0,
-                                keepCont,
-                                reqVoice,
-                                preRemSpillover
-                            );
+                            try {
+                                entry = await this.synthesizeUncached(
+                                    job.text,
+                                    catchupTarget,
+                                    () => job.epoch !== playbackEpoch || isVideoPaused,
+                                    true,
+                                    0,
+                                    keepCont,
+                                    reqVoice,
+                                    preRemSpillover,
+                                    reqTempo
+                                );
+                            } catch (_err) {
+                                entry = null;
+                            }
                         }
 
                         if (!entry || !entry.pcm) {
@@ -1270,19 +1549,23 @@
                         await this.ensureReady(pfVoice, false);
                         if (this.pendingPlayJob || isVideoPaused || pf.voiceEpoch !== this.voiceResetEpoch) continue;
                         const keepContPf = Boolean(pf.keepContinuation);
+                        const pfTempo = normalizeSpeakerTempo(pf.speakerTempo);
                         const normKey = preprocessSupertonicText(pf.text, 'tr', keepContPf);
                         if (!normKey) continue;
-                        if (this.getCached(normKey, pf.targetDurationSec, pfVoice)) continue;
-                        await this.synthesizeUncached(
-                            pf.text,
-                            pf.targetDurationSec,
-                            () => Boolean(this.pendingPlayJob) || isVideoPaused || pf.voiceEpoch !== this.voiceResetEpoch,
-                            false,
-                            0,
-                            keepContPf,
-                            pfVoice,
-                            0
-                        );
+                        if (this.getCached(normKey, pf.targetDurationSec, pfVoice, pfTempo)) continue;
+                        try {
+                            await this.synthesizeUncached(
+                                pf.text,
+                                pf.targetDurationSec,
+                                () => Boolean(this.pendingPlayJob) || isVideoPaused || pf.voiceEpoch !== this.voiceResetEpoch,
+                                false,
+                                0,
+                                keepContPf,
+                                pfVoice,
+                                0,
+                                pfTempo
+                            );
+                        } catch (_err) { }
                     }
                 }
             } finally {
@@ -1301,14 +1584,18 @@
 
         if (msg.action === 'PREPARE') {
             ensureAudioContext();
-            runner.ensureReady(msg.voice)
+            if (msg.warmSpeakers) {
+                const warmP = runner.warmSpeakerWorker(msg.warmGender !== false);
+                if (warmP && typeof warmP.catch === 'function') warmP.catch(() => { });
+            }
+            runner.ensureReady(msg.voice, true)
                 .then(() => sendResponse({ ok: true, ep: runner.activeEp, voice: runner.activeVoiceId }))
                 .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
             return true;
         }
 
         if (msg.action === 'EMBED_SPEAKERS') {
-            runner.extractSpeakerEmbeddings(msg.cues, msg.audioWindow || null, Boolean(msg.computeAcoustics))
+            runner.extractSpeakerEmbeddings(msg.cues, msg.audioWindow || null, Boolean(msg.computeAcoustics), Number(msg.inlineGenderCount) || 0)
                 .then((results) => sendResponse({ ok: true, results }))
                 .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
             return true;
@@ -1318,6 +1605,34 @@
             runner.classifySpeakerGenders(msg.genderItems)
                 .then((results) => sendResponse({ ok: true, results }))
                 .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
+        }
+
+        if (msg.action === 'MDX_PREPARE') {
+            runner.ensureMdxModel(msg.tabId)
+                .then((res) => sendResponse(res))
+                .catch((err) => sendResponse({ ok: false, message: err && err.message ? err.message : String(err) }));
+            return true;
+        }
+
+        if (msg.action === 'MDX_SEPARATE') {
+            runner.separateMdxChunk(msg.pcmB64, msg.sampleRate, msg.slotIdx, msg.startSec, msg.outSamples, msg.tabId)
+                .then((res) => sendResponse(res))
+                .catch((err) => sendResponse({ ok: false, message: err && err.message ? err.message : String(err) }));
+            return true;
+        }
+
+        if (msg.action === 'MDX_DISPOSE') {
+            runner.disposeMdxModel()
+                .then(() => sendResponse({ ok: true }))
+                .catch(() => sendResponse({ ok: true }));
+            return true;
+        }
+
+        if (msg.action === 'SPEAKER_DISPOSE') {
+            runner.disposeSpeakerResources()
+                .then(() => sendResponse({ ok: true }))
+                .catch(() => sendResponse({ ok: true }));
             return true;
         }
 
@@ -1343,6 +1658,7 @@
                 targetDurationSec: Number(msg.targetDurationSec) || 2.0,
                 keepContinuation: Boolean(msg.keepContinuation),
                 voiceId: normalizeDubVoiceId(msg.voice || runner.activeVoiceId),
+                speakerTempo: normalizeSpeakerTempo(msg.speakerTempo),
                 voiceEpoch: runner.voiceResetEpoch
             }).then((res) => sendResponse(res));
             return true;
@@ -1377,7 +1693,8 @@
                 playGeneration: reqGen,
                 epoch: jobEpoch,
                 keepContinuation: Boolean(msg.keepContinuation),
-                voiceId: reqVoice
+                voiceId: reqVoice,
+                speakerTempo: normalizeSpeakerTempo(msg.speakerTempo)
             }).then((res) => sendResponse(res));
             return true;
         }

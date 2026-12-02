@@ -231,6 +231,10 @@
         currentCues = Array.isArray(cues) ? cues : [];
         currentSecondary = Array.isArray(secondaryTexts) ? secondaryTexts : [];
         currentActiveIdx = -1;
+        if (currentCues.length === 0) {
+            currentFilter = '';
+            if (searchInput) searchInput.value = '';
+        }
         if (isOpen()) {
             mountPanel();
             renderRows();

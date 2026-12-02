@@ -41,6 +41,6 @@ https://github.com/user-attachments/assets/646641cc-7738-4e52-9beb-c48b45180acc
 
 **Önerilen:** Doğrudan **[Chrome Web Mağazası](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** üzerinden tek tıkla kurun.
 
-1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından istediğiniz paketi indirin: sade sürüm için `Fix-YouTube-Subtitles-v1.0.8-chrome.zip`, Türkçe dublajlı sürüm için `Fix-YouTube-Subtitles-v1.0.8-Turkce-Dublaj-version.zip` dosyasını klasöre çıkartın.
+1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından istediğiniz paketi indirin: sade sürüm için `Fix-YouTube-Subtitles-v1.0.9-chrome.zip`, Türkçe dublajlı sürüm için `Fix-YouTube-Subtitles-v1.0.9-Turkce-Dublaj-version.zip` dosyasını klasöre çıkartın.
 2. `chrome://extensions` adresini açın ve **Geliştirici modu**nu etkinleştirin.
 3. **Paketlenmemiş öğe yükle**ye tıklayıp çıkarttığınız klasörü seçin.

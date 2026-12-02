@@ -1132,6 +1132,8 @@
                             const boundary = Math.round(a.spokenEndMs - shift);
                             a.spokenEndMs = boundary;
                             b.startMs = boundary + 20;
+                            a.hasExactWords = false;
+                            b.hasExactWords = false;
                         }
                     }
                 } else if ((cpsA > fastCpsThreshold || durA < 900) && cpsB < cpsA * 0.78) {
@@ -1144,6 +1146,8 @@
                             const boundary = Math.round(a.spokenEndMs + shift);
                             a.spokenEndMs = boundary;
                             b.startMs = boundary + 20;
+                            a.hasExactWords = false;
+                            b.hasExactWords = false;
                         }
                     }
                 }

@@ -1378,6 +1378,56 @@ body {
     line-height: 1.25;
 }
 
+.dub-vocal-left {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.dub-vocal-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.dub-exp-pill {
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #FEF3C7;
+    color: #92400E;
+    border: 1px solid #F59E0B;
+    line-height: 1.2;
+}
+
+.dub-vocal-hint {
+    font-size: 9.5px;
+    font-weight: 500;
+    color: #6B655A;
+    line-height: 1.2;
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dub-sliders-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.dub-slider-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
 .dub-volume-head {
     display: flex;
     align-items: center;
@@ -2854,9 +2904,16 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     width: 100%;
     padding-top: 2px;
+}
+
+.util-footer-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
 }
 
 .shortcuts-hint {

@@ -180,6 +180,46 @@ async function runPyannoteWindow(windowPcm16) {
     return merged;
 }
 
+async function runGenderOnPcm(pcm) {
+    if (!pcm || pcm.length < 6400) return null;
+    const sess = await ensureGenderModel().catch(() => null);
+    if (!sess) return null;
+    const inName = (sess.inputNames && sess.inputNames[0]) || 'input_values';
+    const outName = (sess.outputNames && sess.outputNames[0]) || 'logits';
+    const voiced = (spkApi && typeof spkApi.compactSpeechForGender === 'function')
+        ? spkApi.compactSpeechForGender(pcm)
+        : pcm;
+    const capped = voiced.length > 64000 ? voiced.subarray(0, 64000) : voiced;
+    const inpT = new ortRuntime.Tensor('float32', capped, [1, capped.length]);
+    let outMap = null;
+    try {
+        outMap = await sess.run({ [inName]: inpT });
+        const outT = outMap && (outMap[outName] || outMap[Object.keys(outMap)[0]]);
+        const logits = outT && outT.data;
+        if (logits && logits.length >= 2) {
+            return {
+                durSec: Number((capped.length / 16000).toFixed(2)),
+                logitDiff: Number((logits[1] - logits[0]).toFixed(4))
+            };
+        }
+    } finally {
+        safeDispose(inpT);
+        if (outMap) {
+            for (const t of Object.values(outMap)) safeDispose(t);
+        }
+    }
+    return null;
+}
+
+async function handleWarm(msg) {
+    await ensureSegModel().catch(() => null);
+    await ensureSpeakerModel().catch(() => null);
+    if (msg && msg.warmGender !== false) {
+        await ensureGenderModel().catch(() => null);
+    }
+    return { ok: true };
+}
+
 async function handleEmbedSpeakers(msg) {
     const cueItems = Array.isArray(msg.cues) ? msg.cues : [];
     if (cueItems.length === 0) return [];
@@ -189,6 +229,7 @@ async function handleEmbedSpeakers(msg) {
     const outName = (sess.outputNames && sess.outputNames[0]) || 'embs';
     const audioWindow = msg.audioWindow || null;
     const computeAcoustics = Boolean(msg.computeAcoustics);
+    let inlineGenderLeft = Math.max(0, Math.min(4, Number(msg.inlineGenderCount) || 0));
 
     let windowPcm16 = null;
     let windowStartSec = 0;
@@ -217,6 +258,7 @@ async function handleEmbedSpeakers(msg) {
         let overlapRatio = 0;
         let isClean = true;
         let yin = null;
+        let inlineGender = null;
 
         if (windowPcm16 && Number.isFinite(item && item.startSec) && Number.isFinite(item && item.endSec)) {
             const relS0 = Math.max(0, item.startSec - windowStartSec);
@@ -237,10 +279,14 @@ async function handleEmbedSpeakers(msg) {
             if (computeAcoustics && spkApi && typeof spkApi.computeCueYINPitch16k === 'function' && clean.pcm.length >= 512) {
                 yin = spkApi.computeCueYINPitch16k(clean.pcm, 0, clean.pcm.length);
             }
+            if (inlineGenderLeft > 0 && clean.pcm.length >= 9600 && (isClean || cleanSec >= 0.75)) {
+                inlineGender = await runGenderOnPcm(clean.pcm).catch(() => null);
+                if (inlineGender) inlineGenderLeft -= 1;
+            }
 
             const fbank = spkApi.computeFbank80FromPcm16k(clean.pcm, 0, clean.pcm.length);
             if (!fbank || fbank.framesT < 20) {
-                if (yin) {
+                if (yin || inlineGender) {
                     results.push({
                         cueIdx: item.cueIdx,
                         framesT: 0,
@@ -248,7 +294,9 @@ async function handleEmbedSpeakers(msg) {
                         cleanSec: Number(cleanSec.toFixed(3)),
                         overlapRatio: Number(overlapRatio.toFixed(3)),
                         isClean,
-                        yin
+                        yin,
+                        genderLogit: inlineGender ? inlineGender.logitDiff : undefined,
+                        genderDurSec: inlineGender ? inlineGender.durSec : undefined
                     });
                 }
                 continue;
@@ -287,7 +335,9 @@ async function handleEmbedSpeakers(msg) {
                     cleanSec: cleanSec !== null ? Number(cleanSec.toFixed(3)) : undefined,
                     overlapRatio: Number(overlapRatio.toFixed(3)),
                     isClean,
-                    yin
+                    yin,
+                    genderLogit: inlineGender ? inlineGender.logitDiff : undefined,
+                    genderDurSec: inlineGender ? inlineGender.durSec : undefined
                 });
             }
         } finally {
@@ -309,35 +359,19 @@ async function handleClassifyGender(msg) {
     if (genderItems.length === 0) return [];
     const sess = await ensureGenderModel();
     if (!sess) return [];
-    const inName = (sess.inputNames && sess.inputNames[0]) || 'input_values';
-    const outName = (sess.outputNames && sess.outputNames[0]) || 'logits';
 
     const results = [];
     for (let i = 0; i < genderItems.length; i++) {
         if (!genderOrt) break;
         const item = genderItems[i];
         const pcm = decodeInt16Base64ToFloat32(item && item.pcm16Int16B64);
-        if (pcm.length < 6400) continue;
-        const capped = pcm.length > 64000 ? pcm.subarray(0, 64000) : pcm; // cap at 4.0s
-        const inpT = new ortRuntime.Tensor('float32', capped, [1, capped.length]);
-        let outMap = null;
-        try {
-            outMap = await sess.run({ [inName]: inpT });
-            const outT = outMap && (outMap[outName] || outMap[Object.keys(outMap)[0]]);
-            const logits = outT && outT.data;
-            if (logits && logits.length >= 2) {
-                const logitDiff = Number((logits[1] - logits[0]).toFixed(4));
-                results.push({
-                    uid: item.uid,
-                    durSec: Number((capped.length / 16000).toFixed(2)),
-                    logitDiff
-                });
-            }
-        } finally {
-            safeDispose(inpT);
-            if (outMap) {
-                for (const t of Object.values(outMap)) safeDispose(t);
-            }
+        const res = await runGenderOnPcm(pcm);
+        if (res) {
+            results.push({
+                uid: item.uid,
+                durSec: res.durSec,
+                logitDiff: res.logitDiff
+            });
         }
         if (i + 1 < genderItems.length) {
             await new Promise((r) => setTimeout(r, 16));
@@ -367,7 +401,10 @@ self.onmessage = (ev) => {
     if (!msg || !msg.id) return;
     const job = async () => {
         try {
-            if (msg.action === 'EMBED_SPEAKERS') {
+            if (msg.action === 'WARM') {
+                const res = await handleWarm(msg);
+                self.postMessage({ id: msg.id, ok: true, results: res });
+            } else if (msg.action === 'EMBED_SPEAKERS') {
                 const results = await handleEmbedSpeakers(msg);
                 self.postMessage({ id: msg.id, ok: true, results });
             } else if (msg.action === 'CLASSIFY_GENDER') {

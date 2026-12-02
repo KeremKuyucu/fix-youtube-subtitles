@@ -65,8 +65,18 @@
             `Mode: ${meta.subtitleMode || '-'} | Dual=${Boolean(meta.dualEnabled)} | AI=${Boolean(meta.activeUsingAi)} | Dub=${Boolean(meta.voiceDubEnabled)}`,
             `Cues: ${Number.isFinite(meta.lineCount) ? meta.lineCount : 0} | Visible=${Boolean(meta.visible)} | Generating=${Boolean(meta.isGenerating)}`,
             `Channel Rule: ${meta.channelRule || 'default'} (${meta.channelKey || '-'})`,
-            `TTS Backend: ${meta.ttsBackend || 'n/a'}`
-        ];
+            `TTS Backend: ${meta.ttsBackend || 'n/a'}`,
+            meta.aiSpeakerHints ? `AI Speaker Hints: ${meta.aiSpeakerHints}` : null,
+            meta.aiSpeakerRoster ? `AI Speaker Roster: ${meta.aiSpeakerRoster}` : null,
+            meta.multiSpeakerMap ? `Multi-Speaker Map: ${meta.multiSpeakerMap}` : null
+        ].filter((line) => line !== null);
+
+        if (Array.isArray(meta.speakerAssignments) && meta.speakerAssignments.length > 0) {
+            lines.push(`Recent Voice Assignments (${meta.speakerAssignments.length}):`);
+            for (const row of meta.speakerAssignments) {
+                lines.push(`  ${row}`);
+            }
+        }
 
         const list = Array.isArray(meta.entries) ? meta.entries : entries;
         if (list.length === 0) {

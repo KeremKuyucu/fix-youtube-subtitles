@@ -38,11 +38,15 @@ const RUNTIME_FILES = [
 const CHROME_EXPERIMENTAL_TTS_FILES = [
     'src/mse-audio-tap.js',
     'src/model-downloader.js',
+    'src/ai-speaker-hints.js',
     'src/speaker-detector.js',
     'src/speaker-worker.js',
     'tts-offscreen.html',
     'src/ort.webgpu.min.js',
+    'src/tr-tts-lexicon.js',
+    'src/tr-tts-phonetics.js',
     'src/supertonic-frontend.js',
+    'src/mdx-vocal-remover.js',
     'src/tts-offscreen.js',
     'tts/ort-wasm-simd-threaded.asyncify.mjs',
     'tts/ort-wasm-simd-threaded.asyncify.wasm',
@@ -199,7 +203,7 @@ function sanitizePlainChromeManifest(rawManifestBuffer) {
             .map((cs) => ({
                 ...cs,
                 js: Array.isArray(cs.js)
-                    ? cs.js.filter((f) => f !== 'src/speaker-detector.js' && f !== 'src/mse-audio-tap.js')
+                    ? cs.js.filter((f) => f !== 'src/speaker-detector.js' && f !== 'src/ai-speaker-hints.js' && f !== 'src/mse-audio-tap.js')
                     : cs.js
             }))
             .filter((cs) => cs.world !== 'MAIN' && (!Array.isArray(cs.js) || cs.js.length > 0));

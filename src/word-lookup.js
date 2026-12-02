@@ -53,6 +53,7 @@
     function positionPopover(pop, anchorEl, container) {
         const hostRect = container.getBoundingClientRect();
         const anchorRect = anchorEl.getBoundingClientRect();
+        if (anchorRect.width === 0 && anchorRect.height === 0) return;
         const popRect = pop.getBoundingClientRect();
 
         let left = (anchorRect.left - hostRect.left) + (anchorRect.width / 2) - (popRect.width / 2);

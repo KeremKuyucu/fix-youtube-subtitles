@@ -225,16 +225,34 @@
                                 <span class="switch-thumb"></span>
                             </span>
                         </button>
-                        <div class="dub-volume-head">
-                            <span class="dub-volume-label" id="popDubVolumeLabel"></span>
-                            <span class="dub-volume-val" id="popDubVolumeVal">100%</span>
+                        <button type="button" class="dub-hide-subs" id="popDubVocalRemovalToggle" role="switch" aria-checked="false">
+                            <span class="dub-vocal-left">
+                                <span class="dub-vocal-head">
+                                    <span class="dub-hide-subs-title" id="popDubVocalRemovalLabel"></span>
+                                    <span class="dub-exp-pill" id="popDubVocalRemovalTag"></span>
+                                </span>
+                                <span class="dub-vocal-hint" id="popDubVocalRemovalHint"></span>
+                            </span>
+                            <span class="switch-track dub-switch-track" aria-hidden="true">
+                                <span class="switch-thumb"></span>
+                            </span>
+                        </button>
+                        <div class="dub-sliders-grid">
+                            <div class="dub-slider-col">
+                                <div class="dub-volume-head">
+                                    <span class="dub-volume-label" id="popDubVolumeLabel"></span>
+                                    <span class="dub-volume-val" id="popDubVolumeVal">100%</span>
+                                </div>
+                                <input type="range" class="dub-volume-slider" id="popDubVolumeSlider" min="50" max="200" step="5" value="100">
+                            </div>
+                            <div class="dub-slider-col">
+                                <div class="dub-volume-head">
+                                    <span class="dub-volume-label" id="popDubDuckLabel"></span>
+                                    <span class="dub-volume-val" id="popDubDuckVal">15%</span>
+                                </div>
+                                <input type="range" class="dub-volume-slider" id="popDubDuckSlider" min="0" max="50" step="5" value="15">
+                            </div>
                         </div>
-                        <input type="range" class="dub-volume-slider" id="popDubVolumeSlider" min="50" max="200" step="5" value="100">
-                        <div class="dub-volume-head">
-                            <span class="dub-volume-label" id="popDubDuckLabel"></span>
-                            <span class="dub-volume-val" id="popDubDuckVal">15%</span>
-                        </div>
-                        <input type="range" class="dub-volume-slider" id="popDubDuckSlider" min="0" max="50" step="5" value="15">
                         <button type="button" class="dub-hide-subs" id="popAutoSkipSameLangToggle" role="switch" aria-checked="true">
                             <span class="dub-hide-subs-title" id="popAutoSkipSameLangLabel"></span>
                             <span class="switch-track dub-switch-track" aria-hidden="true">
@@ -536,7 +554,10 @@
                 <button type="button" class="primary-cta" id="popApplyBtn" disabled></button>
                 <div class="util-footer-row">
                     <span class="shortcuts-hint" id="popShortcutsHint"></span>
-                    <button type="button" class="diag-copy-btn" id="popDiagCopyBtn"></button>
+                    <div class="util-footer-btns">
+                        <button type="button" class="diag-copy-btn" id="popExportLogBtn"></button>
+                        <button type="button" class="diag-copy-btn" id="popDiagCopyBtn"></button>
+                    </div>
                 </div>
             </footer>
         </main>

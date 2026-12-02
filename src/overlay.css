@@ -478,10 +478,32 @@
 }
 
 .fys-card-body {
-    padding: 11px 12px 12px;
+    padding: 9px 11px 10px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
+}
+
+.fys-compact-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.fys-compact-col {
+    flex: 1;
+    min-width: 0;
+}
+
+.fys-size-col {
+    flex: 0 0 auto;
+}
+
+.fys-dub-sliders-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
 }
 
 .fys-hairline {
@@ -648,7 +670,7 @@
 .fys-toggle-stack {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 6px;
 }
 
 .fys-toggle-row {
@@ -1171,6 +1193,43 @@
     font-weight: 700;
     color: #111318;
     line-height: 1.25;
+}
+
+.fys-dub-vocal-left {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.fys-dub-vocal-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.fys-dub-exp-pill {
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #f59e0b;
+    line-height: 1.2;
+}
+
+.fys-dub-vocal-hint {
+    font-size: 9.5px;
+    font-weight: 500;
+    color: #6b655a;
+    line-height: 1.2;
+    max-width: 175px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .fys-dub-vol-box {

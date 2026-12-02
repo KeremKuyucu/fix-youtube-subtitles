@@ -49,6 +49,79 @@
     const MAX_WSOLA_SPEED = 1.95;
     const SINGLE_PASS_WSOLA_MAX = 1.38;
     const MAX_CHUNK_CHARS = 220;
+    const MAX_SLOW_DURATION_FACTOR = 1.04;
+
+    function getTurkishPhoneticsApi() {
+        if (root && root.FixYtSubTrTtsPhonetics && typeof root.FixYtSubTrTtsPhonetics.applyTurkishTtsPhonetics === 'function') {
+            return root.FixYtSubTrTtsPhonetics;
+        }
+        if (typeof require === 'function') {
+            try {
+                const mod = require('./tr-tts-phonetics.js');
+                if (mod && typeof mod.applyTurkishTtsPhonetics === 'function') return mod;
+            } catch (_e) { }
+        }
+        return null;
+    }
+
+    /**
+     * Converts ALL-CAPS words (>= 2 letters, including Turkish diacritics I/İ/Ş/Ğ/Ö/Ü/Ç)
+     * to natural Turkish lowercase solely for TTS synthesis so Supertonic never reads
+     * shouting captions ("BUNU NASIL YAPABİLİRSİNİZ Kİ?") as robotic/garbled acronyms.
+     */
+    function lowercaseTurkishAllCapsForTts(text) {
+        return String(text || '').replace(/(?<![A-Za-zÇĞIİÖŞÜçğıöşü])([A-ZÇĞİÖŞÜ]{2,})(?![A-Za-zÇĞIİÖŞÜçğıöşü])/g, (w) => {
+            return w.toLocaleLowerCase('tr-TR');
+        });
+    }
+
+    /**
+     * Strips foreign Latin diacritics (e.g. é, á, í, ó, ú, â, î, û, ñ) that Supertonic's
+     * Turkish frontend can mispronounce or skip, while preserving all native Turkish letters
+     * (ç, ğ, ı, İ, ö, ş, ü).
+     */
+    function stripNonTurkishAccents(text) {
+        const map = {
+            á: 'a', à: 'a', â: 'a', ä: 'a', ã: 'a', å: 'a',
+            Á: 'A', À: 'A', Â: 'A', Ä: 'A', Ã: 'A', Å: 'A',
+            é: 'e', è: 'e', ê: 'e', ë: 'e',
+            É: 'E', È: 'E', Ê: 'E', Ë: 'E',
+            í: 'i', ì: 'i', î: 'i', ï: 'i',
+            Í: 'İ', Ì: 'İ', Î: 'İ', Ï: 'İ',
+            ó: 'o', ò: 'o', ô: 'o', õ: 'o',
+            Ó: 'O', Ò: 'O', Ô: 'O', Õ: 'O',
+            ú: 'u', ù: 'u', û: 'u',
+            Ú: 'U', Ù: 'U', Û: 'U',
+            ñ: 'n', Ñ: 'N', ý: 'y', Ý: 'Y'
+        };
+        return String(text || '').replace(/[áàâäãåÁÀÂÄÃÅéèêëÉÈÊËíìîïÍÌÎÏóòôõÓÒÔÕúùûÚÙÛñÑýÝ]/g, (ch) => map[ch] || ch);
+    }
+
+    /**
+     * Smooths Turkish apostrophe inflections solely for TTS synthesis
+     * ("Saylon'ları" -> "Saylonları", "Kaprika'nın" -> "Kaprikanın") so Supertonic
+     * does not insert artificial glottal breaks or English-style stress shifts.
+     */
+    function smoothTurkishApostrophesForTts(text) {
+        return String(text || '').replace(/([A-Za-zÇĞIİÖŞÜçğıöşü])['’]([a-zçğıöşü]{1,14})(?![A-Za-zÇĞIİÖŞÜçğıöşü])/g, '$1$2');
+    }
+
+    /**
+     * Applies TTS-only Turkish phonetic normalization (English words, brands, units, and
+     * all acronyms), expands all Turkish/English numbers algorithmically, strips foreign
+     * Latin accents, smooths apostrophe suffixes, and normalizes ALL-CAPS shouting words.
+     */
+    function normalizeTurkishTtsText(rawText) {
+        let text = stripNonTurkishAccents(String(rawText || ''));
+        const phonetics = getTurkishPhoneticsApi();
+        if (phonetics) {
+            text = phonetics.applyTurkishTtsPhonetics(text);
+        }
+        text = expandTurkishNumbers(text);
+        text = smoothTurkishApostrophesForTts(text);
+        text = lowercaseTurkishAllCapsForTts(text);
+        return text;
+    }
 
     function turkishIntBelowThousand(rem) {
         const parts = [];
@@ -111,9 +184,28 @@
     function parseTurkishNumberString(raw) {
         const s = String(raw || '').trim();
         if (!s) return null;
-        // Grouped thousands like 1.250.000
-        if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+        // Mixed US/EN thousands + dot decimal: 24,600.50 or 1,250,000.75
+        const enMixed = s.match(/^(\d{1,3}(?:,\d{3})+)\.(\d{1,4})$/);
+        if (enMixed) {
+            return { intStr: enMixed[1].replace(/,/g, ''), fracStr: enMixed[2], sepWord: 'virgül' };
+        }
+        // Mixed TR/EU thousands + comma decimal: 24.600,50 or 1.250.000,75
+        const trMixed = s.match(/^(\d{1,3}(?:\.\d{3})+),(\d{1,4})$/);
+        if (trMixed) {
+            return { intStr: trMixed[1].replace(/\./g, ''), fracStr: trMixed[2], sepWord: 'virgül' };
+        }
+        // Multi-group thousands with dots or commas: 1.250.000 or 1,250,000
+        if (/^\d{1,3}(?:\.\d{3}){2,}$/.test(s)) {
             return { intStr: s.replace(/\./g, ''), fracStr: '', sepWord: '' };
+        }
+        if (/^\d{1,3}(?:,\d{3}){2,}$/.test(s)) {
+            return { intStr: s.replace(/,/g, ''), fracStr: '', sepWord: '' };
+        }
+        // Single thousands group with 3 trailing digits and non-zero integer part (e.g. 24,600 | 24.600 | 1,000)
+        // Preserves 0,500 / 0.125 as decimals.
+        const singleGroup = s.match(/^([1-9]\d{0,2})([.,])(\d{3})$/);
+        if (singleGroup) {
+            return { intStr: `${singleGroup[1]}${singleGroup[3]}`, fracStr: '', sepWord: '' };
         }
         const m = s.match(/^(\d+)([.,])(\d+)$/);
         if (m) {
@@ -127,15 +219,18 @@
 
     function formatTurkishFracWords(fracStr) {
         const s = String(fracStr || '');
-        if (!s) return '';
+        if (!s || /^0+$/.test(s)) return '';
+        // Trim redundant trailing zeros on 3+ digit decimals (0,500 -> "beş", keep 0,50 -> "elli", 0,05 -> "sıfır beş")
+        const cleaned = s.length >= 3 ? s.replace(/0+$/, '') : s;
+        if (!cleaned) return '';
         let zeros = '';
         let i = 0;
-        while (i < s.length && s[i] === '0') {
+        while (i < cleaned.length && cleaned[i] === '0') {
             zeros += (zeros ? ' ' : '') + 'sıfır';
             i += 1;
         }
-        const rem = s.slice(i);
-        if (!rem) return zeros;
+        const rem = cleaned.slice(i);
+        if (!rem) return '';
         const remWords = turkishIntToWords(Number(rem));
         return zeros ? `${zeros} ${remWords}` : remWords;
     }
@@ -145,22 +240,26 @@
         if (!parsed) return String(raw || '');
         const intWords = turkishIntToWords(Number(parsed.intStr));
         if (!parsed.fracStr) return intWords;
-        return `${intWords} ${parsed.sepWord} ${formatTurkishFracWords(parsed.fracStr)}`;
+        const fracWords = formatTurkishFracWords(parsed.fracStr);
+        if (!fracWords) return intWords;
+        return `${intWords} ${parsed.sepWord} ${fracWords}`;
     }
 
     function expandTurkishNumbers(text) {
-        const numExpr = '\\d{1,3}(?:\\.\\d{3})+|\\d+(?:[.,]\\d{1,4})?';
+        const numExpr = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,4})?|\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,4})?|\\d+(?:[.,]\\d{1,4})?';
         const replaceCurrency = (str, symRe, unitWord) => {
             const preRe = new RegExp(`(?:^|(?<=[\\s(["'„«-]))${symRe}\\s*(${numExpr})(?!\\d|[.,]\\d)`, 'g');
-            const postRe = new RegExp(`(${numExpr})\\s*${symRe}(?=$|[\\s.,!?;:)"'»])`, 'g');
+            const postRe = new RegExp(`(${numExpr})\\s*${symRe}(?=$|[\\s.,!?;:)"'»’])`, 'g');
             return str
                 .replace(preRe, (_, n) => `${turkishQuantityToWords(n)} ${unitWord}`)
                 .replace(postRe, (_, n) => `${turkishQuantityToWords(n)} ${unitWord}`);
         };
 
         let out = String(text || '');
-        // Separate letter+digit prefixes like "v2.5" -> "v 2.5" cleanly while keeping alphanumeric words valid
-        out = out.replace(/([a-zA-ZçğıöşüÇĞIİÖŞÜ])(\d+(?:[.,]\d+)?)\b/g, '$1 $2');
+        // Separate letter+digit(+Turkish suffix) codes like "v2.5" -> "v 2.5", "U-87" -> "u 87", "U87ye" -> "u 87'ye"
+        out = out
+            .replace(/(?<![A-Za-zÇĞIİÖŞÜçğıöşü])([A-Za-z])[-–](\d{1,4})(?:['’]?([a-zçğıöşü]{1,6}))?(?![A-Za-zÇĞIİÖŞÜçğıöşü\d])/g, (_, ch, num, suf) => `${ch.toLowerCase()} ${num}${suf ? `'${suf}` : ''}`)
+            .replace(/([a-zA-ZçğıöşüÇĞIİÖŞÜ])(\d+(?:[.,]\d+)?)([a-zçğıöşü]{1,6})?(?![A-Za-zÇĞIİÖŞÜçğıöşü\d])/g, (_, ch, num, suf) => `${ch} ${num}${suf ? `'${suf}` : ''}`);
 
         // Expand temperatures first only when sign is unary (after start/space/paren), preserving ranges like "20-30°C"
         out = out
@@ -191,26 +290,37 @@
             .replace(new RegExp(`%\\s*(${numExpr})`, 'g'), (_, n) => `yüzde ${turkishQuantityToWords(n)}`)
             .replace(new RegExp(`(${numExpr})\\s*%`, 'g'), (_, n) => `yüzde ${turkishQuantityToWords(n)}`);
 
-        // Expand times (15:30, 09:05, 12:00)
-        out = out.replace(/\b(\d{1,2}):(\d{2})\b/g, (_, h, m) => {
+        // Expand valid clock times (15:30, 09:05, 12:00) while leaving hh:mm:ss or ratios intact
+        out = out.replace(/(?<![:\d])(\d{1,2}):(\d{2})(?![:\d])/g, (full, h, m) => {
+            const hNum = Number(h);
             const mNum = Number(m);
-            if (mNum === 0) return turkishIntToWords(Number(h));
-            if (mNum < 10) return `${turkishIntToWords(Number(h))} sıfır ${turkishIntToWords(mNum)}`;
-            return `${turkishIntToWords(Number(h))} ${turkishIntToWords(mNum)}`;
+            if (hNum > 23 || mNum > 59) return full;
+            if (mNum === 0) return turkishIntToWords(hNum);
+            if (mNum < 10) return `${turkishIntToWords(hNum)} sıfır ${turkishIntToWords(mNum)}`;
+            return `${turkishIntToWords(hNum)} ${turkishIntToWords(mNum)}`;
         });
 
-        // Expand grouped Turkish thousands (e.g. 1.250.000 -> bir milyon iki yüz elli bin)
-        out = out.replace(/(?<![.,\d])(\d{1,3}(?:\.\d{3})+)(?![.,\d])/g, (_, grp) => turkishIntToWords(Number(grp.replace(/\./g, ''))));
+        // Expand mixed thousands + decimal first (e.g. 24,600.50 or 24.600,50)
+        // Use (?![.,]\d|\d) so trailing sentence punctuation ("24,600." or "0,500,") never blocks matching.
+        out = out
+            .replace(/(?<![.,\d])(\d{1,3}(?:,\d{3})+\.\d{1,4})(?![.,]\d|\d)/g, (_, n) => turkishQuantityToWords(n))
+            .replace(/(?<![.,\d])(\d{1,3}(?:\.\d{3})+,\d{1,4})(?![.,]\d|\d)/g, (_, n) => turkishQuantityToWords(n));
 
-        // Expand Turkish ordinals (1., 11., 21., 100.) before lowercase nouns, coordinated ordinals ("1. ve 2."), or titled names up to 999
+        // Expand grouped thousands with either dot OR comma separators (e.g. 1.250.000, 1,250,000, 24,600, 24.600)
+        out = out
+            .replace(/(?<![.,\d])(\d{1,3}(?:\.\d{3}){2,})(?![.,]\d|\d)/g, (_, grp) => turkishQuantityToWords(grp))
+            .replace(/(?<![.,\d])(\d{1,3}(?:,\d{3}){2,})(?![.,]\d|\d)/g, (_, grp) => turkishQuantityToWords(grp))
+            .replace(/(?<![.,\d])([1-9]\d{0,2}[.,]\d{3})(?![.,]\d|\d)/g, (_, grp) => turkishQuantityToWords(grp));
+
+        // Expand Turkish ordinals (1., 11., 21., 100.) before lowercase nouns, coordinated ordinals, or known title/month nouns
+        // (avoids corrupting sentence-final numbers like "Sayısı 3. Herkes şaşırdı")
         out = out
             .replace(/(?<![.,\d])(\d{1,4})\.(?=\s*(?:ve|ile|veya|,)\s+\d{1,4}\.|\s+[a-zçğıöşü])/g, (_, d) => turkishOrdinalToWords(Number(d)))
-            .replace(/(?<![.,\d])([1-9]\d{0,2})\.(?=\s+[A-ZÇĞIİÖŞÜ][a-zçğıöşü])/g, (_, d) => turkishOrdinalToWords(Number(d)));
+            .replace(/(?<![.,\d])([1-9]\d{0,2})\.(?=\s+(?:Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık|Yüzyıl|Bölüm|Sezon|Sınıf|Kat|Kısım|Sayfa|Madde|Cilt|Sıra|Dünya|Avrupa|Türkiye|Cumhuriyet|Sultan|Mehmet|Murat|Selim|Ahmet|Mahmut|Süleyman|Mustafa|Henry|Charles|George|Edward|Richard|Louis|Elizabeth|John)\b)/g, (_, d) => turkishOrdinalToWords(Number(d)));
 
-        // Expand comma and dot decimals
+        // Expand genuine comma and dot decimals (e.g. 24,5 | 3.14 | 0,500 | 0,05)
         out = out
-            .replace(/\b(\d{1,6}),(\d{1,4})\b/g, (_, a, b) => `${turkishIntToWords(Number(a))} virgül ${formatTurkishFracWords(b)}`)
-            .replace(/\b(\d{1,6})\.(\d{1,2})(?![.\d])/g, (_, a, b) => `${turkishIntToWords(Number(a))} nokta ${formatTurkishFracWords(b)}`);
+            .replace(/\b(\d{1,6}[.,]\d{1,4})(?![.,]\d|\d)/g, (_, n) => turkishQuantityToWords(n));
 
         // Expand numeric ranges ("30-40" -> "otuz kırk") and "18+" / "№1" / "-5"
         out = out
@@ -218,18 +328,23 @@
             .replace(/(^|[\s(])-(\d{1,6})\b/g, (_, pre, d) => `${pre}eksi ${turkishIntToWords(Number(d))}`)
             .replace(/\b(\d{1,6})\+/g, (_, d) => `${turkishIntToWords(Number(d))} artı`)
             .replace(/№\s*(\d{1,6})/g, (_, d) => `numara ${turkishIntToWords(Number(d))}`)
-            .replace(/\b\d{1,9}\b/g, (d) => turkishIntToWords(Number(d)))
+            .replace(/\b\d{1,12}\b/g, (d) => turkishIntToWords(Number(d)))
             .replace(/\s+&\s+/g, ' ve ');
+
+        // Smooth Turkish apostrophe suffixes attached to expanded numbers ("24,600'ü" -> "yirmi dört bin altı yüzü", "1990'lardaki" -> "bin dokuz yüz doksanlardaki")
+        out = out.replace(/(?<![A-Za-zÇĞIİÖŞÜçğıöşü])(sıfır|bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|yirmi|otuz|kırk|elli|altmış|yetmiş|seksen|doksan|yüz|bin|milyon|milyar)['’]([a-zçğıöşü]{1,12})(?![A-Za-zÇĞIİÖŞÜçğıöşü])/gi, (_, numW, suf) => {
+            return `${numW}${suf.toLowerCase()}`;
+        });
 
         return out;
     }
 
-    function preprocessSupertonicText(rawText, lang = 'tr', keepContinuation = false) {
+    function preprocessSupertonicText(rawText, lang = 'tr', keepContinuation = false, alreadyNormalized = false) {
         let text = String(rawText || '')
             .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f\u2066-\u2069\u3000♪♫♬]+/g, ' ');
 
-        if (lang === 'tr') {
-            text = expandTurkishNumbers(text);
+        if (lang === 'tr' && !alreadyNormalized) {
+            text = normalizeTurkishTtsText(text);
         }
 
         text = text.normalize('NFKD');
@@ -288,8 +403,8 @@
         return `<${safeLang}>${text}</${safeLang}>`;
     }
 
-    function encodeSupertonicInputs(rawText, indexer, lang = 'tr', keepContinuation = false) {
-        const processedText = preprocessSupertonicText(rawText, lang, keepContinuation);
+    function encodeSupertonicInputs(rawText, indexer, lang = 'tr', keepContinuation = false, alreadyNormalized = false) {
+        const processedText = preprocessSupertonicText(rawText, lang, keepContinuation, alreadyNormalized);
         if (!processedText) {
             return { ids: new BigInt64Array(0), mask: new Float32Array(0), length: 0, processedText: '', unsupportedChars: [] };
         }
@@ -369,31 +484,40 @@
     function prepareSupertonicChunks(rawText, lang = 'tr', maxLen = MAX_CHUNK_CHARS) {
         let text = String(rawText || '');
         if (lang === 'tr') {
-            text = expandTurkishNumbers(text);
+            text = normalizeTurkishTtsText(text);
         }
         return chunkSupertonicText(text, maxLen);
     }
 
     /**
-     * Computes a safe Supertonic duration factor. Accounts for ~0.65s of fixed internal
-     * lead/trail padding inside Supertonic outputs so short utterances ("Geliyorum", "Evet")
-     * keep full intelligibility, delegating fine window fitting to post-trim WSOLA.
+     * Computes a safe Supertonic duration factor, optionally modulated by the speaker's
+     * measured original tempoScale (~0.92 slower/calm to ~1.10 fast/energetic). Accounts
+     * for ~0.65s of fixed internal lead/trail padding so short utterances stay intelligible
+     * while strictly respecting targetWindowSec via compression + post-trim WSOLA.
      */
-    function computeSupertonicDurationFactor(rawDurSec, targetWindowSec, pauseSec = 0) {
-        if (!Number.isFinite(rawDurSec) || rawDurSec <= 0) return BASE_DURATION_FACTOR;
-        if (!Number.isFinite(targetWindowSec) || targetWindowSec <= 0) return BASE_DURATION_FACTOR;
+    function computeSupertonicDurationFactor(rawDurSec, targetWindowSec, pauseSec = 0, tempoScale = 1.0) {
+        const safeTempo = Number.isFinite(tempoScale) && tempoScale > 0
+            ? Math.min(1.12, Math.max(0.90, tempoScale))
+            : 1.0;
+        const preferredBase = Math.max(
+            MIN_DURATION_FACTOR,
+            Math.min(MAX_SLOW_DURATION_FACTOR, BASE_DURATION_FACTOR / safeTempo)
+        );
+        if (!Number.isFinite(rawDurSec) || rawDurSec <= 0) return preferredBase;
+        if (!Number.isFinite(targetWindowSec) || targetWindowSec <= 0) return preferredBase;
 
         const minSafe = rawDurSec < 1.85 ? MIN_SHORT_DURATION_FACTOR : MIN_DURATION_FACTOR;
+        const clampedPreferred = Math.max(minSafe, preferredBase);
         const estPaddingSec = Math.min(rawDurSec * 0.48, 0.65);
-        const estSpeechAtBase = Math.max(0.25, rawDurSec * BASE_DURATION_FACTOR - estPaddingSec);
+        const estSpeechAtPreferred = Math.max(0.25, rawDurSec * clampedPreferred - estPaddingSec);
         const usableTarget = Math.max(0.35, targetWindowSec - pauseSec - 0.04);
 
-        if (estSpeechAtBase <= usableTarget) {
-            return BASE_DURATION_FACTOR;
+        if (estSpeechAtPreferred <= usableTarget) {
+            return clampedPreferred;
         }
         // Only gently tighten flow factor, leaving excess trim-fit to pitch-preserving WSOLA
         const desiredWithPad = usableTarget + estPaddingSec;
-        return Math.max(minSafe, Math.min(BASE_DURATION_FACTOR, desiredWithPad / rawDurSec));
+        return Math.max(minSafe, Math.min(clampedPreferred, desiredWithPad / rawDurSec));
     }
 
     function sampleSupertonicLatent(durationSec, cfgs, seed = 1) {
@@ -660,6 +784,9 @@
         turkishIntToWords,
         turkishOrdinalToWords,
         expandTurkishNumbers,
+        lowercaseTurkishAllCapsForTts,
+        smoothTurkishApostrophesForTts,
+        normalizeTurkishTtsText,
         preprocessSupertonicText,
         encodeSupertonicInputs,
         chunkSupertonicText,
