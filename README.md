@@ -2,24 +2,14 @@
 
 # Fix YouTube Subtitles
 
-Restructures YouTube's fragmented auto-translated captions into clean, readable sentences directly inside the browser.
+Restructures YouTube's fragmented auto-translated captions into clean, readable sentences directly inside the browser — for **Chrome, Edge, Brave, and Firefox**.
 
 <p align="left">
-  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
-    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
-    <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest">
-    <img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Release&color=10b981" alt="Release" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers">
-    <img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Stars&color=f59e0b" alt="Stars" />
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=License&color=3b82f6" alt="License" />
-  </a>
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich"><img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome&color=0ea5e9" alt="Chrome Web Store" /></a>
+  <a href="https://addons.mozilla.org/firefox/addon/fix-youtube-subtitles/"><img src="https://img.shields.io/amo/v/fix-youtube-subtitles?style=for-the-badge&logo=firefoxbrowser&logoColor=white&label=Firefox&color=ff7139" alt="Firefox Add-ons" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest"><img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=Release&color=10b981" alt="Release" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases"><img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&logo=github&logoColor=white&label=Downloads&color=7c3aed" alt="Downloads" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers"><img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=Stars&color=f59e0b" alt="Stars" /></a>
 </p>
 
 <table>
@@ -33,11 +23,18 @@ Restructures YouTube's fragmented auto-translated captions into clean, readable 
   </tr>
 </table>
 
-## Install (Chrome / Edge / Brave)
+## Install
 
-**Recommended:** Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)**.
+| Browser | Official Store |
+| :--- | :--- |
+| **Chrome / Edge / Brave** | **[Install from Chrome Web Store →](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** |
+| **Firefox** | **[Install from Firefox Add-ons →](https://addons.mozilla.org/firefox/addon/fix-youtube-subtitles/)** |
 
-**Manual (ZIP):**
-1. Download `Fix-YouTube-Subtitles-v1.0.3.zip` from **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** and extract it.
-2. Open `chrome://extensions` and enable **Developer mode**.
-3. Click **Load unpacked** and select the extracted folder.
+<details>
+<summary><strong>Manual Installation (ZIP)</strong></summary>
+
+1. Download `Fix-YouTube-Subtitles-v1.0.9-chrome.zip` or `Fix-YouTube-Subtitles-v1.0.9-firefox.zip` from **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** and extract it.
+2. **Chrome / Edge / Brave:** Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
+3. **Firefox:** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `manifest.json` inside the extracted folder.
+
+</details>
