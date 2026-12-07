@@ -52,7 +52,8 @@
     }
 
     /**
-     * Formats a shareable plain-text diagnostics report without any API keys or secrets.
+     * Formats a shareable plain-text diagnostics report without any full API keys or secrets.
+     * Callers may pass masked last-8 key suffixes (`...XXXXXXXX`) in `meta.apiRequests`.
      */
     function formatReport(meta = {}) {
         const lines = [
@@ -74,6 +75,13 @@
         if (Array.isArray(meta.speakerAssignments) && meta.speakerAssignments.length > 0) {
             lines.push(`Recent Voice Assignments (${meta.speakerAssignments.length}):`);
             for (const row of meta.speakerAssignments) {
+                lines.push(`  ${row}`);
+            }
+        }
+
+        if (Array.isArray(meta.apiRequests) && meta.apiRequests.length > 0) {
+            lines.push(`API Requests (${meta.apiRequests.length}):`);
+            for (const row of meta.apiRequests) {
                 lines.push(`  ${row}`);
             }
         }

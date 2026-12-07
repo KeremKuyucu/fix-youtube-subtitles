@@ -221,8 +221,8 @@
         ['star wars', 'star vors'],
         ['star trek', 'star trek'],
         ['battlestar galactica', 'betılstar galaktika'],
-        ['spider-man', 'spaydımen'],
-        ['spider man', 'spaydımen'],
+        ['spider-man', 'spaydırmen'],
+        ['spider man', 'spaydırmen'],
         ['iron man', 'ayrın men'],
         ['iron giant', 'ayrın caynt'],
         ['ray gunn', 'rey gan'],
@@ -872,7 +872,7 @@
         avengers: 'evencırs',
         endgame: 'end geym',
         thanos: 'tanos',
-        spiderman: 'spaydımen',
+        spiderman: 'spaydırmen',
         batman: 'betmen',
         superman: 'süpermen',
         deadpool: 'dedpul',
@@ -893,6 +893,13 @@
         illustrator: 'ilüstreytır',
         lightroom: 'laytrum',
         davinci: 'davinçi',
+        corel: 'korel',
+        coreldraw: 'korel dro',
+        draw: 'dro',
+        show: 'şov',
+        flow: 'flov',
+        glow: 'glov',
+        view: 'vyu',
         adobe: 'adobi',
         render: 'rendır',
         rendering: 'rendıring',
@@ -1115,6 +1122,12 @@
         jobs: 'cabs',
         altman: 'altmın',
         musk: 'mask',
+        matthew: 'metyu',
+        mcconaughey: 'mıkonahi',
+        conaughey: 'konahi',
+        vancouver: 'venkuvır',
+        hawaii: 'havayi',
+        hawaiian: 'havayin',
         // High-frequency English words frequently left untranslated in Turkish YouTube subtitles
         united: 'yunaytıd',
         shadow: 'şedov',
@@ -1319,6 +1332,19 @@
         kurosawa: 'kurosava',
         ewok: 'ivok',
         ewoks: 'ivoks',
+        jedi: 'ceday',
+        jedis: 'cedays',
+        sith: 'sit',
+        siths: 'sits',
+        padawan: 'padavan',
+        padawans: 'padavans',
+        lightsaber: 'laytseybır',
+        lightsabers: 'laytseybırs',
+        palpatine: 'palpatin',
+        coruscant: 'korusant',
+        chewbacca: 'çubaka',
+        wookiee: 'vuki',
+        wookiees: 'vukis',
         christmas: 'krismıs',
         jaws: 'coz',
         cylon: 'saylon',
@@ -1424,7 +1450,7 @@
     const TR_BACK_DERIV = `(?:(?:c|ç)[ıu]|l[ıu]|s[ıu]z)(?:l[ıu]k(?:ta|tan|taki|lar|ları|lara|larda|lardan)?|${TR_BACK_PLURAL}|n[ıu]n|n[ıu]|na|nda|ndan|y[ıu]|ya|yla|da(?:${TR_KI_END})?|dan|la|d[ıu]r|yd[ıu]|ym[ıu]ş|ysa)?|l[ıu]k(?:ta|tan|taki|lar|ları|lara|larda|lardan|t[ıu]r)?`;
     const TR_BACK_POSS3_VOWEL = `s[ıu](?:n(?:[ıu]|a|da|dan|[ıu]n|da${TR_KI_END})|yla|d[ıu]r|yd[ıu]|ym[ıu]ş|ysa|yken)?`;
     const TR_BACK_POSS_CONS = `[ıu](?:n(?:[ıu]|a|da|dan|[ıu]n|da${TR_KI_END})|yla|m(?:[ıu]z)?(?:[ıu]|a|da|dan|[ıu]n|la)?|n[ıu]z(?:[ıu]|a|da|dan|[ıu]n|la)?)`;
-    const TR_BACK_CASE_STRONG = `da(?:${TR_KI_END})?|dan|ta(?:${TR_KI_END})?|tan|n[ıu]n|y[ıu]|ya|yla|la|ca|ça|d[ıu]r|t[ıu]r|yd[ıu]|d[ıu]|t[ıu]|ym[ıu]ş|m[ıu]ş|ysa|sa|yken|ken`;
+    const TR_BACK_CASE_STRONG = `da(?:${TR_KI_END})?|dan|ta(?:${TR_KI_END})?|tan|n[ıu]n|y[ıu](?:m|z)?|ya|yla|la|ca|ça|d[ıu]r|t[ıu]r|yd[ıu]|d[ıu]|t[ıu]|ym[ıu]ş|m[ıu]ş|ysa|sa|yken|ken`;
     const TR_BACK_CASE_WEAK = `[ıu]|a|[ıu]m|[ıu]n`;
     const TR_BACK_VERB = `la(?:mak|ma(?:y[ıa]|dan)?|y[ıa]p|yarak|d[ıu](?:m|n|k|n[ıu]z|lar)?|m[ıu]ş(?:t[ıu])?|yaca(?:k|ğ[ıu]m|ğ[ıu]n)|s[ıu]n|y[ıu]n|n(?:mak|d[ıu]|m[ıu]ş|[ıu]yor|acak|[ıu]r|an)?|t(?:mak|t[ıu]|[ıu]yor)?)|l[ıu]yor(?:um|sun|uz|lar|du)?`;
 
@@ -1437,7 +1463,7 @@
     const TR_FRONT_DERIV = `(?:(?:c|ç)[iü]|l[iü]|s[iü]z)(?:l[iü]k(?:te|ten|teki|ler|leri|lere|lerde|lerden)?|${TR_FRONT_PLURAL}|n[iü]n|n[iü]|ne|nde|nden|y[iü]|ye|yle|de(?:${TR_KI_END})?|den|le|d[iü]r|yd[iü]|ym[iü]ş|yse)?|l[iü]k(?:te|ten|teki|ler|leri|lere|lerde|lerden|t[iü]r)?`;
     const TR_FRONT_POSS3_VOWEL = `s[iü](?:n(?:[iü]|e|de|den|[iü]n|de${TR_KI_END})|yle|d[iü]r|yd[iü]|ym[iü]ş|yse|yken)?`;
     const TR_FRONT_POSS_CONS = `[iü](?:n(?:[iü]|e|de|den|[iü]n|de${TR_KI_END})|yle|m(?:[iü]z)?(?:[iü]|e|de|den|[iü]n|le)?|n[iü]z(?:[iü]|e|de|den|[iü]n|le)?)`;
-    const TR_FRONT_CASE_STRONG = `de(?:${TR_KI_END})?|den|te(?:${TR_KI_END})?|ten|n[iü]n|y[iü]|ye|yle|le|ce|çe|d[iü]r|t[iü]r|yd[iü]|d[iü]|t[iü]|ym[iü]ş|m[iü]ş|yse|se|yken|ken`;
+    const TR_FRONT_CASE_STRONG = `de(?:${TR_KI_END})?|den|te(?:${TR_KI_END})?|ten|n[iü]n|y[iü](?:m|z)?|ye|yle|le|ce|çe|d[iü]r|t[iü]r|yd[iü]|d[iü]|t[iü]|ym[iü]ş|m[iü]ş|yse|se|yken|ken`;
     const TR_FRONT_CASE_WEAK = `[iü]|e|[iü]m|[iü]n`;
     const TR_FRONT_VERB = `le(?:mek|me(?:y[ie]|den)?|yip|yerek|di(?:m|n|k|niz|ler)?|miş(?:ti)?|yece(?:k|ğim|ğin)|sin|yin|n(?:mek|di|miş|iyor|ecek|ir|en)?|t(?:mek|ti|iyor)?)|liyor(?:um|sun|uz|lar|du)?`;
 
@@ -1486,15 +1512,54 @@
     }
 
     /**
+     * When a written foreign word ends in a vowel (e.g. "Jedi", "OpenAI", "Kawhi")
+     * while its spoken Turkish form ends in glide consonant "-y" (e.g. "ceday", "kavay"),
+     * Turkish writers often attach vowel-stem buffers ("Jedi'yi", "Jedi'nin") and
+     * written-vowel harmony ("Jedi'ler", "Jedi'ye"). Strip duplicate buffer y/n and
+     * harmonize the suffix to the spoken stem's actual Turkish vowel class.
+     */
+    function adaptWrittenVowelToSpokenYSuffix(writtenBase, spokenBase, trSuf) {
+        if (!writtenBase || !spokenBase || !trSuf) return trSuf;
+        const wLower = String(writtenBase).toLocaleLowerCase('tr-TR');
+        if (!/[aeıioöuü]$/i.test(wLower)) return trSuf;
+        if (!/[aeıioöuü]y$/.test(spokenBase)) return trSuf;
+
+        let adjusted = trSuf.replace(/^y(?=[aeıioöuü]|d[ıiuü]|m[ıiuü]ş|s[ae]|ken)/, '');
+        if (/^n[ıiuü]n(?:$|ki)/.test(adjusted)) {
+            adjusted = adjusted.slice(1);
+        }
+
+        const wCls = getLastTurkishVowelClass(wLower);
+        const pCls = getLastTurkishVowelClass(spokenBase);
+        if (wCls !== 'any' && pCls !== 'any' && wCls !== pCls) {
+            // Preserve invariable Turkish "-ki" relativizer ("cedayınki", "cedaydakiler")
+            const kiIdx = adjusted.search(/ki(?:ler[a-zçğıöşü]*)?$/);
+            let head = kiIdx >= 0 ? adjusted.slice(0, kiIdx) : adjusted;
+            const tailKi = kiIdx >= 0 ? adjusted.slice(kiIdx) : '';
+            if (pCls === 'back') {
+                head = head.replace(/[eiöü]/g, (ch) => ({ e: 'a', i: 'ı', ö: 'o', ü: 'u' }[ch] || ch));
+            } else if (pCls === 'front') {
+                head = head.replace(/[aıou]/g, (ch) => ({ a: 'e', ı: 'i', o: 'ö', u: 'ü' }[ch] || ch));
+            }
+            adjusted = `${head}${tailKi}`;
+        }
+        return adjusted;
+    }
+
+    /**
      * Attaches a Turkish suffix cleanly to a phonetically converted stem.
      * Uses Turkish locale lowercasing ("LARI" -> "ları"), preserves an apostrophe
      * after trailing digits ("pi es 5" + "te" -> "pi es 5'te" -> "pi es beşte"),
-     * and keeps a space if fusing onto a short acronym syllable would create an English homograph
-     * (e.g. "ci pi ti" + "de" -> "ci pi ti de" rather than "tide", preserving strict idempotency).
+     * adapts buffer/harmony suffixes when a vowel-final spelling ("Jedi") reads
+     * with trailing glide "-y" ("ceday"), and keeps a space if fusing onto a short
+     * acronym syllable would create an English homograph.
      */
-    function attachTurkishSuffix(converted, rawSuffix) {
+    function attachTurkishSuffix(converted, rawSuffix, writtenStem = '') {
         if (!rawSuffix) return converted;
-        const trSuf = String(rawSuffix).toLocaleLowerCase('tr-TR');
+        let trSuf = String(rawSuffix).toLocaleLowerCase('tr-TR');
+        if (writtenStem) {
+            trSuf = adaptWrittenVowelToSpokenYSuffix(writtenStem, converted, trSuf);
+        }
         if (/\d$/.test(converted)) {
             return `${converted}'${trSuf}`;
         }
@@ -1704,6 +1769,13 @@
         if (TR_PROTECTED_ACRONYMS.has(token) || TR_UPPER_WORDS.has(token)) return false;
         if (TR_PROTECTED_WORDS.has(token.toLowerCase())) return false;
 
+        // Protect real >=4-letter ALL-CAPS English words (e.g. DRAW, WAIT, WHAT, WITH, SHOW, NEXT) from letter-spelling
+        const lowerToken = token.toLowerCase();
+        if (token.length >= 4 && !Object.prototype.hasOwnProperty.call(ACRONYM_LEXICON, token)) {
+            if (Object.prototype.hasOwnProperty.call(ENGLISH_WORD_LEXICON, lowerToken)) return false;
+            if (EXTENDED_LEXICON && Object.prototype.hasOwnProperty.call(EXTENDED_LEXICON, lowerToken)) return false;
+        }
+
         // No vowels at all (e.g. XLR, VDB, FBX, GLSL, NDI, SFX, VFX, HDR, PBR, DSP, PWM, RGB)
         if (!/[AEIOU]/.test(token)) return true;
 
@@ -1877,7 +1949,8 @@
             .replace(/([bcdfghklmnprstvzy])less$/, '$1lıs')
             .replace(/([bcdfghklmnprstvzy])ment$/, '$1mınt')
             .replace(/ful$/, 'ful')
-            .replace(/([a-z])y$/, '$1i');
+            .replace(/^([^aeiou]+)y$/, '$1ay')
+            .replace(/([bcdfghjklmnpqrstvwxz])y$/, '$1i');
 
         // Collapse doubled consonants (except natural Turkish pauses)
         s = s.replace(/([bcçdfgğhjklmnprsştvz])\1+/g, '$1');
@@ -1944,7 +2017,7 @@
                 if (!/^[a-zçğıöşü]{2,16}$/.test(mixedTail)) continue;
                 const spoken = ACRONYM_LEXICON[upperPrefix];
                 if (checkTurkishSuffixPhonology(mixedPrefix.toLowerCase(), spoken, mixedTail, false)) {
-                    return attachTurkishSuffix(spoken, mixedTail);
+                    return attachTurkishSuffix(spoken, mixedTail, mixedPrefix);
                 }
             }
         }
@@ -1980,7 +2053,7 @@
                 const pOut = ENGLISH_WORD_LEXICON[baseLower];
                 const allowWeak = baseLower.length >= 5 || isCapitalized || ENGLISH_STRONG_SIG_RE.test(baseLower);
                 if (checkTurkishSuffixPhonology(baseLower, pOut, tailLower, allowWeak)) {
-                    return attachTurkishSuffix(pOut, tailLower);
+                    return attachTurkishSuffix(pOut, tailLower, baseLower);
                 }
             }
         }
@@ -1996,7 +2069,7 @@
                     if (baseLower.length >= 5 || hasStrongSig) {
                         const allowWeak = (isCapitalized && hasStrongSig) || (hasStrongSig && baseLower.length >= 5);
                         if (checkTurkishSuffixPhonology(baseLower, pOut, tailLower, allowWeak)) {
-                            return attachTurkishSuffix(pOut, tailLower);
+                            return attachTurkishSuffix(pOut, tailLower, baseLower);
                         }
                     }
                 }
@@ -2015,12 +2088,12 @@
             if (looksLikeEnglishWord(baseLower)) {
                 const pOut = englishWordToTurkishPhonetic(baseLower);
                 if (checkTurkishSuffixPhonology(baseLower, pOut, tailLower, false)) {
-                    return attachTurkishSuffix(pOut, tailLower);
+                    return attachTurkishSuffix(pOut, tailLower, baseLower);
                 }
             } else if (isCapitalized && !isShoutingSentence && /^[A-Z][a-z]{4,18}$/.test(rawBase) && SUFFIX_PROPER_SIG_RE.test(rawBase) && !TR_PROPER_GUARD_RE.test(baseLower)) {
                 const pOut = englishWordToTurkishPhonetic(baseLower);
                 if (checkTurkishSuffixPhonology(baseLower, pOut, tailLower, false)) {
-                    return attachTurkishSuffix(pOut, tailLower);
+                    return attachTurkishSuffix(pOut, tailLower, baseLower);
                 }
             }
         }
@@ -2073,9 +2146,9 @@
                     return ACRONYM_LEXICON[upper];
                 }
             }
-        } else if (/^İ[A-Za-z]{3,}$/.test(stem)) {
-            // Handle Turkish-capitalized leading "İ" on English brands/names ("İncredibles", "İPhone", "İPad")
-            const normI = `i${stem.slice(1).toLowerCase()}`;
+        } else if (/^[A-Zİ][A-Za-zİ]{2,}$/.test(stem) && stem.includes('İ')) {
+            // Handle Turkish-capitalized "İ" on English brands/names ("İncredibles", "İPhone", "JEDİ")
+            const normI = stem.replace(/İ/g, 'i').toLowerCase();
             if (!TR_PROTECTED_WORDS.has(normI) && Object.prototype.hasOwnProperty.call(ENGLISH_WORD_LEXICON, normI)) {
                 return ENGLISH_WORD_LEXICON[normI];
             }
@@ -2089,12 +2162,36 @@
             return suffixedExact;
         }
 
-        // 5. Mixed CamelCase compound (e.g. "FrameRate", "FrameRatei", "UnrealEngine", "VoiceOver", "DeepLearningde")
+        // 4b. Scottish/Irish "Mc..." surname prefix before CamelCase splitting (e.g. "McConaughey", "McGregor", "McFly")
+        const mcMatch = /^Mc([A-Z][a-z]{2,})$/.exec(stem);
+        if (mcMatch && !isShoutingSentence) {
+            const tailRaw = mcMatch[1];
+            let tailSpoken = convertStemToTurkishPhonetics(tailRaw, false);
+            if (tailSpoken === tailRaw) {
+                tailSpoken = englishWordToTurkishPhonetic(tailRaw.toLowerCase());
+            }
+            const joinedTail = tailSpoken.startsWith('k') ? tailSpoken.slice(1) : tailSpoken;
+            return `mık${joinedTail}`;
+        }
+
+        // 5. Mixed CamelCase compound (e.g. "FrameRate", "CorelDRAW", "UnrealEngine", "VoiceOver", "DeepLearningde")
         if (/^[A-Za-zÇĞIİÖŞÜçğıöşü]+$/.test(stem) && /[a-z][A-Z]/.test(stem)) {
             const parts = stem.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(' ');
             if (parts.length >= 2) {
                 let anyConverted = false;
                 const converted = parts.map((p) => {
+                    // Convert ALL-CAPS trailing/embedded English words (e.g. Corel+DRAW, Live+SHOW) as words, not initialisms
+                    if (/^[A-Z]{2,8}$/.test(p) && !Object.prototype.hasOwnProperty.call(ACRONYM_LEXICON, p)) {
+                        const pLow = p.toLowerCase();
+                        if (Object.prototype.hasOwnProperty.call(ENGLISH_WORD_LEXICON, pLow)) {
+                            anyConverted = true;
+                            return ENGLISH_WORD_LEXICON[pLow];
+                        }
+                        if (EXTENDED_LEXICON && p.length >= 4 && Object.prototype.hasOwnProperty.call(EXTENDED_LEXICON, pLow)) {
+                            anyConverted = true;
+                            return EXTENDED_LEXICON[pLow];
+                        }
+                    }
                     const c = convertStemToTurkishPhonetics(p, false);
                     if (c !== p) anyConverted = true;
                     return c;
@@ -2162,14 +2259,14 @@
             const p = PHRASE_PATTERNS[i];
             text = text.replace(p.re, (full, aposSuf, attSuf) => {
                 if (aposSuf) {
-                    return attachTurkishSuffix(p.spoken, aposSuf);
+                    return attachTurkishSuffix(p.spoken, aposSuf, p.lastBaseWord);
                 }
                 if (attSuf) {
                     const trSuf = attSuf.toLocaleLowerCase('tr-TR');
                     if (!checkTurkishSuffixPhonology(p.lastBaseWord, p.lastSpokenWord, trSuf, true, { skipPluralSGuard: true })) {
                         return full;
                     }
-                    return attachTurkishSuffix(p.spoken, trSuf);
+                    return attachTurkishSuffix(p.spoken, trSuf, p.lastBaseWord);
                 }
                 return p.spoken;
             });
@@ -2190,7 +2287,7 @@
             if (converted === stem) return full;
 
             if (suffix) {
-                return attachTurkishSuffix(converted, suffix);
+                return attachTurkishSuffix(converted, suffix, stem);
             }
             return converted;
         });

@@ -75,17 +75,21 @@
         titleRow.append(titleEl, countBadgeEl);
 
         const actions = createEl('div', 'fys-tr-actions');
-        autoScrollBtn = createEl('button', 'fys-tr-icon-btn is-active', 'Auto');
+        autoScrollBtn = createEl('button', 'fys-tr-icon-btn is-active', uiLabels.autoScrollShort || 'Follow');
         autoScrollBtn.type = 'button';
         autoScrollBtn.title = uiLabels.autoScroll || 'Auto-scroll';
+        autoScrollBtn.setAttribute('aria-label', uiLabels.autoScroll || 'Auto-scroll');
+        autoScrollBtn.setAttribute('aria-pressed', 'true');
         autoScrollBtn.addEventListener('click', () => {
             autoScroll = !autoScroll;
             autoScrollBtn.classList.toggle('is-active', autoScroll);
+            autoScrollBtn.setAttribute('aria-pressed', String(autoScroll));
         });
 
         const closeBtn = createEl('button', 'fys-tr-icon-btn', '×');
         closeBtn.type = 'button';
         closeBtn.title = uiLabels.close || 'Close';
+        closeBtn.setAttribute('aria-label', uiLabels.close || 'Close');
         closeBtn.addEventListener('click', () => {
             close();
             if (typeof onCloseCallback === 'function') onCloseCallback();

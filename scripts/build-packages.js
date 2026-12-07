@@ -35,19 +35,51 @@ const RUNTIME_FILES = [
     'src/overlay.css'
 ];
 
-const CHROME_EXPERIMENTAL_TTS_FILES = [
+const AI_DUBBING_FILES = [
     'src/mse-audio-tap.js',
-    'src/model-downloader.js',
     'src/ai-speaker-hints.js',
     'src/speaker-detector.js',
+    'src/supertonic-frontend.js',
+    'src/live-translate.js',
+    'src/tts-offscreen.js',
+    'assets/voice-previews/Charon.ogg',
+    'assets/voice-previews/Fenrir.ogg',
+    'assets/voice-previews/Puck.ogg',
+    'assets/voice-previews/Orus.ogg',
+    'assets/voice-previews/Algenib.ogg',
+    'assets/voice-previews/Alnilam.ogg',
+    'assets/voice-previews/Enceladus.ogg',
+    'assets/voice-previews/Iapetus.ogg',
+    'assets/voice-previews/Algieba.ogg',
+    'assets/voice-previews/Umbriel.ogg',
+    'assets/voice-previews/Schedar.ogg',
+    'assets/voice-previews/Achird.ogg',
+    'assets/voice-previews/Rasalgethi.ogg',
+    'assets/voice-previews/Zubenelgenubi.ogg',
+    'assets/voice-previews/Aoede.ogg',
+    'assets/voice-previews/Kore.ogg',
+    'assets/voice-previews/Leda.ogg',
+    'assets/voice-previews/Zephyr.ogg',
+    'assets/voice-previews/Achernar.ogg',
+    'assets/voice-previews/Despina.ogg',
+    'assets/voice-previews/Laomedeia.ogg',
+    'assets/voice-previews/Autonoe.ogg',
+    'assets/voice-previews/Callirrhoe.ogg',
+    'assets/voice-previews/Erinome.ogg',
+    'assets/voice-previews/Gacrux.ogg',
+    'assets/voice-previews/Pulcherrima.ogg',
+    'assets/voice-previews/Sulafat.ogg',
+    'assets/voice-previews/Vindemiatrix.ogg'
+];
+
+const LOCAL_TTS_FILES = [
+    'src/model-downloader.js',
     'src/speaker-worker.js',
     'tts-offscreen.html',
     'src/ort.webgpu.min.js',
     'src/tr-tts-lexicon.js',
     'src/tr-tts-phonetics.js',
-    'src/supertonic-frontend.js',
     'src/mdx-vocal-remover.js',
-    'src/tts-offscreen.js',
     'tts/ort-wasm-simd-threaded.asyncify.mjs',
     'tts/ort-wasm-simd-threaded.asyncify.wasm',
     'tts/speaker/wespeaker_resnet34_lm_int8.onnx',
@@ -193,22 +225,36 @@ function validateManifestParity(chromeManifest, firefoxManifest) {
     }
 }
 
-function sanitizePlainChromeManifest(rawManifestBuffer) {
+function sanitizeAiOnlyChromeManifest(rawManifestBuffer) {
     const parsed = JSON.parse(rawManifestBuffer.toString('utf8'));
-    if (Array.isArray(parsed.permissions)) {
-        parsed.permissions = parsed.permissions.filter((p) => p !== 'offscreen' && p !== 'tts');
-    }
-    if (Array.isArray(parsed.content_scripts)) {
-        parsed.content_scripts = parsed.content_scripts
-            .map((cs) => ({
-                ...cs,
-                js: Array.isArray(cs.js)
-                    ? cs.js.filter((f) => f !== 'src/speaker-detector.js' && f !== 'src/ai-speaker-hints.js' && f !== 'src/mse-audio-tap.js')
-                    : cs.js
-            }))
-            .filter((cs) => cs.world !== 'MAIN' && (!Array.isArray(cs.js) || cs.js.length > 0));
+    if (parsed.content_security_policy && typeof parsed.content_security_policy.extension_pages === 'string') {
+        parsed.content_security_policy.extension_pages = parsed.content_security_policy.extension_pages
+            .replace(/\s*'wasm-unsafe-eval'/g, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
     }
     return Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+}
+
+function buildAiOnlyOffscreenHtmlBuffer() {
+    return Buffer.from(
+        [
+            '<!DOCTYPE html>',
+            '<html lang="en">',
+            '<head>',
+            '  <meta charset="UTF-8">',
+            '  <title>Fix YouTube Subtitles Voice Engine</title>',
+            '</head>',
+            '<body>',
+            '  <script src="src/supertonic-frontend.js"></script>',
+            '  <script src="src/live-translate.js"></script>',
+            '  <script src="src/tts-offscreen.js"></script>',
+            '</body>',
+            '</html>',
+            ''
+        ].join('\n'),
+        'utf8'
+    );
 }
 
 function buildTarget(targetName, manifestPath, version) {
@@ -219,14 +265,14 @@ function buildTarget(targetName, manifestPath, version) {
     const zipEntries = [];
     const rawManifestData = fs.readFileSync(manifestPath);
     const manifestData = targetName === 'chrome'
-        ? sanitizePlainChromeManifest(rawManifestData)
+        ? sanitizeAiOnlyChromeManifest(rawManifestData)
         : rawManifestData;
     fs.writeFileSync(path.join(outDir, 'manifest.json'), manifestData);
     zipEntries.push({ name: 'manifest.json', data: manifestData });
 
     const targetFiles = targetName === 'chrome-dub'
-        ? [...RUNTIME_FILES, ...CHROME_EXPERIMENTAL_TTS_FILES]
-        : RUNTIME_FILES;
+        ? [...RUNTIME_FILES, ...AI_DUBBING_FILES, ...LOCAL_TTS_FILES]
+        : [...RUNTIME_FILES, ...AI_DUBBING_FILES];
     for (const relPath of targetFiles) {
         const srcAbs = path.join(ROOT_DIR, relPath);
         if (!fs.existsSync(srcAbs)) {
@@ -239,6 +285,29 @@ function buildTarget(targetName, manifestPath, version) {
         zipEntries.push({ name: relPath, data });
     }
 
+    if (targetName === 'chrome') {
+        const aiOffHtml = buildAiOnlyOffscreenHtmlBuffer();
+        fs.writeFileSync(path.join(outDir, 'tts-offscreen.html'), aiOffHtml);
+        zipEntries.push({ name: 'tts-offscreen.html', data: aiOffHtml });
+    }
+
+    const FIREFOX_SHORT_EXT_NAMES = {
+        ar: 'Fix YouTube Subtitles (الترجمة + دبلجة AI)',
+        de: 'Fix YouTube Subtitles (Untertitel + KI-Dub)',
+        es: 'Fix YouTube Subtitles (Subtítulos + IA Dub)',
+        fr: 'Fix YouTube Subtitles (Sous-titres + IA)',
+        hi: 'Fix YouTube Subtitles (सबटाइटल + AI डबिंग)',
+        id: 'Fix YouTube Subtitles (Subtitle + AI Dub)',
+        it: 'Fix YouTube Subtitles (Sottotitoli + IA)',
+        nl: 'Fix YouTube Subtitles (Ondertitels + AI)',
+        pl: 'Fix YouTube Subtitles (Napisy + AI Dubbing)',
+        pt_BR: 'Fix YouTube Subtitles (Legendas + IA Dub)',
+        ru: 'Fix YouTube Subtitles (Субтитры + ИИ-дубляж)',
+        sv: 'Fix YouTube Subtitles (Undertexter + AI)',
+        tr: 'Fix YouTube Subtitles (Altyazı + AI Dublaj)',
+        uk: 'Fix YouTube Subtitles (Субтитри + ШІ-дубляж)'
+    };
+
     const localesDir = path.join(ROOT_DIR, '_locales');
     if (fs.existsSync(localesDir)) {
         for (const loc of fs.readdirSync(localesDir).sort()) {
@@ -247,13 +316,25 @@ function buildTarget(targetName, manifestPath, version) {
             const relPath = `_locales/${loc}/messages.json`;
             const destAbs = path.join(outDir, relPath);
             fs.mkdirSync(path.dirname(destAbs), { recursive: true });
-            const data = fs.readFileSync(msgAbs);
+            let data = fs.readFileSync(msgAbs);
+            if (targetName === 'firefox' && FIREFOX_SHORT_EXT_NAMES[loc]) {
+                const parsedMsg = JSON.parse(data.toString('utf8'));
+                if (parsedMsg && parsedMsg.extName && typeof parsedMsg.extName.message === 'string' && parsedMsg.extName.message.length > 45) {
+                    parsedMsg.extName.message = FIREFOX_SHORT_EXT_NAMES[loc];
+                    data = Buffer.from(`${JSON.stringify(parsedMsg, null, 2)}\n`, 'utf8');
+                }
+            }
             fs.writeFileSync(destAbs, data);
             zipEntries.push({ name: relPath, data });
         }
     }
 
-    const zipSuffix = targetName === 'chrome-dub' ? 'Turkce-Dublaj-version' : targetName;
+    const ZIP_SUFFIX_MAP = {
+        chrome: 'Chrome (Subtitle Fix - AI Dubbing)',
+        'chrome-dub': 'Chrome (Subtitle Fix + TTS Dubbing)',
+        firefox: 'Mozilla (Subtitle Fix - AI Dubbing)'
+    };
+    const zipSuffix = ZIP_SUFFIX_MAP[targetName] || targetName;
     const zipName = `Fix-YouTube-Subtitles-v${version}-${zipSuffix}.zip`;
     const zipPath = path.join(DIST_DIR, zipName);
     const zipBuffer = buildPosixZipBuffer(zipEntries);
@@ -270,18 +351,23 @@ function main() {
     validateManifestParity(chromeManifest, firefoxManifest);
 
     fs.mkdirSync(DIST_DIR, { recursive: true });
-    const chromePlainOut = buildTarget('chrome', chromeManifestPath, chromeManifest.version);
-    const hasDubAssets = CHROME_EXPERIMENTAL_TTS_FILES.every((relPath) => fs.existsSync(path.join(ROOT_DIR, relPath)));
+    for (const entry of fs.readdirSync(DIST_DIR)) {
+        if (entry.toLowerCase().endsWith('.zip')) {
+            fs.rmSync(path.join(DIST_DIR, entry), { force: true });
+        }
+    }
+    const chromeAiOut = buildTarget('chrome', chromeManifestPath, chromeManifest.version);
+    const hasDubAssets = LOCAL_TTS_FILES.every((relPath) => fs.existsSync(path.join(ROOT_DIR, relPath)));
     const chromeDubOut = hasDubAssets ? buildTarget('chrome-dub', chromeManifestPath, chromeManifest.version) : null;
     const firefoxOut = buildTarget('firefox', firefoxManifestPath, firefoxManifest.version);
 
-    console.log(`Built Chrome (Plain) package:   ${chromePlainOut.zipPath} (${chromePlainOut.fileCount} files, ${chromePlainOut.bytes} bytes)`);
+    console.log(`Built Chrome (Subtitle Fix / AI Dubbing):  ${chromeAiOut.zipPath} (${chromeAiOut.fileCount} files, ${chromeAiOut.bytes} bytes)`);
     if (chromeDubOut) {
-        console.log(`Built Turkish Dubbing package:  ${chromeDubOut.zipPath} (${chromeDubOut.fileCount} files, ${chromeDubOut.bytes} bytes)`);
+        console.log(`Built Chrome (Subtitle Fix + TTS Dubbing): ${chromeDubOut.zipPath} (${chromeDubOut.fileCount} files, ${chromeDubOut.bytes} bytes)`);
     } else {
-        console.log('Skipped Turkish Dubbing package (local TTS weights in tts/ not present).');
+        console.log('Skipped Chrome (Subtitle Fix + TTS Dubbing) package (local TTS weights in tts/ not present).');
     }
-    console.log(`Built Firefox package:          ${firefoxOut.zipPath} (${firefoxOut.fileCount} files, ${firefoxOut.bytes} bytes)`);
+    console.log(`Built Mozilla (Subtitle Fix / AI Dubbing): ${firefoxOut.zipPath} (${firefoxOut.fileCount} files, ${firefoxOut.bytes} bytes)`);
 }
 
 if (require.main === module) {
@@ -290,6 +376,8 @@ if (require.main === module) {
 
 module.exports = {
     RUNTIME_FILES,
+    AI_DUBBING_FILES,
+    LOCAL_TTS_FILES,
     buildPosixZipBuffer,
     validateManifestParity,
     buildTarget

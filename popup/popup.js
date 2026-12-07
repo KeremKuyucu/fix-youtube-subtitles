@@ -55,6 +55,12 @@
         dubGenderMode: 'auto',
         dubHideSubtitles: false,
         dubVocalRemoval: false,
+        dubLiveTranslate: false,
+        dubLiveTranslateUserSet: false,
+        dubLiveVoiceMode: 'auto_studio',
+        dubLiveModel: 'gemini-4-live',
+        dubLiveScriptMode: 'guided',
+        dubLiveSpeakerCount: 'multi',
         dubMaleOrder: DEFAULT_MALE_VOICE_ORDER.slice(),
         dubFemaleOrder: DEFAULT_FEMALE_VOICE_ORDER.slice(),
         dubVolume: 100,
@@ -65,6 +71,26 @@
         geminiModel: 'gemini-3.5-flash-lite',
         subtitlesVisible: true
     };
+
+    const HYDROGEN_GEMINI_MODEL = 'gemini-4-hydrogen';
+
+    function normalizeGeminiModelId(raw) {
+        const val = String(raw || '').trim();
+        return val === HYDROGEN_GEMINI_MODEL ? HYDROGEN_GEMINI_MODEL : 'gemini-3.5-flash-lite';
+    }
+
+    function normalizeDubLiveModelVal(_raw) {
+        return 'gemini-4-live';
+    }
+
+    function normalizeDubLiveScriptModeVal(raw) {
+        if (raw === 'text_only') return 'text_only';
+        return 'guided';
+    }
+
+    function normalizeDubLiveSpeakerCountVal(raw) {
+        return raw === 'single' ? 'single' : 'multi';
+    }
 
     const state = { ...DEFAULTS };
     let activeTabId = null;
@@ -77,6 +103,9 @@
     let aiDrawerOpen = false;
     let popFavRankMode = false;
     let popVoicesDrawerOpen = false;
+    let popDubAccAiOpen = false;
+    let popDubAccLocalOpen = false;
+    let popDubAccGeneralOpen = false;
     let popFavFirstGender = null; // 'male' | 'female' | null
     let popFavDraftMale = [];
     let popFavDraftFemale = [];
@@ -273,20 +302,33 @@
     }
 
     function renderTextSwatchRow(container, activeHex, labelText, drawerKey, onSelect) {
-        container.textContent = '';
-        for (const hex of TEXT_COLOR_PRESETS) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = `color-swatch${activeHex === hex ? ' active' : ''}`;
-            btn.style.background = hex;
-            btn.title = hex;
+        if (!container) return;
+        if (container.dataset.fysInit !== '1') {
+            container.textContent = '';
+            for (const hex of TEXT_COLOR_PRESETS) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'color-swatch';
+                btn.dataset.swatchVal = hex;
+                btn.style.background = hex;
+                btn.title = hex;
+                btn.addEventListener('click', () => {
+                    onSelect(hex);
+                    if (colorDrawerTarget === drawerKey) syncHsvFromTarget(drawerKey);
+                    render();
+                });
+                container.appendChild(btn);
+            }
+            container.dataset.fysInit = '1';
+        }
+        const btns = container.children || [];
+        for (let i = 0; i < btns.length; i += 1) {
+            const btn = btns[i];
+            const hex = btn.dataset ? btn.dataset.swatchVal : '';
+            const isActive = activeHex === hex;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-pressed', String(isActive));
             btn.setAttribute('aria-label', `${labelText}: ${hex}`);
-            btn.addEventListener('click', () => {
-                onSelect(hex);
-                if (colorDrawerTarget === drawerKey) syncHsvFromTarget(drawerKey);
-                render();
-            });
-            container.appendChild(btn);
         }
     }
 
@@ -314,32 +356,46 @@
         textCustomDot.style.background = !textIsPreset ? curText : '#FAF8F3';
 
         const bgWrap = document.getElementById('popBgSwatches');
-        bgWrap.textContent = '';
         const curBg = normalizeBgColor(state.subtitleBgColor);
         const curOp = normalizeOpacity(state.subtitleBgOpacity);
         const effectiveTransparent = curBg === 'transparent' || curOp === 0;
         const bgIsPreset = effectiveTransparent || BG_COLOR_PRESETS.includes(curBg);
 
-        for (const val of BG_COLOR_PRESETS) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            const isTrans = val === 'transparent';
-            const isActive = isTrans ? effectiveTransparent : (!effectiveTransparent && curBg === val);
-            btn.className = `color-swatch${isTrans ? ' is-transparent' : ''}${isActive ? ' active' : ''}`;
-            if (!isTrans) btn.style.background = val;
-            btn.title = isTrans ? ui.colorTransparentTitle : val;
-            btn.setAttribute('aria-label', `${ui.bgColorTitle}: ${isTrans ? ui.colorTransparentTitle : val}`);
-            btn.addEventListener('click', () => {
-                if (isTrans) {
-                    savePatch({ subtitleBgColor: 'transparent' });
-                } else {
-                    const nextOp = state.subtitleBgOpacity === 0 ? DEFAULTS.subtitleBgOpacity : state.subtitleBgOpacity;
-                    savePatch({ subtitleBgColor: val, subtitleBgOpacity: nextOp });
-                }
-                if (colorDrawerTarget === 'bg') syncHsvFromTarget('bg');
-                render();
-            });
-            bgWrap.appendChild(btn);
+        if (bgWrap && bgWrap.dataset.fysInit !== '1') {
+            bgWrap.textContent = '';
+            for (const val of BG_COLOR_PRESETS) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const isTrans = val === 'transparent';
+                btn.className = `color-swatch${isTrans ? ' is-transparent' : ''}`;
+                btn.dataset.swatchVal = val;
+                if (!isTrans) btn.style.background = val;
+                btn.addEventListener('click', () => {
+                    if (isTrans) {
+                        savePatch({ subtitleBgColor: 'transparent' });
+                    } else {
+                        const nextOp = state.subtitleBgOpacity === 0 ? DEFAULTS.subtitleBgOpacity : state.subtitleBgOpacity;
+                        savePatch({ subtitleBgColor: val, subtitleBgOpacity: nextOp });
+                    }
+                    if (colorDrawerTarget === 'bg') syncHsvFromTarget('bg');
+                    render();
+                });
+                bgWrap.appendChild(btn);
+            }
+            bgWrap.dataset.fysInit = '1';
+        }
+        if (bgWrap) {
+            const bgBtns = bgWrap.children || [];
+            for (let i = 0; i < bgBtns.length; i += 1) {
+                const btn = bgBtns[i];
+                const val = btn.dataset ? btn.dataset.swatchVal : '';
+                const isTrans = val === 'transparent';
+                const isActive = isTrans ? effectiveTransparent : (!effectiveTransparent && curBg === val);
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
+                btn.title = isTrans ? ui.colorTransparentTitle : val;
+                btn.setAttribute('aria-label', `${ui.bgColorTitle}: ${isTrans ? ui.colorTransparentTitle : val}`);
+            }
         }
 
         const bgCustomBtn = document.getElementById('popBgCustomBtn');
@@ -358,30 +414,46 @@
         document.getElementById('popCpOpacityVal').textContent = `${shownOp}%`;
         document.getElementById('popCpAlphaFill').style.background = `linear-gradient(to right, rgba(0, 0, 0, 0) 0%, ${opacityPreviewHex} 100%)`;
         document.getElementById('popCpAlphaThumb').style.left = `${shownOp}%`;
-        document.getElementById('popAppearanceResetBtn').title = ui.colorResetTitle;
+        const appResetBtn = document.getElementById('popAppearanceResetBtn');
+        appResetBtn.title = ui.colorResetTitle;
+        appResetBtn.setAttribute('aria-label', ui.colorResetTitle);
 
         // Subtitle Border & Inward Glow row
         document.getElementById('popBorderColorLabel').textContent = ui.borderColorTitle;
         const borderWrap = document.getElementById('popBorderSwatches');
-        borderWrap.textContent = '';
         const curBorder = normalizeBorderColor(state.subtitleBorderColor);
         const borderIsPreset = BORDER_COLOR_PRESETS.includes(curBorder);
 
-        for (const val of BORDER_COLOR_PRESETS) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            const isOff = val === 'transparent';
-            const isActive = curBorder === val;
-            btn.className = `color-swatch${isOff ? ' is-transparent' : ''}${isActive ? ' active' : ''}`;
-            if (!isOff) btn.style.background = val;
-            btn.title = isOff ? ui.colorNoBorderTitle : val;
-            btn.setAttribute('aria-label', `${ui.borderColorTitle}: ${isOff ? ui.colorNoBorderTitle : val}`);
-            btn.addEventListener('click', () => {
-                savePatch({ subtitleBorderColor: val });
-                if (colorDrawerTarget === 'border') syncHsvFromTarget('border');
-                render();
-            });
-            borderWrap.appendChild(btn);
+        if (borderWrap && borderWrap.dataset.fysInit !== '1') {
+            borderWrap.textContent = '';
+            for (const val of BORDER_COLOR_PRESETS) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const isOff = val === 'transparent';
+                btn.className = `color-swatch${isOff ? ' is-transparent' : ''}`;
+                btn.dataset.swatchVal = val;
+                if (!isOff) btn.style.background = val;
+                btn.addEventListener('click', () => {
+                    savePatch({ subtitleBorderColor: val });
+                    if (colorDrawerTarget === 'border') syncHsvFromTarget('border');
+                    render();
+                });
+                borderWrap.appendChild(btn);
+            }
+            borderWrap.dataset.fysInit = '1';
+        }
+        if (borderWrap) {
+            const bBtns = borderWrap.children || [];
+            for (let i = 0; i < bBtns.length; i += 1) {
+                const btn = bBtns[i];
+                const val = btn.dataset ? btn.dataset.swatchVal : '';
+                const isOff = val === 'transparent';
+                const isActive = curBorder === val;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
+                btn.title = isOff ? ui.colorNoBorderTitle : val;
+                btn.setAttribute('aria-label', `${ui.borderColorTitle}: ${isOff ? ui.colorNoBorderTitle : val}`);
+            }
         }
 
         const borderCustomBtn = document.getElementById('popBorderCustomBtn');
@@ -460,8 +532,12 @@
         const btnSecondaryTop = document.getElementById('popDualOrderSecondaryTop');
         btnPrimaryTop.textContent = `${meta.short} ↑ · ${secMeta.short} ↓`;
         btnSecondaryTop.textContent = `${secMeta.short} ↑ · ${meta.short} ↓`;
+        btnPrimaryTop.title = `${meta.name} ↑ · ${secMeta.name} ↓`;
+        btnSecondaryTop.title = `${secMeta.name} ↑ · ${meta.name} ↓`;
         btnPrimaryTop.classList.toggle('active', curOrder === 'primary-top');
         btnSecondaryTop.classList.toggle('active', curOrder === 'secondary-top');
+        btnPrimaryTop.setAttribute('aria-pressed', String(curOrder === 'primary-top'));
+        btnSecondaryTop.setAttribute('aria-pressed', String(curOrder === 'secondary-top'));
 
         const curPrimaryColor = normalizeHexColor(state.subtitleColor, DEFAULTS.subtitleColor);
         const primaryIsPreset = TEXT_COLOR_PRESETS.includes(curPrimaryColor);
@@ -508,7 +584,10 @@
         for (const btn of document.querySelectorAll('.dual-scale-btn')) {
             btn.classList.toggle('active', Number(btn.dataset.dualScale) === curScale);
         }
-        document.getElementById('popDualResetBtn').title = ui.colorResetTitle;
+        const dualResetBtn = document.getElementById('popDualResetBtn');
+        const dualResetTip = ui.dualResetTitle || ui.colorResetTitle;
+        dualResetBtn.title = dualResetTip;
+        dualResetBtn.setAttribute('aria-label', dualResetTip);
     }
 
     /**
@@ -649,10 +728,26 @@
         langDrawer.hidden = !langDrawerOpen;
         document.getElementById('styleSectionTitle').textContent = ui.styleTitle;
         document.getElementById('sizeSectionTitle').textContent = ui.sizeTitle;
-        document.getElementById('popModeKaraoke').textContent = ui.modeKaraoke;
-        document.getElementById('popModePlain').textContent = ui.modePlain;
+        const modeKaraokeBtn = document.getElementById('popModeKaraoke');
+        const modePlainBtn = document.getElementById('popModePlain');
+        modeKaraokeBtn.textContent = ui.modeKaraoke;
+        modePlainBtn.textContent = ui.modePlain;
+        modeKaraokeBtn.title = ui.tipModeKaraoke || ui.modeKaraoke;
+        modePlainBtn.title = ui.tipModePlain || ui.modePlain;
         document.getElementById('popFontVal').textContent = `${state.fontSize}px`;
-        document.getElementById('popFontReset').title = ui.resetTitle;
+        const fontMinusBtn = document.getElementById('popFontMinus');
+        const fontPlusBtn = document.getElementById('popFontPlus');
+        const fontResetBtn = document.getElementById('popFontReset');
+        if (fontMinusBtn) {
+            fontMinusBtn.title = ui.fontMinusTip || 'Decrease font size';
+            fontMinusBtn.setAttribute('aria-label', ui.fontMinusTip || 'Decrease font size');
+        }
+        if (fontPlusBtn) {
+            fontPlusBtn.title = ui.fontPlusTip || 'Increase font size';
+            fontPlusBtn.setAttribute('aria-label', ui.fontPlusTip || 'Increase font size');
+        }
+        fontResetBtn.title = ui.resetTitle;
+        fontResetBtn.setAttribute('aria-label', ui.resetTitle);
 
         renderColorSection(ui, displayMeta, secMeta);
         renderDualSection(ui, displayMeta, secMeta);
@@ -702,7 +797,7 @@
         }
 
         function detectPopupDubSupport() {
-            if (typeof compat.isFirefoxRuntime === 'function' && compat.isFirefoxRuntime()) return false;
+            if (typeof compat.isFirefoxRuntime === 'function' && compat.isFirefoxRuntime()) return true;
             try {
                 if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
                     const mf = chrome.runtime.getManifest();
@@ -721,7 +816,9 @@
             dubDivider.hidden = !supportsDubbing;
             if (supportsDubbing) {
                 const dubToggle = document.getElementById('popVoiceDubToggle');
-                const isDubOn = Boolean(state.voiceDubEnabled);
+                const isDubOn = (tabStatus && tabStatus.onWatchPage && typeof tabStatus.voiceDubEnabled === 'boolean')
+                    ? Boolean(tabStatus.voiceDubEnabled)
+                    : Boolean(state.voiceDubEnabled);
                 const voiceMeta = getDubVoiceMeta(state.dubVoice);
                 state.dubVoice = voiceMeta.id;
                 const curDubVol = normalizeDubVolume(state.dubVolume);
@@ -813,6 +910,156 @@
                 if (vocalRemovalTag) vocalRemovalTag.textContent = ui.dubVocalRemovalExpTag || 'DENEYSEL';
                 if (vocalRemovalHint) vocalRemovalHint.textContent = ui.dubVocalRemovalHint || 'MDX-Net · WebGPU (~50 MB)';
 
+                const liveTransToggle = document.getElementById('popDubLiveTranslateToggle');
+                const liveTransLabel = document.getElementById('popDubLiveTranslateLabel');
+                const liveTransTag = document.getElementById('popDubLiveTranslateTag');
+                const liveTransHint = document.getElementById('popDubLiveTranslateHint');
+                const isLiveTransOn = Boolean(state.dubLiveTranslate);
+                const keyPoolLen = (state.geminiApiKey ? 1 : 0) + (Array.isArray(state.geminiBackupKeys) ? state.geminiBackupKeys.length : 0);
+                if (liveTransToggle) {
+                    liveTransToggle.classList.toggle('active', isLiveTransOn);
+                    liveTransToggle.setAttribute('aria-checked', String(isLiveTransOn));
+                }
+                if (liveTransLabel) liveTransLabel.textContent = ui.dubLiveTranslateTitle || 'Gemini 4 Live Çeviri';
+                if (liveTransTag) liveTransTag.textContent = ui.dubLiveTranslateExpTag || 'DENEYSEL';
+                if (liveTransHint) {
+                    if (isLiveTransOn && keyPoolLen === 0) {
+                        liveTransHint.textContent = ui.dubLiveTranslateNoKeys || 'Önce AI sekmesinden Gemini API anahtarı ekleyin';
+                    } else if (isLiveTransOn && tabStatus && tabStatus.dubLiveStatusText) {
+                        liveTransHint.textContent = tabStatus.dubLiveStatusText;
+                    } else {
+                        const baseHint = ui.dubLiveTranslateHint || 'Ses→Ses Canlı Dublaj · Çoklu Anahtar';
+                        liveTransHint.textContent = keyPoolLen > 0 ? `${baseHint} (${keyPoolLen} anahtar)` : baseHint;
+                    }
+                }
+                const liveScriptBar = document.getElementById('popDubLiveScriptBar');
+                const liveScriptModeVal = normalizeDubLiveScriptModeVal(state.dubLiveScriptMode);
+                if (liveScriptBar) {
+                    liveScriptBar.style.display = isLiveTransOn ? 'grid' : 'none';
+                }
+                const liveScriptPairs = [
+                    [document.getElementById('popDubLiveScriptGuided'), 'guided', ui.dubLiveScriptGuided || 'Altyazı + Duygu'],
+                    [document.getElementById('popDubLiveScriptTextOnly'), 'text_only', ui.dubLiveScriptTextOnly || 'Yalnızca Metin']
+                ];
+                for (const [lsBtn, lsKey, lsText] of liveScriptPairs) {
+                    if (!lsBtn) continue;
+                    const lsActive = liveScriptModeVal === lsKey;
+                    lsBtn.textContent = lsText;
+                    lsBtn.classList.toggle('active', lsActive);
+                    lsBtn.setAttribute('aria-pressed', String(lsActive));
+                }
+                const liveSpeakerBar = document.getElementById('popDubLiveSpeakerBar');
+                const liveSpeakerCountVal = normalizeDubLiveSpeakerCountVal(state.dubLiveSpeakerCount);
+                if (liveSpeakerBar) {
+                    liveSpeakerBar.style.display = isLiveTransOn ? 'grid' : 'none';
+                }
+                const liveSpeakerPairs = [
+                    [document.getElementById('popDubLiveSpeakerSingle'), 'single', ui.dubLiveSpeakerSingle || 'Tek Konuşmacı'],
+                    [document.getElementById('popDubLiveSpeakerMulti'), 'multi', ui.dubLiveSpeakerMulti || 'Çoklu Konuşmacı']
+                ];
+                for (const [lspBtn, lspKey, lspText] of liveSpeakerPairs) {
+                    if (!lspBtn) continue;
+                    const lspActive = liveSpeakerCountVal === lspKey;
+                    lspBtn.textContent = lspText;
+                    lspBtn.classList.toggle('active', lspActive);
+                    lspBtn.setAttribute('aria-pressed', String(lspActive));
+                }
+                const liveOptsWrapPop = document.getElementById('popDubLiveOptionsWrap');
+                if (liveOptsWrapPop) {
+                    liveOptsWrapPop.style.display = isLiveTransOn ? 'flex' : 'none';
+                }
+                const liveVoiceBar = document.getElementById('popDubLiveVoiceBar');
+                const liveVoiceMode = (state.dubLiveVoiceMode === 'charon' || state.dubLiveVoiceMode === 'aoede')
+                    ? state.dubLiveVoiceMode
+                    : 'auto_studio';
+                if (liveVoiceBar) {
+                    liveVoiceBar.style.display = isLiveTransOn ? 'grid' : 'none';
+                }
+                const liveModelVal = normalizeDubLiveModelVal(state.dubLiveModel);
+                const liveVoicePairs = [
+                    [document.getElementById('popDubLiveVoiceAutoStudio'), 'auto_studio', ui.dubLiveVoiceAutoStudio || 'Akıllı Stüdyo'],
+                    [document.getElementById('popDubLiveVoiceCharon'), 'charon', ui.dubLiveVoiceMale || 'Sabit Erkek'],
+                    [document.getElementById('popDubLiveVoiceAoede'), 'aoede', ui.dubLiveVoiceFemale || 'Sabit Kadın']
+                ];
+                for (const [lvBtn, lvKey, lvText] of liveVoicePairs) {
+                    if (!lvBtn) continue;
+                    const lvActive = liveVoiceMode === lvKey;
+                    lvBtn.textContent = lvText;
+                    lvBtn.classList.toggle('active', lvActive);
+                    lvBtn.setAttribute('aria-pressed', String(lvActive));
+                }
+
+                // Update 3 main category accordions + standalone volume header in popup
+                const popAccAiCard = document.getElementById('popDubAccAiCard');
+                const popAccAiBtn = document.getElementById('popDubAccAiBtn');
+                const popAccAiBody = document.getElementById('popDubAccAiBody');
+                const popAccAiTitle = document.getElementById('popDubAccAiTitle');
+                const popAccAiDesc = document.getElementById('popDubAccAiDesc');
+                const popAccAiBadge = document.getElementById('popDubAccAiBadge');
+                if (popAccAiTitle) popAccAiTitle.textContent = ui.dubAccAiTitle || 'YAPAY ZEKA DUBLAJ';
+                if (popAccAiDesc) popAccAiDesc.textContent = ui.dubAccAiDesc || 'Gemini ile ilgili ayarlar';
+                if (popAccAiBadge) {
+                    popAccAiBadge.textContent = isLiveTransOn
+                        ? (liveModelVal === 'gemini-4-live' ? 'Gemini 4 Live' : 'Gemini 4 Çeviri')
+                        : (ui.dubStatusOff || 'Kapalı');
+                    popAccAiBadge.classList.toggle('is-active', isLiveTransOn);
+                }
+                if (popAccAiCard) {
+                    popAccAiCard.classList.toggle('open', popDubAccAiOpen);
+                    popAccAiCard.classList.toggle('has-active', isLiveTransOn);
+                }
+                if (popAccAiBtn) popAccAiBtn.setAttribute('aria-expanded', String(popDubAccAiOpen));
+                if (popAccAiBody) popAccAiBody.hidden = !popDubAccAiOpen;
+
+                const popAccLocalCard = document.getElementById('popDubAccLocalCard');
+                const popAccLocalBtn = document.getElementById('popDubAccLocalBtn');
+                const popAccLocalBody = document.getElementById('popDubAccLocalBody');
+                const popAccLocalTitle = document.getElementById('popDubAccLocalTitle');
+                const popAccLocalDesc = document.getElementById('popDubAccLocalDesc');
+                const popAccLocalBadge = document.getElementById('popDubAccLocalBadge');
+                const popLocalStandby = document.getElementById('popDubLocalStandbyHint');
+                if (popAccLocalTitle) popAccLocalTitle.textContent = ui.dubAccLocalTitle || 'LOCAL DUBLAJ';
+                if (popAccLocalDesc) popAccLocalDesc.textContent = ui.dubAccLocalDesc || 'Local TTS ile ilgili çalışan ayarlar';
+                if (popAccLocalBadge) {
+                    const gTag = genderMode === 'male' ? (ui.dubModeMaleShort || 'Erkek') : (genderMode === 'female' ? (ui.dubModeFemaleShort || 'Kadın') : (ui.dubModeAutoShort || 'Oto'));
+                    popAccLocalBadge.textContent = isLiveTransOn
+                        ? 'Beklemede'
+                        : (isAutoVoice ? `Çoklu · ${gTag}` : shownVoiceMeta.name);
+                    popAccLocalBadge.classList.toggle('is-active', !isLiveTransOn);
+                }
+                if (popLocalStandby) popLocalStandby.hidden = !isLiveTransOn;
+                if (popAccLocalCard) {
+                    popAccLocalCard.classList.toggle('open', popDubAccLocalOpen);
+                    popAccLocalCard.classList.toggle('has-active', !isLiveTransOn);
+                }
+                if (popAccLocalBtn) popAccLocalBtn.setAttribute('aria-expanded', String(popDubAccLocalOpen));
+                if (popAccLocalBody) popAccLocalBody.hidden = !popDubAccLocalOpen;
+
+                const popAccGenCard = document.getElementById('popDubAccGenCard');
+                const popAccGenBtn = document.getElementById('popDubAccGenBtn');
+                const popAccGenBody = document.getElementById('popDubAccGenBody');
+                const popAccGenTitle = document.getElementById('popDubAccGenTitle');
+                const popAccGenDesc = document.getElementById('popDubAccGenDesc');
+                const popAccGenBadge = document.getElementById('popDubAccGenBadge');
+                const activePopGenCount = (isHideSubsOn ? 1 : 0) + (isVocalRemovalOn ? 1 : 0);
+                if (popAccGenTitle) popAccGenTitle.textContent = ui.dubAccGenTitle || 'GENEL SEÇENEKLER';
+                if (popAccGenDesc) popAccGenDesc.textContent = ui.dubAccGenDesc || 'Altyazı gizleme ve AI vokal silme';
+                if (popAccGenBadge) {
+                    popAccGenBadge.textContent = isVocalRemovalOn
+                        ? (isHideSubsOn ? 'Vokal + Gizle' : 'AI Vokal')
+                        : (isHideSubsOn ? 'Altyazı Gizli' : 'Standart');
+                    popAccGenBadge.classList.toggle('is-active', activePopGenCount > 0);
+                }
+                if (popAccGenCard) {
+                    popAccGenCard.classList.toggle('open', popDubAccGeneralOpen);
+                    popAccGenCard.classList.toggle('has-active', activePopGenCount > 0);
+                }
+                if (popAccGenBtn) popAccGenBtn.setAttribute('aria-expanded', String(popDubAccGeneralOpen));
+                if (popAccGenBody) popAccGenBody.hidden = !popDubAccGeneralOpen;
+
+                const popSlidersTitle = document.getElementById('popDubSlidersTitle');
+                if (popSlidersTitle) popSlidersTitle.textContent = ui.dubSlidersTitle || 'SES SEVİYELERİ';
+
                 const popModePairs = [
                     [document.getElementById('popDubModeMale'), 'male', ui.dubModeMale || 'Sadece Erkek'],
                     [document.getElementById('popDubModeFemale'), 'female', ui.dubModeFemale || 'Sadece Kadın'],
@@ -820,7 +1067,7 @@
                 ];
                 for (const [mBtn, mKey, mText] of popModePairs) {
                     if (!mBtn) continue;
-                    const mActive = isAutoVoice && genderMode === mKey;
+                    const mActive = (isAutoVoice || isLiveTransOn) && genderMode === mKey;
                     mBtn.textContent = mText;
                     mBtn.classList.toggle('active', mActive);
                     mBtn.setAttribute('aria-pressed', String(mActive));
@@ -1035,6 +1282,7 @@
         document.getElementById('popAiNoCardPill').textContent = ui.aiNoCardTag;
 
         aiGuide.hidden = hasKey;
+        aiDrawer.classList.toggle('ai-drawer--studio', !hasKey);
         document.getElementById('popAiStep1Title').textContent = ui.aiStep1Title;
         document.getElementById('popAiStep1Sub').textContent = ui.aiStep1Sub;
         document.getElementById('popAiStep2Title').textContent = ui.aiStep2Title;
@@ -1046,7 +1294,24 @@
         aiDrawer.hidden = !shouldShowDrawer;
         aiEditBtn.hidden = !hasKey;
         aiEditBtn.title = ui.aiEditKeyTitle;
+        aiEditBtn.setAttribute('aria-label', ui.aiEditKeyTitle);
+        aiEditBtn.setAttribute('aria-expanded', String(shouldShowDrawer));
         aiEditBtn.classList.toggle('open', shouldShowDrawer);
+        const aiEyeBtn = document.getElementById('popAiEyeBtn');
+        const aiBackupEyeBtn = document.getElementById('popAiBackupEyeBtn');
+        const colorCloseBtn = document.getElementById('popColorCloseBtn');
+        if (aiEyeBtn && ui.keyToggleTip) {
+            aiEyeBtn.title = ui.keyToggleTip;
+            aiEyeBtn.setAttribute('aria-label', ui.keyToggleTip);
+        }
+        if (aiBackupEyeBtn && ui.keyToggleTip) {
+            aiBackupEyeBtn.title = ui.keyToggleTip;
+            aiBackupEyeBtn.setAttribute('aria-label', ui.keyToggleTip);
+        }
+        if (colorCloseBtn && ui.langCloseBtn) {
+            colorCloseBtn.title = ui.langCloseBtn;
+            colorCloseBtn.setAttribute('aria-label', ui.langCloseBtn);
+        }
 
         const primaryLabel = document.getElementById('popAiPrimaryLabel');
         primaryLabel.hidden = !hasKey;
@@ -1069,6 +1334,12 @@
 
         // Render backup API summary bar & progressive 1-at-a-time backup slots (ONLY visible once primary key exists)
         const backups = hasKey ? sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey) : [];
+        const activeModel = normalizeGeminiModelId(state.geminiModel);
+        const totalKeys = hasKey ? (1 + backups.length) : 0;
+        const modelSection = document.getElementById('popAiModelSection');
+        if (modelSection) {
+            modelSection.hidden = true;
+        }
         const backupBar = document.getElementById('popAiBackupBar');
         const backupBarCount = document.getElementById('popAiBackupBarCount');
         const backupBarBtn = document.getElementById('popAiBackupBarBtn');
@@ -1175,71 +1446,88 @@
         }
 
         const grid = document.getElementById('langGrid');
-        grid.textContent = '';
-
         const autoMeta = getLanguageMeta('auto');
-        const autoBtn = document.createElement('button');
-        autoBtn.type = 'button';
-        autoBtn.className = `lang-btn lang-auto-btn${isAuto ? ' active' : ''}`;
-        autoBtn.title = `${autoMeta.name} (${autoMeta.englishName})`;
-        autoBtn.dataset.langCode = 'auto';
+        if (grid && grid.dataset.fysInit !== '1') {
+            grid.textContent = '';
+            const autoBtn = document.createElement('button');
+            autoBtn.type = 'button';
+            autoBtn.className = 'lang-btn lang-auto-btn';
+            autoBtn.dataset.langCode = 'auto';
 
-        const autoCodeSpan = document.createElement('span');
-        autoCodeSpan.className = 'lang-code';
-        autoCodeSpan.textContent = autoMeta.short;
+            const autoCodeSpan = document.createElement('span');
+            autoCodeSpan.className = 'lang-code';
+            autoCodeSpan.textContent = autoMeta.short;
 
-        const autoNameSpan = document.createElement('span');
-        autoNameSpan.className = 'lang-label';
-        autoNameSpan.textContent = autoMeta.name;
+            const autoNameSpan = document.createElement('span');
+            autoNameSpan.className = 'lang-label';
+            autoNameSpan.textContent = autoMeta.name;
 
-        autoBtn.appendChild(autoCodeSpan);
-        autoBtn.appendChild(autoNameSpan);
-        autoBtn.addEventListener('click', () => {
-            langDrawerOpen = false;
-            aiDrawerOpen = false;
-            const patch = { targetLang: 'auto', aiTranslateEnabled: false };
-            if (!isAutoLanguageCode(state.targetLang) && state.targetLang) {
-                patch.lastManualLang = state.targetLang;
-            }
-            savePatch(patch);
-        });
-        grid.appendChild(autoBtn);
-
-        for (const lang of POPULAR_LANGUAGES) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = `lang-btn${lang.code === state.targetLang ? ' active' : ''}`;
-            btn.title = `${lang.name} (${lang.englishName})`;
-            btn.dataset.langCode = lang.code;
-
-            const codeSpan = document.createElement('span');
-            codeSpan.className = 'lang-code';
-            codeSpan.textContent = lang.short;
-
-            const nameSpan = document.createElement('span');
-            nameSpan.className = 'lang-label';
-            nameSpan.textContent = lang.name;
-
-            btn.appendChild(codeSpan);
-            btn.appendChild(nameSpan);
-            btn.addEventListener('click', () => {
+            autoBtn.appendChild(autoCodeSpan);
+            autoBtn.appendChild(autoNameSpan);
+            autoBtn.addEventListener('click', () => {
                 langDrawerOpen = false;
-                const patch = { targetLang: lang.code, lastManualLang: lang.code };
-                if (lang.code === state.dualLang) {
-                    const swapCandidate = !isAutoLanguageCode(state.targetLang)
-                        ? state.targetLang
-                        : effectivePrimary;
-                    patch.dualLang = swapCandidate && swapCandidate !== lang.code
-                        ? swapCandidate
-                        : getDefaultSecondaryLang(lang.code);
+                aiDrawerOpen = false;
+                const patch = { targetLang: 'auto', aiTranslateEnabled: false };
+                if (!isAutoLanguageCode(state.targetLang) && state.targetLang) {
+                    patch.lastManualLang = state.targetLang;
                 }
                 savePatch(patch);
             });
-            grid.appendChild(btn);
+            grid.appendChild(autoBtn);
+
+            for (const lang of POPULAR_LANGUAGES) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'lang-btn';
+                btn.title = `${lang.name} (${lang.englishName})`;
+                btn.dataset.langCode = lang.code;
+
+                const codeSpan = document.createElement('span');
+                codeSpan.className = 'lang-code';
+                codeSpan.textContent = lang.short;
+
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'lang-label';
+                nameSpan.textContent = lang.name;
+
+                btn.appendChild(codeSpan);
+                btn.appendChild(nameSpan);
+                btn.addEventListener('click', () => {
+                    langDrawerOpen = false;
+                    const patch = { targetLang: lang.code, lastManualLang: lang.code };
+                    if (lang.code === state.dualLang) {
+                        const swapCandidate = !isAutoLanguageCode(state.targetLang)
+                            ? state.targetLang
+                            : getEffectivePrimaryLang();
+                        patch.dualLang = swapCandidate && swapCandidate !== lang.code
+                            ? swapCandidate
+                            : getDefaultSecondaryLang(lang.code);
+                    }
+                    savePatch(patch);
+                });
+                grid.appendChild(btn);
+            }
+            grid.dataset.fysInit = '1';
+        }
+        if (grid) {
+            const gBtns = grid.children || [];
+            for (let i = 0; i < gBtns.length; i += 1) {
+                const btn = gBtns[i];
+                const code = btn.dataset ? btn.dataset.langCode : '';
+                const isSelected = code === 'auto' ? isAuto : (code === state.targetLang);
+                btn.classList.toggle('active', isSelected);
+                btn.setAttribute('aria-pressed', String(isSelected));
+                if (code === 'auto') {
+                    btn.title = `${autoMeta.name} (${autoMeta.englishName})`;
+                    if (btn.children && btn.children[1]) btn.children[1].textContent = autoMeta.name;
+                }
+            }
         }
 
         for (const btn of document.querySelectorAll('.seg-btn[data-mode]')) {
-            btn.classList.toggle('active', btn.dataset.mode === state.subtitleMode);
+            const isModeOn = btn.dataset.mode === state.subtitleMode;
+            btn.classList.toggle('active', isModeOn);
+            btn.setAttribute('aria-pressed', String(isModeOn));
         }
 
         renderPreview(ui, displayMeta, secMeta);
@@ -1250,13 +1538,22 @@
         const shortcutsHint = document.getElementById('popShortcutsHint');
         const diagBtn = document.getElementById('popDiagCopyBtn');
         const exportLogBtn = document.getElementById('popExportLogBtn');
-        if (shortcutsHint) shortcutsHint.textContent = ui.shortcutsHint || 'Alt+S · Alt+D · Alt+L · Alt+T';
-        if (diagBtn && !diagBtn.dataset.copiedTemp) diagBtn.textContent = ui.diagCopyBtn || 'Copy Diag';
-        if (exportLogBtn) {
-            exportLogBtn.textContent = ui.exportLogBtn || 'Log .txt';
-            exportLogBtn.hidden = !(tabStatus && tabStatus.onWatchPage && tabStatus.hasSubs);
+        if (shortcutsHint) {
+            const scText = ui.shortcutsHint || 'Alt+S · Alt+D · Alt+L · Alt+T';
+            shortcutsHint.textContent = scText;
+            shortcutsHint.title = scText;
         }
-        bottomBar.style.display = 'flex';
+        if (diagBtn) {
+            if (!diagBtn.dataset.copiedTemp) diagBtn.textContent = ui.diagCopyBtn || 'Copy Diagnostics';
+            diagBtn.title = ui.diagCopyTip || ui.diagCopyBtn || 'Copy Diagnostics';
+        }
+        if (exportLogBtn) {
+            const baseLogLbl = ui.exportLogBtn || 'Log .txt';
+            const logCnt = Number(tabStatus && tabStatus.chronoLogCount) || 0;
+            exportLogBtn.textContent = logCnt > 0 ? `${baseLogLbl} (${logCnt})` : baseLogLbl;
+            exportLogBtn.title = ui.exportLogTip || baseLogLbl;
+            exportLogBtn.hidden = !(tabStatus && tabStatus.onWatchPage && (tabStatus.hasSubs || logCnt > 0));
+        }
 
         if (!hasYoutubePermission) {
             statusChip.textContent = ui.readyChip;
@@ -1279,14 +1576,20 @@
         } else {
             statusChip.textContent = ui.readyChip;
             statusChip.classList.remove('loaded');
-            applyBtn.hidden = false;
+            applyBtn.hidden = true;
             applyBtn.disabled = true;
-            applyBtn.textContent = ui.statusOpenYt;
         }
+        const hasVisibleFooter = !applyBtn.hidden || Boolean(exportLogBtn && !exportLogBtn.hidden);
+        bottomBar.style.display = hasVisibleFooter ? 'flex' : 'none';
     }
 
     function fetchGeminiUsage() {
-        compat.runtimeSendMessage({ type: 'GEMINI_GET_USAGE', apiKeys: getOrderedApiKeys() }).then((resp) => {
+        const activeModel = normalizeGeminiModelId(state.geminiModel);
+        compat.runtimeSendMessage({
+            type: 'GEMINI_GET_USAGE',
+            apiKeys: getOrderedApiKeys(),
+            model: activeModel
+        }).then((resp) => {
             if (!resp || !resp.ok) return;
             aiUsage = resp.usage;
             render();
@@ -1711,6 +2014,79 @@
             });
         }
 
+        const popDubLiveTranslateToggle = document.getElementById('popDubLiveTranslateToggle');
+        if (popDubLiveTranslateToggle) {
+            popDubLiveTranslateToggle.addEventListener('click', () => {
+                savePatch({ dubLiveTranslate: !state.dubLiveTranslate, dubLiveTranslateUserSet: true });
+            });
+        }
+
+        const popDubLiveScriptBtns = [
+            ['popDubLiveScriptGuided', 'guided'],
+            ['popDubLiveScriptTextOnly', 'text_only']
+        ];
+        for (const [btnId, sModeVal] of popDubLiveScriptBtns) {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    if (normalizeDubLiveScriptModeVal(state.dubLiveScriptMode) !== sModeVal) {
+                        savePatch({ dubLiveScriptMode: sModeVal, dubLiveModel: 'gemini-4-live' });
+                    }
+                });
+            }
+        }
+        const popDubLiveSpeakerBtns = [
+            ['popDubLiveSpeakerSingle', 'single'],
+            ['popDubLiveSpeakerMulti', 'multi']
+        ];
+        for (const [btnId, countVal] of popDubLiveSpeakerBtns) {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    if (normalizeDubLiveSpeakerCountVal(state.dubLiveSpeakerCount) !== countVal) {
+                        savePatch({ dubLiveSpeakerCount: countVal });
+                    }
+                });
+            }
+        }
+        const popDubLiveVoiceBtns = [
+            ['popDubLiveVoiceAutoStudio', 'auto_studio'],
+            ['popDubLiveVoiceCharon', 'charon'],
+            ['popDubLiveVoiceAoede', 'aoede']
+        ];
+        for (const [btnId, modeVal] of popDubLiveVoiceBtns) {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    if (state.dubLiveVoiceMode !== modeVal) {
+                        savePatch({ dubLiveVoiceMode: modeVal, dubLiveModel: 'gemini-4-live' });
+                    }
+                });
+            }
+        }
+
+        const popDubAccAiBtn = document.getElementById('popDubAccAiBtn');
+        if (popDubAccAiBtn) {
+            popDubAccAiBtn.addEventListener('click', () => {
+                popDubAccAiOpen = !popDubAccAiOpen;
+                render();
+            });
+        }
+        const popDubAccLocalBtn = document.getElementById('popDubAccLocalBtn');
+        if (popDubAccLocalBtn) {
+            popDubAccLocalBtn.addEventListener('click', () => {
+                popDubAccLocalOpen = !popDubAccLocalOpen;
+                render();
+            });
+        }
+        const popDubAccGenBtn = document.getElementById('popDubAccGenBtn');
+        if (popDubAccGenBtn) {
+            popDubAccGenBtn.addEventListener('click', () => {
+                popDubAccGeneralOpen = !popDubAccGeneralOpen;
+                render();
+            });
+        }
+
         const popDubVoicesToggle = document.getElementById('popDubVoicesToggle');
         if (popDubVoicesToggle) {
             popDubVoicesToggle.addEventListener('click', () => {
@@ -1851,46 +2227,66 @@
             });
         }
 
-        document.getElementById('popVoiceDubToggle').addEventListener('click', () => {
-            const nextVal = !state.voiceDubEnabled;
-            savePatch({ voiceDubEnabled: nextVal });
-            if (nextVal) {
-                const ui = getBrowserUiStrings();
-                dubReadyEp = '';
-                dubLiveStatus = ui.voiceDubPreparing;
-                render();
-                const voice = normalizeDubVoiceId(state.dubVoice);
-                compat.runtimeSendMessage({
-                    type: 'DUB_PREPARE',
-                    voice,
-                    warmSpeakers: Boolean(state.dubAutoVoice),
-                    warmGender: Boolean(state.dubAutoVoice && normalizeDubGenderMode(state.dubGenderMode) === 'auto')
-                }).then((res) => {
-                    if (!state.voiceDubEnabled) {
-                        dubReadyEp = '';
-                        dubLiveStatus = '';
+        const popVoiceDubToggleEl = document.getElementById('popVoiceDubToggle');
+        if (popVoiceDubToggleEl) {
+            popVoiceDubToggleEl.addEventListener('click', () => {
+                const curDub = (tabStatus && tabStatus.onWatchPage && typeof tabStatus.voiceDubEnabled === 'boolean')
+                    ? Boolean(tabStatus.voiceDubEnabled)
+                    : Boolean(state.voiceDubEnabled);
+                const nextVal = !curDub;
+                state.voiceDubEnabled = nextVal;
+                if (tabStatus && tabStatus.onWatchPage) tabStatus.voiceDubEnabled = nextVal;
+                // Strictly per-tab toggle: message ONLY the active YouTube tab instead of writing
+                // voiceDubEnabled to chrome.storage.local (which would activate dubbing in every open tab).
+                if (activeTabId) {
+                    compat.tabsSendMessage(activeTabId, { type: 'SET_VOICE_DUB_ENABLED', voiceDubEnabled: nextVal }).catch(() => { });
+                }
+                if (nextVal) {
+                    const ui = getBrowserUiStrings();
+                    if (state.dubLiveTranslate) {
+                        dubReadyEp = 'live';
+                        dubLiveStatus = ui.dubLiveTranslateTitle || 'Gemini 4 Live Çeviri';
                         render();
                         return;
                     }
-                    if (res && res.ok) {
-                        dubReadyEp = res.ep || '';
-                        dubLiveStatus = dubReadyEp ? formatDubReadyLabel(dubReadyEp, state.dubVoice, ui) : ui.voiceDubHint;
-                    } else if (res && (res.message || res.error)) {
-                        dubReadyEp = '';
-                        dubLiveStatus = String(res.message || res.error);
-                    } else {
-                        dubReadyEp = '';
-                        dubLiveStatus = '';
+                    dubReadyEp = '';
+                    dubLiveStatus = ui.voiceDubPreparing;
+                    render();
+                    const voice = normalizeDubVoiceId(state.dubVoice);
+                    compat.runtimeSendMessage({
+                        type: 'DUB_PREPARE',
+                        voice,
+                        warmSpeakers: Boolean(state.dubAutoVoice),
+                        warmGender: Boolean(state.dubAutoVoice && normalizeDubGenderMode(state.dubGenderMode) === 'auto')
+                    }).then((res) => {
+                        if (!state.voiceDubEnabled) {
+                            dubReadyEp = '';
+                            dubLiveStatus = '';
+                            render();
+                            return;
+                        }
+                        if (res && res.ok) {
+                            dubReadyEp = res.ep || '';
+                            dubLiveStatus = dubReadyEp ? formatDubReadyLabel(dubReadyEp, state.dubVoice, ui) : ui.voiceDubHint;
+                        } else if (res && (res.message || res.error)) {
+                            dubReadyEp = '';
+                            dubLiveStatus = String(res.message || res.error);
+                        } else {
+                            dubReadyEp = '';
+                            dubLiveStatus = '';
+                        }
+                        render();
+                    });
+                } else {
+                    dubReadyEp = '';
+                    dubLiveStatus = '';
+                    if (!activeTabId) {
+                        compat.runtimeSendMessage({ type: 'DUB_STOP' });
                     }
                     render();
-                });
-            } else {
-                dubReadyEp = '';
-                dubLiveStatus = '';
-                compat.runtimeSendMessage({ type: 'DUB_STOP' });
-                render();
-            }
-        });
+                }
+            });
+        }
 
         document.getElementById('popAiToggle').addEventListener('click', () => {
             if (isAutoLanguageCode(state.targetLang)) return;
@@ -1941,7 +2337,8 @@
             }
         });
 
-        document.getElementById('popAiBackupBarBtn').addEventListener('click', () => {
+        document.getElementById('popAiBackupBar').addEventListener('click', (e) => {
+            if (e.target.closest('.ai-help-wrap')) return;
             aiDrawerOpen = !aiDrawerOpen;
             if (aiDrawerOpen) {
                 langDrawerOpen = false;
@@ -1966,6 +2363,19 @@
             const inp = document.getElementById('popAiBackupInput');
             inp.type = inp.type === 'password' ? 'text' : 'password';
         });
+
+        function handleSelectAiModel(rawModel) {
+            const nextModel = normalizeGeminiModelId(rawModel);
+            if (normalizeGeminiModelId(state.geminiModel) === nextModel) return;
+            savePatch({ geminiModel: nextModel });
+            fetchGeminiUsage();
+        }
+        const modelBar = document.getElementById('popAiModelBar');
+        if (modelBar) {
+            modelBar.querySelectorAll('.ai-model-btn').forEach((btn) => {
+                btn.addEventListener('click', () => handleSelectAiModel(btn.dataset.aiModel));
+            });
+        }
 
         async function ensureGeminiHostPermission() {
             const already = await compat.permissionsContains(GEMINI_ORIGIN_PERM);
@@ -1996,7 +2406,8 @@
             const resp = await compat.runtimeSendMessage({
                 type: 'GEMINI_TEST_KEY',
                 apiKey: rawKey,
-                model: state.geminiModel || 'gemini-3.5-flash-lite'
+                // Keep key verification on Flash-Lite so checking keys never burns 20 RPD Hydrogen quota
+                model: 'gemini-3.5-flash-lite'
             });
             aiTesting = false;
             if (!resp) {
@@ -2008,7 +2419,15 @@
                 aiFeedback = { text: `✓ ${ui.aiBadgeConnected} (${resp.latencyMs}ms)`, kind: 'ok' };
                 const cleanedBackups = sanitizeBackupKeys(state.geminiBackupKeys, rawKey);
                 aiDrawerOpen = false;
-                savePatch({ geminiApiKey: rawKey, geminiBackupKeys: cleanedBackups, aiTranslateEnabled: true });
+                const keySavePatch = {
+                    geminiApiKey: rawKey,
+                    geminiBackupKeys: cleanedBackups,
+                    aiTranslateEnabled: true
+                };
+                if (!state.dubLiveTranslateUserSet && !state.dubLiveTranslate) {
+                    keySavePatch.dubLiveTranslate = true;
+                }
+                savePatch(keySavePatch);
                 fetchGeminiUsage();
             } else {
                 const errText = resp.code === 'invalid_key'
@@ -2051,7 +2470,8 @@
             const resp = await compat.runtimeSendMessage({
                 type: 'GEMINI_TEST_KEY',
                 apiKey: rawKey,
-                model: state.geminiModel || 'gemini-3.5-flash-lite'
+                // Keep key verification on Flash-Lite so checking keys never burns 20 RPD Hydrogen quota
+                model: 'gemini-3.5-flash-lite'
             });
             aiBackupTesting = false;
             if (!resp) {
@@ -2134,6 +2554,14 @@
             state.dubGenderMode = normalizeDubGenderMode(state.dubGenderMode);
             state.dubHideSubtitles = Boolean(state.dubHideSubtitles);
             state.dubVocalRemoval = Boolean(state.dubVocalRemoval);
+            state.dubLiveTranslate = Boolean(state.dubLiveTranslate);
+            state.dubLiveTranslateUserSet = Boolean(state.dubLiveTranslateUserSet);
+            state.dubLiveVoiceMode = (state.dubLiveVoiceMode === 'charon' || state.dubLiveVoiceMode === 'aoede')
+                ? state.dubLiveVoiceMode
+                : 'auto_studio';
+            state.dubLiveModel = normalizeDubLiveModelVal(state.dubLiveModel);
+            state.dubLiveScriptMode = normalizeDubLiveScriptModeVal(state.dubLiveScriptMode);
+            state.dubLiveSpeakerCount = normalizeDubLiveSpeakerCountVal(state.dubLiveSpeakerCount);
             state.dubMaleOrder = normalizeDubVoiceOrder(state.dubMaleOrder, 'male');
             state.dubFemaleOrder = normalizeDubVoiceOrder(state.dubFemaleOrder, 'female');
             state.dubVolume = Math.min(200, Math.max(50, Math.round(Number(state.dubVolume) || 100)));
@@ -2146,6 +2574,15 @@
             state.aiTranslateEnabled = Boolean(state.aiTranslateEnabled);
             state.geminiApiKey = String(state.geminiApiKey || '');
             state.geminiBackupKeys = sanitizeBackupKeys(state.geminiBackupKeys, state.geminiApiKey);
+            state.geminiModel = normalizeGeminiModelId(state.geminiModel);
+            const hasAnyGeminiKey = Boolean(
+                String(state.geminiApiKey || '').trim()
+                || (Array.isArray(state.geminiBackupKeys) && state.geminiBackupKeys.length > 0)
+            );
+            if (hasAnyGeminiKey && !state.dubLiveTranslateUserSet && !state.dubLiveTranslate) {
+                state.dubLiveTranslate = true;
+                savePatch({ dubLiveTranslate: true });
+            }
             render();
             checkYoutubePermission();
             queryActiveYouTubeTab();
@@ -2168,6 +2605,11 @@
             }
             if (changes.aiTranslateEnabled && changes.aiTranslateEnabled.newValue !== undefined) {
                 state.aiTranslateEnabled = Boolean(changes.aiTranslateEnabled.newValue);
+                shouldRender = true;
+            }
+            if (changes.geminiModel && changes.geminiModel.newValue !== undefined) {
+                state.geminiModel = normalizeGeminiModelId(changes.geminiModel.newValue);
+                fetchGeminiUsage();
                 shouldRender = true;
             }
             if (changes.voiceDubEnabled && changes.voiceDubEnabled.newValue !== undefined) {
@@ -2199,6 +2641,31 @@
             }
             if (changes.dubVocalRemoval && changes.dubVocalRemoval.newValue !== undefined) {
                 state.dubVocalRemoval = Boolean(changes.dubVocalRemoval.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubLiveTranslateUserSet && changes.dubLiveTranslateUserSet.newValue !== undefined) {
+                state.dubLiveTranslateUserSet = Boolean(changes.dubLiveTranslateUserSet.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubLiveTranslate && changes.dubLiveTranslate.newValue !== undefined) {
+                state.dubLiveTranslate = Boolean(changes.dubLiveTranslate.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubLiveVoiceMode && changes.dubLiveVoiceMode.newValue !== undefined) {
+                const nv = changes.dubLiveVoiceMode.newValue;
+                state.dubLiveVoiceMode = (nv === 'charon' || nv === 'aoede') ? nv : 'auto_studio';
+                shouldRender = true;
+            }
+            if (changes.dubLiveModel && changes.dubLiveModel.newValue !== undefined) {
+                state.dubLiveModel = normalizeDubLiveModelVal(changes.dubLiveModel.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubLiveScriptMode && changes.dubLiveScriptMode.newValue !== undefined) {
+                state.dubLiveScriptMode = normalizeDubLiveScriptModeVal(changes.dubLiveScriptMode.newValue);
+                shouldRender = true;
+            }
+            if (changes.dubLiveSpeakerCount && changes.dubLiveSpeakerCount.newValue !== undefined) {
+                state.dubLiveSpeakerCount = normalizeDubLiveSpeakerCountVal(changes.dubLiveSpeakerCount.newValue);
                 shouldRender = true;
             }
             if (changes.dualEnabled && changes.dualEnabled.newValue !== undefined) {

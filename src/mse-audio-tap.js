@@ -15,8 +15,8 @@
     const sbStates = new WeakMap();
 
     function concatU8(a, b) {
-        if (!a || a.length === 0) return b ? new Uint8Array(b) : new Uint8Array(0);
-        if (!b || b.length === 0) return new Uint8Array(a);
+        if (!a || a.length === 0) return b || new Uint8Array(0);
+        if (!b || b.length === 0) return a;
         const out = new Uint8Array(a.length + b.length);
         out.set(a, 0);
         out.set(b, a.length);
@@ -166,11 +166,15 @@
         return scan(0, moofU8.length);
     }
 
-    function enqueueOrEmitCombined(state, bodySlice, startSec) {
+    function enqueueOrEmitCombined(state, bodySlice, startSec, extraBodySlice = null) {
         if (!state.initSegment || !bodySlice || bodySlice.length === 0) return;
-        const combined = new Uint8Array(state.initSegment.length + bodySlice.length);
+        const extraLen = extraBodySlice ? extraBodySlice.length : 0;
+        const combined = new Uint8Array(state.initSegment.length + bodySlice.length + extraLen);
         combined.set(state.initSegment, 0);
         combined.set(bodySlice, state.initSegment.length);
+        if (extraLen > 0) {
+            combined.set(extraBodySlice, state.initSegment.length + bodySlice.length);
+        }
         const buf = combined.buffer;
 
         if (tapEnabled) {
@@ -206,7 +210,9 @@
         while (recentQueue.length > 0) {
             const item = recentQueue.shift();
             recentQueueBytes -= item.bytes.byteLength;
-            const copy = new Uint8Array(item.bytes).buffer;
+            const buf = (item.bytes.byteOffset === 0 && item.bytes.byteLength === item.bytes.buffer.byteLength)
+                ? item.bytes.buffer
+                : new Uint8Array(item.bytes).buffer;
             try {
                 window.postMessage({
                     source: 'fys-mse-tap',
@@ -214,8 +220,8 @@
                     streamId: item.streamId,
                     codecKind: item.codecKind,
                     startSec: item.startSec,
-                    buf: copy
-                }, '*', [copy]);
+                    buf
+                }, '*', [buf]);
             } catch (e) { }
         }
         recentQueueBytes = 0;
@@ -224,8 +230,10 @@
     function feedWebmBytes(state, chunkU8, timestampOffset) {
         let buf = concatU8(state.pending, chunkU8);
 
-        // Detect new EBML header (e.g. YouTube quality switch or seek reloading init segment)
-        const ebmlPos = findMagic(buf, 0, 0x1A, 0x45, 0xDF, 0xA3);
+        // Detect new EBML header (e.g. YouTube quality switch or seek reloading init segment);
+        // when initSegment is already known, EBML headers appear at chunk start so avoid scanning 500KB payloads.
+        const ebmlScanBuf = state.initSegment && buf.length > 64 ? buf.subarray(0, 64) : buf;
+        const ebmlPos = findMagic(ebmlScanBuf, 0, 0x1A, 0x45, 0xDF, 0xA3);
         if (ebmlPos >= 0) {
             const clusterAfter = findMagic(buf, ebmlPos + 8, 0x1F, 0x43, 0xB6, 0x75);
             if (clusterAfter > ebmlPos && looksLikeWebmCluster(buf, clusterAfter)) {
@@ -326,8 +334,7 @@
                     : null;
             } else if (tp === 'mdat') {
                 if (state.initSegment && state.lastMoof && state.lastFragStartSec !== null) {
-                    const frag = concatU8(state.lastMoof, box);
-                    enqueueOrEmitCombined(state, frag, state.lastFragStartSec);
+                    enqueueOrEmitCombined(state, state.lastMoof, state.lastFragStartSec, box);
                 }
                 state.lastMoof = null;
                 state.lastFragStartSec = null;
@@ -404,16 +411,165 @@
     if (typeof window.MediaSource !== 'undefined') installMediaSourceHook(window.MediaSource);
     if (typeof window.ManagedMediaSource !== 'undefined') installMediaSourceHook(window.ManagedMediaSource);
 
+    // Passive read-only /api/timedtext URL tap so isolated content script gets YouTube's
+    // signed PO-token caption URL the exact millisecond base.js opens the XHR/fetch.
+    const MAX_RECENT_TIMEDTEXT = 12;
+    const recentTimedTextUrls = [];
+
+    function recordMainTimedTextUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string' || !rawUrl.includes('/api/timedtext')) return;
+        let absUrl = rawUrl;
+        try {
+            absUrl = new URL(rawUrl, window.location.href).href;
+        } catch (_e) { }
+        const existingIdx = recentTimedTextUrls.indexOf(absUrl);
+        if (existingIdx >= 0) recentTimedTextUrls.splice(existingIdx, 1);
+        recentTimedTextUrls.push(absUrl);
+        while (recentTimedTextUrls.length > MAX_RECENT_TIMEDTEXT) {
+            recentTimedTextUrls.shift();
+        }
+        try {
+            window.postMessage({
+                source: 'fys-mse-tap',
+                type: 'FYS_TIMEDTEXT_URL',
+                url: absUrl
+            }, '*');
+        } catch (_e) { }
+    }
+
+    try {
+        if (typeof window.XMLHttpRequest === 'function' && window.XMLHttpRequest.prototype && typeof window.XMLHttpRequest.prototype.open === 'function') {
+            const origXhrOpen = window.XMLHttpRequest.prototype.open;
+            window.XMLHttpRequest.prototype.open = function (_method, url) {
+                try {
+                    const urlStr = typeof url === 'string'
+                        ? url
+                        : (url && typeof url.href === 'string' ? url.href : '');
+                    if (urlStr && urlStr.includes('/api/timedtext')) {
+                        recordMainTimedTextUrl(urlStr);
+                    }
+                } catch (_e) { }
+                return origXhrOpen.apply(this, arguments);
+            };
+        }
+    } catch (_e) { }
+
+    try {
+        if (typeof window.fetch === 'function') {
+            const origFetch = window.fetch;
+            window.fetch = function (input) {
+                try {
+                    const urlStr = typeof input === 'string'
+                        ? input
+                        : (input && typeof input.url === 'string'
+                            ? input.url
+                            : (input && typeof input.href === 'string' ? input.href : ''));
+                    if (urlStr && urlStr.includes('/api/timedtext')) {
+                        recordMainTimedTextUrl(urlStr);
+                    }
+                } catch (_e) { }
+                return origFetch.apply(this, arguments);
+            };
+        }
+    } catch (_e) { }
+
+    function handleMainCaptionNudge(videoId, action) {
+        try {
+            const player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+            if (!player) return;
+            const isAd = Boolean(
+                player.classList && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))
+            );
+
+            if (action === 'prepare' && typeof player.getPlayerResponse === 'function') {
+                try {
+                    const pr = player.getPlayerResponse();
+                    const prVid = pr && pr.videoDetails && pr.videoDetails.videoId;
+                    const playStatus = pr && pr.playabilityStatus && pr.playabilityStatus.status;
+                    if (prVid && (!videoId || prVid === videoId) && (!playStatus || playStatus === 'OK')) {
+                        const tracks = pr.captions
+                            && pr.captions.playerCaptionsTracklistRenderer
+                            && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+                        window.postMessage({
+                            source: 'fys-mse-tap',
+                            type: 'FYS_PLAYER_CAPTION_STATE',
+                            videoId: prVid,
+                            presence: Array.isArray(tracks) && tracks.length > 0 ? 'present' : 'absent'
+                        }, '*');
+                    }
+                } catch (_e) { }
+            }
+
+            if (isAd) return;
+
+            if (action === 'prepare') {
+                if (typeof player.loadModule === 'function') {
+                    try { player.loadModule('captions'); } catch (_e) { }
+                }
+                return;
+            }
+
+            if (action === 'toggle_on') {
+                if (typeof player.loadModule === 'function') {
+                    try { player.loadModule('captions'); } catch (_e) { }
+                }
+                const ccBtn = player.querySelector('.ytp-subtitles-button');
+                if (!ccBtn || ccBtn.getAttribute('aria-pressed') !== 'true') {
+                    if (typeof player.toggleSubtitles === 'function') {
+                        try { player.toggleSubtitles(); } catch (_e) { }
+                    } else if (typeof player.getOption === 'function' && typeof player.setOption === 'function') {
+                        try {
+                            const tracks = player.getOption('captions', 'tracklist');
+                            if (Array.isArray(tracks) && tracks.length > 0) {
+                                player.setOption('captions', 'track', tracks[0]);
+                            }
+                        } catch (_e) { }
+                    }
+                }
+                return;
+            }
+
+            if (action === 'turn_off') {
+                const ccBtn = player.querySelector('.ytp-subtitles-button');
+                if (ccBtn && ccBtn.getAttribute('aria-pressed') === 'true') {
+                    if (typeof player.toggleSubtitles === 'function') {
+                        try { player.toggleSubtitles(); } catch (_e) { }
+                    } else {
+                        try { ccBtn.click(); } catch (_e) { }
+                    }
+                }
+            }
+        } catch (_e) { }
+    }
+
     window.addEventListener('message', (ev) => {
         const d = ev && ev.data;
-        if (!d || d.source !== 'fys-ext' || d.type !== 'FYS_MSE_TAP_CONTROL') return;
-        if (d.reset) {
-            recentQueue.length = 0;
-            recentQueueBytes = 0;
+        if (!d || d.source !== 'fys-ext') return;
+        if (d.type === 'FYS_MSE_TAP_CONTROL') {
+            if (d.reset) {
+                recentQueue.length = 0;
+                recentQueueBytes = 0;
+            }
+            tapEnabled = Boolean(d.enabled);
+            if (tapEnabled) {
+                flushRecentQueue();
+            }
+            return;
         }
-        tapEnabled = Boolean(d.enabled);
-        if (tapEnabled) {
-            flushRecentQueue();
+        if (d.type === 'FYS_TIMEDTEXT_SYNC') {
+            for (let i = 0; i < recentTimedTextUrls.length; i++) {
+                try {
+                    window.postMessage({
+                        source: 'fys-mse-tap',
+                        type: 'FYS_TIMEDTEXT_URL',
+                        url: recentTimedTextUrls[i]
+                    }, '*');
+                } catch (_e) { }
+            }
+            return;
+        }
+        if (d.type === 'FYS_CAPTION_NUDGE') {
+            handleMainCaptionNudge(String(d.videoId || ''), String(d.action || ''));
         }
     });
 })();

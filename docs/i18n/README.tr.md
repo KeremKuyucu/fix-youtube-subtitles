@@ -1,26 +1,19 @@
 [🇬🇧 English](../../README.md) · **🇹🇷 Türkçe** · [🇪🇸 Español](README.es.md) · [🇩🇪 Deutsch](README.de.md) · [🇫🇷 Français](README.fr.md) · [🇧🇷 Português](README.pt.md) · [🇮🇹 Italiano](README.it.md) · [🇳🇱 Nederlands](README.nl.md) · [🇷🇺 Русский](README.ru.md) · [🇸🇦 العربية](README.ar.md) · [🇯🇵 日本語](README.ja.md) · [🇰🇷 한국어](README.ko.md) · [🇨🇳 简体中文](README.zh.md) · [🇮🇳 हिन्दी](README.hi.md) · [🇵🇱 Polski](README.pl.md) · [🇺🇦 Українська](README.uk.md) · [🇸🇪 Svenska](README.sv.md) · [🇮🇩 Indonesia](README.id.md)
 
-# Fix YouTube Subtitles
+# Fix YouTube Subtitles (Altyazı Düzeltme + AI Dublaj)
 
-YouTube'un parçalanmış otomatik çeviri altyazılarını doğrudan tarayıcı içinde akıcı ve okunaklı cümlelere dönüştürür.
+YouTube'un bozuk otomatik altyazılarını düzeltir ve 18 dilde **ücretsiz çoklu konuşmacı Yapay Zeka Dublaj** ekler — **Chrome, Edge, Brave ve Firefox** desteklidir.
 
 <p align="left">
-  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
-    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
-    <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=%C4%B0ndirme&color=7c3aed" alt="İndirme" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest">
-    <img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=S%C3%BCr%C3%BCm&color=10b981" alt="Sürüm" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers">
-    <img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Y%C4%B1ld%C4%B1z&color=f59e0b" alt="Yıldız" />
-  </a>
-  <a href="../../LICENSE">
-    <img src="https://img.shields.io/github/license/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Lisans&color=3b82f6" alt="Lisans" />
-  </a>
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich"><img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome&color=0ea5e9" alt="Chrome Web Store" /></a>
+  <a href="https://addons.mozilla.org/tr/firefox/addon/fix-youtube-subtitles/"><img src="https://img.shields.io/amo/v/fix-youtube-subtitles?style=for-the-badge&logo=firefoxbrowser&logoColor=white&label=Firefox&color=ff7139" alt="Firefox Add-ons" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest"><img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=S%C3%BCr%C3%BCm&color=10b981" alt="Sürüm" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases"><img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&logo=github&logoColor=white&label=%C4%B0ndirme&color=7c3aed" alt="İndirme" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers"><img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=Y%C4%B1ld%C4%B1z&color=f59e0b" alt="Yıldız" /></a>
 </p>
+
+- **Ücretsiz AI Dublaj:** Kendi ücretsiz Gemini API anahtarınızla her konuşmacıya ayrı doğal ses, videoyla senkron (~20–30 sn'de başlar).
+- **Temiz Altyazı:** Dağınık YouTube altyazılarını tam cümleye çevirir; çift dil, tıkla-çevir, transkript ve `.srt` indirme destekler.
 
 <table>
   <tr>
@@ -33,14 +26,30 @@ YouTube'un parçalanmış otomatik çeviri altyazılarını doğrudan tarayıcı
   </tr>
 </table>
 
+<p align="center">
+  <img src="../screenshots/tr/03-ai-dubbing.png" alt="Karaoke Altyazılı AI Dublaj ve Stüdyo Ses Seçimi" />
+</p>
+
 ## Türkçe Dublaj Demo
 
 https://github.com/user-attachments/assets/646641cc-7738-4e52-9beb-c48b45180acc
 
-## Kurulum (Chrome / Edge / Brave)
+## Kurulum
 
-**Önerilen:** Doğrudan **[Chrome Web Mağazası](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** üzerinden tek tıkla kurun.
+| Tarayıcı | Resmî Mağaza |
+| :--- | :--- |
+| **Chrome / Edge / Brave** | **[Chrome Web Mağazası'ndan Kur →](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** |
+| **Firefox** | **[Firefox Add-ons'tan Kur →](https://addons.mozilla.org/tr/firefox/addon/fix-youtube-subtitles/)** |
 
-1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından istediğiniz paketi indirin: sade sürüm için `Fix-YouTube-Subtitles-v1.0.9-chrome.zip`, Türkçe dublajlı sürüm için `Fix-YouTube-Subtitles-v1.0.9-Turkce-Dublaj-version.zip` dosyasını klasöre çıkartın.
-2. `chrome://extensions` adresini açın ve **Geliştirici modu**nu etkinleştirin.
-3. **Paketlenmemiş öğe yükle**ye tıklayıp çıkarttığınız klasörü seçin.
+<details>
+<summary><strong>Manuel Kurulum (ZIP)</strong></summary>
+
+- **Chrome (Subtitle Fix / AI Dubbing):** `Fix-YouTube-Subtitles-v1.1.0-Chrome (Subtitle Fix - AI Dubbing).zip`
+- **Chrome (Subtitle Fix + TTS Dubbing):** `Fix-YouTube-Subtitles-v1.1.0-Chrome (Subtitle Fix + TTS Dubbing).zip` *(API'siz yerel Türkçe TTS içerir)*
+- **Mozilla (Subtitle Fix / AI Dubbing):** `Fix-YouTube-Subtitles-v1.1.0-Mozilla (Subtitle Fix - AI Dubbing).zip`
+
+1. **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** sayfasından indirip klasöre çıkartın.
+2. **Chrome / Edge / Brave:** `chrome://extensions` → **Geliştirici modu** → **Paketlenmemiş öğe yükle**.
+3. **Firefox:** `about:debugging#/runtime/this-firefox` → **Geçici Eklenti Yükle...** → `manifest.json` dosyasını seçin.
+
+</details>

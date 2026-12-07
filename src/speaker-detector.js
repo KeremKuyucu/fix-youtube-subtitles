@@ -702,21 +702,32 @@
         if (sr === 48000) {
             const outLen = Math.floor(len / 3);
             const out = new Float32Array(outLen);
+            // 5-tap symmetric low-pass anti-aliasing decimation (48kHz -> 16kHz)
             for (let i = 0; i < outLen; i++) {
-                const j = i * 3;
-                out[i] = (mono[j] + mono[j + 1] + mono[j + 2]) * (1 / 3);
+                const c = i * 3 + 1;
+                const s0 = mono[Math.max(0, c - 2)];
+                const s1 = mono[Math.max(0, c - 1)];
+                const s2 = mono[Math.min(len - 1, c)];
+                const s3 = mono[Math.min(len - 1, c + 1)];
+                const s4 = mono[Math.min(len - 1, c + 2)];
+                out[i] = 0.1 * s0 + 0.2 * s1 + 0.4 * s2 + 0.2 * s3 + 0.1 * s4;
             }
             return out;
         }
         const outLen = Math.max(1, Math.floor((len * FBANK_SR) / sr));
         const out = new Float32Array(outLen);
         const step = sr / FBANK_SR;
+        const maxIdx = len - 1;
+        // 5-tap anti-aliased weighted decimation filter for 44.1 kHz / 32 kHz / arbitrary rates
         for (let i = 0; i < outLen; i++) {
-            const srcPos = i * step;
-            const i0 = Math.min(len - 1, Math.floor(srcPos));
-            const i1 = Math.min(len - 1, i0 + 1);
-            const frac = srcPos - i0;
-            out[i] = mono[i0] * (1 - frac) + mono[i1] * frac;
+            const c = i * step;
+            const ci = Math.round(c);
+            const s0 = mono[Math.max(0, Math.min(maxIdx, ci - 2))];
+            const s1 = mono[Math.max(0, Math.min(maxIdx, ci - 1))];
+            const s2 = mono[Math.max(0, Math.min(maxIdx, ci))];
+            const s3 = mono[Math.max(0, Math.min(maxIdx, ci + 1))];
+            const s4 = mono[Math.max(0, Math.min(maxIdx, ci + 2))];
+            out[i] = 0.1 * s0 + 0.2 * s1 + 0.4 * s2 + 0.2 * s3 + 0.1 * s4;
         }
         return out;
     }
@@ -1192,10 +1203,10 @@
             for (let i = 0; i < this.segments.length; i++) {
                 const seg = this.segments[i];
                 if (seg.endSec <= startSec + 0.04) continue;
-                if (seg.startSec > startSec + 0.14 && coveredUntil === null) return false;
-                if (coveredUntil !== null && seg.startSec > coveredUntil + 0.14) return false;
+                if (seg.startSec > startSec + 0.22 && coveredUntil === null) return false;
+                if (coveredUntil !== null && seg.startSec > coveredUntil + 0.28) return false;
                 coveredUntil = coveredUntil === null ? seg.endSec : Math.max(coveredUntil, seg.endSec);
-                if (coveredUntil >= endSec - 0.08) return true;
+                if (coveredUntil >= endSec - 0.14) return true;
             }
             return false;
         }
@@ -1204,6 +1215,8 @@
             if (!this.hasCoverage(startSec, endSec)) return null;
             const totalLen = Math.max(1, Math.round((endSec - startSec) * FBANK_SR));
             const out = new Float32Array(totalLen);
+            const written = new Uint8Array(totalLen);
+            const xfadeN = Math.round(FBANK_SR * 0.005); // 5ms seam blend prevents MSE fragment splice clicks
             for (let i = 0; i < this.segments.length; i++) {
                 const seg = this.segments[i];
                 if (seg.endSec <= startSec || seg.startSec >= endSec) continue;
@@ -1213,7 +1226,20 @@
                 const dstStart = Math.max(0, Math.round((ovStart - startSec) * FBANK_SR));
                 const copyN = Math.min(seg.pcm16.length - srcStart, totalLen - dstStart, Math.round((ovEnd - ovStart) * FBANK_SR));
                 if (copyN > 0) {
-                    out.set(seg.pcm16.subarray(srcStart, srcStart + copyN), dstStart);
+                    let blendStart = 0;
+                    if (written[dstStart] && copyN > xfadeN) {
+                        for (let k = 0; k < xfadeN; k++) {
+                            const di = dstStart + k;
+                            if (!written[di]) break;
+                            const w = 0.5 * (1 - Math.cos((Math.PI * k) / Math.max(1, xfadeN - 1)));
+                            out[di] = out[di] * (1 - w) + seg.pcm16[srcStart + k] * w;
+                            blendStart = k + 1;
+                        }
+                    }
+                    if (blendStart < copyN) {
+                        out.set(seg.pcm16.subarray(srcStart + blendStart, srcStart + copyN), dstStart + blendStart);
+                        written.fill(1, dstStart + blendStart, dstStart + copyN);
+                    }
                 }
             }
             return out;
@@ -1223,8 +1249,10 @@
     /**
      * Trims leading/trailing/internal pauses via 20 ms RMS gating (with 1-frame overhang)
      * so neural ECAPA-TDNN gender inference runs on compact voiced speech rather than silence.
+     * When voiced duration exceeds maxSamples (4.0s default), skips leading/trailing transition
+     * margins and samples balanced early/mid/late slices so boundary bleed cannot bias logits.
      */
-    function compactSpeechForGender(pcm) {
+    function compactSpeechForGender(pcm, maxSamples = 64000, trimEdgeSec = 0.22) {
         if (!pcm || pcm.length < 6400) return pcm;
         const HOP = 320;
         const nFrames = Math.floor(pcm.length / HOP);
@@ -1257,12 +1285,43 @@
                 }
             }
         }
-        const outSamples = keptCount * HOP;
-        if (outSamples < 6400 || outSamples >= pcm.length * 0.94) return pcm;
-        const out = new Float32Array(outSamples);
-        let dst = 0;
+        const voicedIndices = [];
         for (let f = 0; f < nFrames; f++) {
-            if (!keep[f]) continue;
+            if (keep[f]) voicedIndices.push(f);
+        }
+        const outSamples = voicedIndices.length * HOP;
+        if (outSamples < 6400) return pcm;
+        const capSamples = Math.max(6400, Number(maxSamples) || 64000);
+        if (outSamples <= capSamples && outSamples >= pcm.length * 0.94) return pcm;
+
+        if (outSamples <= capSamples) {
+            const out = new Float32Array(outSamples);
+            let dst = 0;
+            for (let idx = 0; idx < voicedIndices.length; idx++) {
+                const f = voicedIndices[idx];
+                out.set(pcm.subarray(f * HOP, f * HOP + HOP), dst);
+                dst += HOP;
+            }
+            return out;
+        }
+
+        // Long speech (> capSamples): trim noisy transition rims and sample 3 balanced core regions
+        const edgeFrames = Math.min(Math.floor(voicedIndices.length * 0.16), Math.max(0, Math.round((Number(trimEdgeSec) || 0) * 50)));
+        const core = voicedIndices.slice(edgeFrames, voicedIndices.length - edgeFrames);
+        const pool = core.length * HOP >= capSamples ? core : voicedIndices;
+        const maxFrames = Math.max(20, Math.floor(capSamples / HOP));
+        const third = Math.floor(maxFrames / 3);
+        const midStart = Math.max(0, Math.floor((pool.length - third) * 0.5));
+        const lateStart = Math.max(midStart + third, pool.length - (maxFrames - 2 * third));
+        const picked = [
+            ...pool.slice(0, third),
+            ...pool.slice(midStart, midStart + third),
+            ...pool.slice(lateStart, lateStart + (maxFrames - 2 * third))
+        ];
+        const out = new Float32Array(picked.length * HOP);
+        let dst = 0;
+        for (let idx = 0; idx < picked.length; idx++) {
+            const f = picked[idx];
             out.set(pcm.subarray(f * HOP, f * HOP + HOP), dst);
             dst += HOP;
         }
@@ -1371,10 +1430,10 @@
      */
     class LookaheadSpeakerClusterer {
         constructor(initialVoiceId = 'm1', voiceOrders = null, genderMode = 'auto') {
-            this.sameThresh = 0.35;
-            this.centroidUpdateThresh = 0.42;
-            this.spawnThresh = 0.30;
-            this.ahcMergeThresh = 0.35;
+            this.sameThresh = 0.46;
+            this.centroidUpdateThresh = 0.54;
+            this.spawnThresh = 0.41;
+            this.ahcMergeThresh = 0.39;
             this.maxExemplars = 8;
             this.maleOrder = null;
             this.femaleOrder = null;
@@ -2227,10 +2286,12 @@
                     spk.gender = this.genderMode;
                     spk.genderLocked = true;
                 } else {
-                    // Before neural ECAPA-TDNN arrives, require stronger acoustic female score (>=0.28)
-                    // so thin-voiced men never flash female before neural confirms them.
-                    const initThresh = ev.hasNeural ? 0.04 : 0.28;
-                    spk.gender = ev.hasEvidence ? (ev.score >= initThresh ? 'female' : 'male') : this.curGender;
+                    // Before neural ECAPA-TDNN arrives or on borderline logits near +1.15, require stronger
+                    // female evidence so thin-voiced men or intro music never spawn female Aoede.
+                    const strongNeuralFemale = ev.hasNeural && ev.meanLogit >= 2.25 && ev.score >= 0.30;
+                    spk.gender = ev.hasEvidence
+                        ? ((strongNeuralFemale || (!ev.hasNeural && ev.score >= 0.34)) ? 'female' : 'male')
+                        : this.curGender;
                 }
                 const slot = this.allocateFreeSlot(spk.gender);
                 if (!slot) continue;
@@ -2411,9 +2472,1047 @@
         }
     }
 
+    // Official Google Gemini Live API HD prebuiltVoiceConfig library (~28 clearly gendered studio voices).
+    // Note: Keep the classic core 4 voices first in each array for deterministic fallback ordering.
+    const LIVE_MALE_STUDIO_VOICES = [
+        'Charon', 'Fenrir', 'Puck', 'Orus',
+        'Algenib', 'Alnilam', 'Enceladus', 'Iapetus', 'Algieba', 'Umbriel', 'Schedar', 'Achird', 'Rasalgethi', 'Zubenelgenubi', 'Pulcherrima'
+    ];
+    const LIVE_FEMALE_STUDIO_VOICES = [
+        'Aoede', 'Kore', 'Leda', 'Zephyr',
+        'Achernar', 'Despina', 'Laomedeia', 'Autonoe', 'Callirrhoe', 'Erinome', 'Gacrux', 'Sulafat', 'Vindemiatrix'
+    ];
+
+    const STUDIO_VOICE_TRAIT_POOLS = {
+        male: {
+            deep_gravel: ['Algenib', 'Alnilam', 'Enceladus', 'Charon', 'Orus', 'Rasalgethi'],
+            elderly_wise: ['Algenib', 'Enceladus', 'Rasalgethi', 'Charon', 'Iapetus', 'Orus'],
+            mature_baritone: ['Charon', 'Orus', 'Alnilam', 'Iapetus', 'Rasalgethi', 'Algieba'],
+            warm_mid: ['Iapetus', 'Algieba', 'Umbriel', 'Schedar', 'Pulcherrima', 'Charon', 'Fenrir'],
+            youthful_tenor: ['Puck', 'Fenrir', 'Achird', 'Zubenelgenubi', 'Umbriel', 'Iapetus']
+        },
+        female: {
+            youthful_sweet: ['Leda', 'Zephyr', 'Laomedeia', 'Autonoe', 'Aoede', 'Callirrhoe'],
+            soft_warm: ['Achernar', 'Despina', 'Sulafat', 'Vindemiatrix', 'Aoede', 'Callirrhoe'],
+            mature_firm: ['Kore', 'Gacrux', 'Erinome', 'Callirrhoe', 'Despina']
+        }
+    };
+
+    function isFemaleStudioVoice(voiceName) {
+        return LIVE_FEMALE_STUDIO_VOICES.includes(String(voiceName || '').trim());
+    }
+
+    function computeAcousticsMeans(acoustics) {
+        if (!acoustics || typeof acoustics !== 'object') return { f0: NaN, sub165: NaN, f4: NaN, vtl: NaN };
+        const readWeightedMean = (samples, sumVal, weightVal) => {
+            if (Array.isArray(samples) && samples.length > 0) {
+                let s = 0;
+                let w = 0;
+                for (let i = 0; i < samples.length; i += 1) {
+                    const it = samples[i];
+                    if (!it || !Number.isFinite(it.v)) continue;
+                    const wt = Math.max(0.05, Number(it.w) || 1);
+                    s += it.v * wt;
+                    w += wt;
+                }
+                if (w > 0) return s / w;
+            }
+            if (Number.isFinite(sumVal) && Number.isFinite(weightVal) && weightVal > 0) {
+                return sumVal / weightVal;
+            }
+            return NaN;
+        };
+        const f0 = Number.isFinite(acoustics.f0Hz) ? acoustics.f0Hz : readWeightedMean(acoustics.f0Samples, acoustics.f0Sum, acoustics.f0Weight);
+        const sub165 = Number.isFinite(acoustics.sub165) ? acoustics.sub165 : readWeightedMean(acoustics.sub165Samples, acoustics.sub165Sum, acoustics.sub165Weight);
+        const f4 = Number.isFinite(acoustics.f4Hz) ? acoustics.f4Hz : readWeightedMean(acoustics.f4Samples, acoustics.f4Sum, acoustics.f4Weight);
+        const vtl = Number.isFinite(acoustics.vtlHz) ? acoustics.vtlHz : readWeightedMean(acoustics.vtlSamples, acoustics.vtlSum, acoustics.vtlWeight);
+        return { f0, sub165, f4, vtl };
+    }
+
+    /**
+     * Infers a persona/timbre bucket from AI roster hints (e.g. Darth Vader, Palpatine, 20s sweet girl)
+     * paired with local acoustic measurements (YIN F0, sub-165Hz chest resonance, F4 formant).
+     */
+    function inferVoiceTraitProfile(opts = {}) {
+        const gender = opts.gender === 'female' ? 'female' : 'male';
+        const txt = String(opts.textHint || '').toLowerCase();
+        if (txt) {
+            if (gender === 'male') {
+                if (/\b(?:vader|darth|kratos|morgan\s*freeman|james\s*earl|thanos|batman)\b|kal[ıi]n|kalin|ağır\s*bas|agir\s*bas|\b(?:very\s*deep|heavy\s*bass|booming|gravell?y|raspy\s*bass|deep\s*baritone|robot|metallic)\b/.test(txt)) {
+                    return 'deep_gravel';
+                }
+                if (/\b(?:palpatine|emperor|sidious|gandalf|dumbledore|wizard|elderly|aging|raspy|croaky)\b|yaşlı|yasli|\b(?:ihtiyar|dede|büyücü|imparator)\b/.test(txt)) {
+                    return 'elderly_wise';
+                }
+                if (/\b(?:young|teen|kid|boy|youth|energetic|upbeat|lively|20s)\b|gen[çc]|\b(?:delikanl[ıi]|çocuk|cocuk|dinamik)\b/.test(txt)) {
+                    return 'youthful_tenor';
+                }
+                if (/\b(?:host|narrator|anchor|serious|authoritative|baritone|mature|deep)\b|olgun|ciddi|sunucu|anlat[ıi]c[ıi]/.test(txt)) {
+                    return 'mature_baritone';
+                }
+            } else {
+                if (/\b(?:young|youthful|girl|sweet|bright|cheerful|20s|teen|princess|leia|cute)\b|gen[çc]|tatl[ıi]|k[ıi]z|neşeli|20\s*yaş/.test(txt)) {
+                    return 'youthful_sweet';
+                }
+                if (/\b(?:elderly|old|mature|firm|strict|queen|mother|authoritative|deep|commanding)\b|olgun|yaşl[ıi]|yasli|sert|krali[çc]e|anne|otoriter/.test(txt)) {
+                    return 'mature_firm';
+                }
+                if (/\b(?:soft|warm|gentle|calm)\b|yumuşak|s[ıi]cak|nazik/.test(txt)) {
+                    return 'soft_warm';
+                }
+            }
+        }
+        const m = computeAcousticsMeans(opts.acoustics);
+        if (Number.isFinite(m.f0) && m.f0 > 50) {
+            if (gender === 'male') {
+                if (m.f0 <= 106 || (m.f0 <= 114 && Number.isFinite(m.sub165) && m.sub165 >= 0.42)) return 'deep_gravel';
+                if (m.f0 <= 122) return 'mature_baritone';
+                if (m.f0 < 138) return 'warm_mid';
+                return 'youthful_tenor';
+            }
+            if (m.f0 >= 216 || (m.f0 >= 204 && Number.isFinite(m.f4) && m.f4 >= 3850)) return 'youthful_sweet';
+            if (m.f0 <= 185) return 'mature_firm';
+            return 'soft_warm';
+        }
+        return '';
+    }
+
+    function pickBestStudioVoiceForProfile(gender, traitProfile, usedSet) {
+        const gKey = gender === 'female' ? 'female' : 'male';
+        const basePool = gKey === 'female' ? LIVE_FEMALE_STUDIO_VOICES : LIVE_MALE_STUDIO_VOICES;
+        const traitPools = STUDIO_VOICE_TRAIT_POOLS[gKey] || {};
+        const preferred = (traitProfile && Array.isArray(traitPools[traitProfile])) ? traitPools[traitProfile] : null;
+        const scanPool = preferred ? preferred.concat(basePool) : basePool;
+        const seen = new Set();
+        for (let i = 0; i < scanPool.length; i += 1) {
+            const name = scanPool[i];
+            if (seen.has(name)) continue;
+            seen.add(name);
+            if (!usedSet || !usedSet.has(name)) return name;
+        }
+        return basePool[(usedSet ? usedSet.size : 0) % basePool.length];
+    }
+
+    function describeVoiceStyleFromAcoustics(acoustics, gender) {
+        const g = gender === 'female' ? 'female' : 'male';
+        const trait = inferVoiceTraitProfile({ gender: g, acoustics });
+        if (!trait) return '';
+        const map = {
+            deep_gravel: 'very deep resonant bass male voice',
+            elderly_wise: 'elderly textured gravelly male voice',
+            mature_baritone: 'mature steady baritone male voice',
+            warm_mid: 'warm natural mid-range male voice',
+            youthful_tenor: 'youthful energetic bright male voice',
+            youthful_sweet: 'youthful sweet bright female voice',
+            soft_warm: 'soft warm gentle female voice',
+            mature_firm: 'mature poised authoritative female voice'
+        };
+        return map[trait] || '';
+    }
+
+    /**
+     * Converts PyAnnote Segmentation 3.0 per-frame powerset class IDs (0=silence, 1..3=single speaker,
+     * 4..6=overlap) into smoothed pure single-speaker turns and millisecond speaker-change boundaries.
+     */
+    function detectPyannoteSpeakerTurns(frameClasses, windowDurSec, opts = {}) {
+        if (!frameClasses || frameClasses.length === 0 || !Number.isFinite(windowDurSec) || windowDurSec <= 0.2) {
+            return { turns: [], changePoints: [] };
+        }
+        const nF = frameClasses.length;
+        const secPerFrame = windowDurSec / nF;
+        const minTurnSec = Math.max(0.30, Number(opts.minTurnSec) || 0.48);
+        const sameMergeGapSec = Math.max(0.20, Number(opts.sameMergeGapSec) || 0.90);
+
+        // 5-frame majority smoothing over single-speaker classes (1..3) to ignore brief glottal flickers
+        const smoothed = new Uint8Array(nF);
+        for (let f = 0; f < nF; f += 1) {
+            const c = frameClasses[f];
+            if (c >= 1 && c <= 3) {
+                const votes = [0, 0, 0, 0];
+                const lo = Math.max(0, f - 2);
+                const hi = Math.min(nF - 1, f + 2);
+                for (let k = lo; k <= hi; k += 1) {
+                    const ck = frameClasses[k];
+                    if (ck >= 1 && ck <= 3) votes[ck] += 1;
+                }
+                let bestC = c;
+                let bestV = votes[c];
+                for (let cls = 1; cls <= 3; cls += 1) {
+                    if (votes[cls] > bestV) {
+                        bestV = votes[cls];
+                        bestC = cls;
+                    }
+                }
+                smoothed[f] = bestC;
+            } else {
+                smoothed[f] = c;
+            }
+        }
+
+        // Gather raw single-speaker runs
+        const rawRuns = [];
+        let runCls = 0;
+        let runStart = -1;
+        for (let f = 0; f < nF; f += 1) {
+            const c = smoothed[f];
+            if (c >= 1 && c <= 3) {
+                if (runCls === c) continue;
+                if (runCls >= 1 && runStart >= 0) {
+                    rawRuns.push({
+                        cls: runCls,
+                        startSec: runStart * secPerFrame,
+                        endSec: f * secPerFrame
+                    });
+                }
+                runCls = c;
+                runStart = f;
+            } else if (runCls >= 1 && runStart >= 0) {
+                rawRuns.push({
+                    cls: runCls,
+                    startSec: runStart * secPerFrame,
+                    endSec: f * secPerFrame
+                });
+                runCls = 0;
+                runStart = -1;
+            }
+        }
+        if (runCls >= 1 && runStart >= 0) {
+            rawRuns.push({
+                cls: runCls,
+                startSec: runStart * secPerFrame,
+                endSec: nF * secPerFrame
+            });
+        }
+
+        // Drop tiny <0.22s single-speaker noise blips that sit between adjacent runs of another speaker
+        const filteredRuns = rawRuns.filter((r) => (r.endSec - r.startSec) >= 0.22);
+
+        // Merge consecutive runs of the same local speaker class across short silence/overlap gaps
+        const merged = [];
+        for (let i = 0; i < filteredRuns.length; i += 1) {
+            const r = filteredRuns[i];
+            if (merged.length > 0) {
+                const prev = merged[merged.length - 1];
+                if (prev.cls === r.cls && (r.startSec - prev.endSec) <= sameMergeGapSec) {
+                    prev.endSec = Math.max(prev.endSec, r.endSec);
+                    continue;
+                }
+            }
+            merged.push({ cls: r.cls, startSec: r.startSec, endSec: r.endSec });
+        }
+
+        // Keep turns with real vocal body (>= minTurnSec)
+        const turns = [];
+        for (let i = 0; i < merged.length; i += 1) {
+            const t = merged[i];
+            const durSec = t.endSec - t.startSec;
+            if (durSec < minTurnSec) continue;
+            if (turns.length > 0 && turns[turns.length - 1].cls === t.cls && (t.startSec - turns[turns.length - 1].endSec) <= sameMergeGapSec) {
+                turns[turns.length - 1].endSec = Math.max(turns[turns.length - 1].endSec, t.endSec);
+                turns[turns.length - 1].durSec = Number((turns[turns.length - 1].endSec - turns[turns.length - 1].startSec).toFixed(3));
+            } else {
+                turns.push({
+                    cls: t.cls,
+                    startSec: Number(t.startSec.toFixed(3)),
+                    endSec: Number(t.endSec.toFixed(3)),
+                    durSec: Number(durSec.toFixed(3))
+                });
+            }
+        }
+
+        const changePoints = [];
+        const changeSpans = [];
+        for (let i = 0; i < turns.length; i += 1) {
+            turns[i].cleanStartSec = turns[i].startSec;
+            turns[i].cleanEndSec = turns[i].endSec;
+        }
+        for (let i = 1; i < turns.length; i += 1) {
+            const prev = turns[i - 1];
+            const cur = turns[i];
+            if (prev.cls !== cur.cls) {
+                const gap = cur.startSec - prev.endSec;
+                const hasOverlap = gap >= 0.04;
+                // Keep visual subtitle split centered while pulling audio clean bounds out of overlap/receptive-field bleed
+                const mid = (prev.endSec + cur.startSec) * 0.5;
+                const abutPad = gap < 0.14 ? 0.11 : 0.03;
+                const candLeftEnd = Number(Math.max(prev.startSec, prev.endSec - abutPad).toFixed(3));
+                const candRightStart = Number(Math.min(cur.endSec, cur.startSec + (hasOverlap ? 0.04 : abutPad)).toFixed(3));
+                if (candLeftEnd - prev.cleanStartSec >= 0.72) {
+                    prev.cleanEndSec = Math.min(prev.cleanEndSec, candLeftEnd);
+                }
+                if (cur.cleanEndSec - candRightStart >= 0.72) {
+                    cur.cleanStartSec = Math.max(cur.cleanStartSec, candRightStart);
+                }
+                changePoints.push(Number(mid.toFixed(3)));
+                changeSpans.push({
+                    tSec: Number(mid.toFixed(3)),
+                    leftEndSec: prev.cleanEndSec,
+                    rightStartSec: cur.cleanStartSec,
+                    hasOverlap
+                });
+            }
+        }
+        return { turns, changePoints, changeSpans };
+    }
+
+    /**
+     * Video-wide speaker identity & gender director for Gemini Live Translate.
+     * Clusters pure-speaker turns via WeSpeaker ResNet34-LM embeddings and fuses
+     * pooled VoxCeleb2 ECAPA-TDNN logits (+1.15 thin-male calibrated center) with YIN acoustics
+     * to assign each distinct speaker a locked Gemini 4 Studio voice and gender safety prior.
+     */
+    class LiveSpeakerVoiceDirector {
+        constructor(genderMode = 'auto', speakerCountMode = 'multi') {
+            this.genderMode = normalizeGenderMode(genderMode);
+            this.speakerCountMode = speakerCountMode === 'single' ? 'single' : 'multi';
+            this.sameThresh = 0.46;
+            this.sameGenderThresh = 0.43;
+            this.spawnThresh = 0.41;
+            this.maxClusters = this.speakerCountMode === 'single' ? 1 : 8;
+            this.maxExemplars = 8;
+            this.speakers = [];
+            this.pendingCandidates = [];
+            this.lastSpeakerUid = 0;
+            this.nextUid = 1;
+            this.rosterAllowedGenders = null; // null = unrestricted, 'male' | 'female' = soft roster prior
+        }
+
+        setRosterGenderConstraint(allowedGender = null) {
+            const norm = (allowedGender === 'male' || allowedGender === 'female') ? allowedGender : null;
+            if (this.rosterAllowedGenders === norm) return;
+            this.rosterAllowedGenders = norm;
+            this.rebalanceStudioVoices();
+        }
+
+        reset(genderMode = null, speakerCountMode = null) {
+            if (genderMode !== null && genderMode !== undefined) {
+                this.genderMode = normalizeGenderMode(genderMode);
+            }
+            if (speakerCountMode !== null && speakerCountMode !== undefined) {
+                this.speakerCountMode = speakerCountMode === 'single' ? 'single' : 'multi';
+                this.maxClusters = this.speakerCountMode === 'single' ? 1 : 8;
+            }
+            this.speakers = [];
+            this.pendingCandidates = [];
+            this.lastSpeakerUid = 0;
+            this.nextUid = 1;
+            this.rosterAllowedGenders = null;
+        }
+
+        setSpeakerCountMode(rawCountMode) {
+            const next = rawCountMode === 'single' ? 'single' : 'multi';
+            if (this.speakerCountMode === next) return;
+            this.speakerCountMode = next;
+            this.maxClusters = next === 'single' ? 1 : 8;
+            if (next === 'single' && this.speakers.length > 1) {
+                this.speakers = [this.speakers[0]];
+                this.lastSpeakerUid = this.speakers[0].uid;
+            }
+            this.pendingCandidates = [];
+            this.rebalanceStudioVoices();
+        }
+
+        setGenderMode(rawMode) {
+            this.genderMode = normalizeGenderMode(rawMode);
+            this.rebalanceStudioVoices();
+        }
+
+        _allocateStudioVoice(gender, usedSet, spk = null) {
+            if (spk && spk.preferredVoice) {
+                const pool = gender === 'female' ? LIVE_FEMALE_STUDIO_VOICES : LIVE_MALE_STUDIO_VOICES;
+                if (pool.includes(spk.preferredVoice) && !usedSet.has(spk.preferredVoice)) {
+                    return spk.preferredVoice;
+                }
+            }
+            const trait = (spk && spk.acoustics) ? inferVoiceTraitProfile({ gender, acoustics: spk.acoustics }) : '';
+            return pickBestStudioVoiceForProfile(gender, trait, usedSet);
+        }
+
+        /**
+         * Locks an AI roster tag's studio voice (e.g. M1->Charon, F1->Aoede) onto an acoustic
+         * cluster so untagged turns from the same person never switch to a different voice.
+         */
+        bindPreferredVoice(speakerUid, preferredVoice, preferredAiTag = '') {
+            const target = this.speakers.find((s) => s.uid === speakerUid);
+            const cleanVoice = String(preferredVoice || '').trim();
+            const cleanTag = String(preferredAiTag || '').trim().toUpperCase();
+            if (!target || !cleanVoice) return false;
+            const pool = target.gender === 'female' ? LIVE_FEMALE_STUDIO_VOICES : LIVE_MALE_STUDIO_VOICES;
+            if (!pool.includes(cleanVoice)) return false;
+            if (cleanTag) {
+                const tagG = cleanTag.startsWith('F') ? 'female' : (cleanTag.startsWith('M') ? 'male' : '');
+                if (tagG && tagG !== target.gender) return false;
+            }
+            if (cleanTag && target.boundAiTag && target.boundAiTag !== cleanTag) return false;
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const other = this.speakers[i];
+                if (other.uid === target.uid) continue;
+                const holdsTag = Boolean(cleanTag && other.boundAiTag === cleanTag);
+                const holdsVoice = other.preferredVoice === cleanVoice;
+                if (!holdsTag && !holdsVoice) continue;
+                // A confirmed multi-turn speaker reclaims a tag/voice held by an unconfirmed 1-turn fluke cluster
+                // (e.g. a high-pitched shout misread as a separate male), so the real speaker keeps ONE voice.
+                const canReclaim = (target.turnCount || 0) >= 2 && (other.turnCount || 0) <= 1 && other.gender === target.gender;
+                if (!canReclaim) return false;
+                if (holdsTag) other.boundAiTag = '';
+                if (holdsVoice) other.preferredVoice = '';
+            }
+            if (target.preferredVoice === cleanVoice && target.boundAiTag === cleanTag && target.studioVoiceName === cleanVoice) {
+                return true;
+            }
+            if (cleanTag) target.boundAiTag = cleanTag;
+            target.preferredVoice = cleanVoice;
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const other = this.speakers[i];
+                if (other.uid !== target.uid && other.studioVoiceName === cleanVoice) {
+                    other.studioVoiceName = '';
+                }
+            }
+            target.studioVoiceName = cleanVoice;
+            this.rebalanceStudioVoices();
+            return true;
+        }
+
+        rebalanceStudioVoices() {
+            const usedMale = new Set();
+            const usedFemale = new Set();
+            // Reserve explicitly bound AI-tag voices first, then two-pass allocate remaining clusters
+            // so distinct speakers never collide on the same studio voice.
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const spk = this.speakers[i];
+                const resolved = this._resolveSpeakerGender(spk);
+                spk.gender = resolved.gender;
+                spk.confidence = resolved.confidence;
+                // If a cluster's gender settled to the opposite of an early noisy AI tag binding, clear stale binding
+                if (spk.boundAiTag) {
+                    const bG = spk.boundAiTag.startsWith('F') ? 'female' : (spk.boundAiTag.startsWith('M') ? 'male' : '');
+                    if (bG && bG !== spk.gender) {
+                        spk.boundAiTag = '';
+                        spk.preferredVoice = '';
+                    }
+                }
+                const usedSet = spk.gender === 'female' ? usedFemale : usedMale;
+                const pool = spk.gender === 'female' ? LIVE_FEMALE_STUDIO_VOICES : LIVE_MALE_STUDIO_VOICES;
+                if (spk.preferredVoice && pool.includes(spk.preferredVoice) && !usedSet.has(spk.preferredVoice)) {
+                    spk.studioVoiceName = spk.preferredVoice;
+                    usedSet.add(spk.studioVoiceName);
+                } else {
+                    spk.studioVoiceName = spk.preferredVoice ? '' : spk.studioVoiceName;
+                }
+            }
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const spk = this.speakers[i];
+                const usedSet = spk.gender === 'female' ? usedFemale : usedMale;
+                const pool = spk.gender === 'female' ? LIVE_FEMALE_STUDIO_VOICES : LIVE_MALE_STUDIO_VOICES;
+                if (spk.studioVoiceName && pool.includes(spk.studioVoiceName) && !usedSet.has(spk.studioVoiceName)) {
+                    usedSet.add(spk.studioVoiceName);
+                } else if (!spk.preferredVoice || !usedSet.has(spk.studioVoiceName)) {
+                    spk.studioVoiceName = '';
+                }
+            }
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const spk = this.speakers[i];
+                if (spk.studioVoiceName) continue;
+                const usedSet = spk.gender === 'female' ? usedFemale : usedMale;
+                spk.studioVoiceName = this._allocateStudioVoice(spk.gender, usedSet, spk);
+                usedSet.add(spk.studioVoiceName);
+            }
+        }
+
+        _resolveSpeakerGender(spk) {
+            if (this.genderMode === 'male') return { gender: 'male', confidence: 1.0 };
+            if (this.genderMode === 'female') return { gender: 'female', confidence: 1.0 };
+            const ev = LookaheadSpeakerClusterer.scoreClusterGender(spk);
+            if (!ev.hasEvidence) {
+                const initG = this.rosterAllowedGenders || spk.gender || 'male';
+                return { gender: initG, confidence: this.rosterAllowedGenders ? 0.80 : 0.25 };
+            }
+            // Intro music & excitement push ECAPA-TDNN (+1.15 midpoint) and YIN F0 into +1.2..+2.3.
+            // Require clear female evidence before creating or flipping a cluster to female,
+            // while protecting an already-female speaker with female pitch from flipping to male on 1 noisy crowd turn.
+            const hasFemalePitch = Boolean(
+                spk.acoustics && Number.isFinite(spk.acoustics.f0Sum) && (spk.acoustics.f0Weight || 0) > 0
+                && (spk.acoustics.f0Sum / spk.acoustics.f0Weight) >= 195
+            );
+            const minScoreFemale = spk.turnCount <= 1 ? 0.35 : (spk.gender === 'male' ? 0.36 : 0.16);
+            const minLogitFemale = spk.turnCount <= 1 ? 2.45 : (spk.gender === 'male' ? 2.30 : (hasFemalePitch ? 1.65 : 1.85));
+            const passesFemale = ev.score >= minScoreFemale && (!ev.hasNeural || ev.meanLogit >= minLogitFemale);
+            let gender = passesFemale ? 'female' : 'male';
+            let conf = clamp(Math.abs(ev.score) / 0.85, 0.25, 1.0);
+            if (ev.hasNeural && spk.neuralGenderWeight >= 1.2 && Math.abs(ev.meanLogit - 1.15) >= 0.65) {
+                conf = Math.max(conf, 0.78);
+            }
+            // If video roster explicitly specifies an all-male (or all-female) cast, reject transient
+            // single-turn or music/excitement gender flips unless multi-turn strong neural+pitch proves otherwise.
+            if (this.rosterAllowedGenders && gender !== this.rosterAllowedGenders) {
+                const strongFemaleOverride = (
+                    gender === 'female'
+                    && spk.turnCount >= 2
+                    && ev.hasNeural
+                    && ev.meanLogit >= 2.85
+                    && spk.acoustics && Number.isFinite(spk.acoustics.f0Sum) && (spk.acoustics.f0Weight || 0) > 0
+                    && (spk.acoustics.f0Sum / spk.acoustics.f0Weight) >= 195
+                );
+                const strongMaleOverride = (
+                    gender === 'male'
+                    && spk.turnCount >= 2
+                    && ev.hasNeural
+                    && ev.meanLogit <= -0.60
+                );
+                if (!strongFemaleOverride && !strongMaleOverride) {
+                    gender = this.rosterAllowedGenders;
+                    conf = Math.max(0.76, conf);
+                }
+            }
+            return { gender, confidence: Number(conf.toFixed(3)) };
+        }
+
+        _addObservationToCluster(spk, obs, allowUpdate = true) {
+            if (!allowUpdate) return;
+            if (obs.emb && obs.emb.length > 0) {
+                if (!spk.centroid) {
+                    spk.centroid = obs.emb.slice();
+                } else {
+                    const alpha = Math.max(0.10, 1 / (spk.turnCount + 1));
+                    let sq = 0;
+                    for (let k = 0; k < spk.centroid.length && k < obs.emb.length; k += 1) {
+                        const v = spk.centroid[k] * (1 - alpha) + obs.emb[k] * alpha;
+                        spk.centroid[k] = v;
+                        sq += v * v;
+                    }
+                    if (sq > 1e-12) {
+                        const inv = 1 / Math.sqrt(sq);
+                        for (let k = 0; k < spk.centroid.length; k += 1) spk.centroid[k] *= inv;
+                    }
+                }
+                if (spk.exemplars.length === 0) {
+                    spk.exemplars.push(obs.emb);
+                } else {
+                    let maxSim = -1;
+                    for (let i = 0; i < spk.exemplars.length; i += 1) {
+                        const s = LookaheadSpeakerClusterer.dot(obs.emb, spk.exemplars[i]);
+                        if (s > maxSim) maxSim = s;
+                    }
+                    if (spk.exemplars.length < this.maxExemplars && maxSim < 0.86) {
+                        spk.exemplars.push(obs.emb);
+                    }
+                }
+            }
+            if (Number.isFinite(obs.genderLogit)) {
+                const w = clamp(Number(obs.genderDurSec) || Number(obs.cleanSec) || 1.5, 0.4, 5.0);
+                spk.neuralGenderSum += obs.genderLogit * w;
+                spk.neuralGenderWeight += w;
+                spk.neuralGenderCalls += 1;
+            }
+            if (obs.yin) {
+                LookaheadSpeakerClusterer.addCueAcoustics(spk.acoustics, obs.yin);
+            }
+            spk.turnCount += 1;
+        }
+
+        _createCluster(initialGender) {
+            const spk = {
+                uid: this.nextUid++,
+                centroid: null,
+                exemplars: [],
+                acoustics: LookaheadSpeakerClusterer.createAcoustics(),
+                neuralGenderSum: 0,
+                neuralGenderWeight: 0,
+                neuralGenderCalls: 0,
+                turnCount: 0,
+                gender: initialGender || (this.genderMode === 'female' ? 'female' : 'male'),
+                confidence: 0.25,
+                studioVoiceName: ''
+            };
+            this.speakers.push(spk);
+            return spk;
+        }
+
+        _formatAssignment(spk) {
+            return {
+                speakerUid: spk.uid,
+                gender: spk.gender,
+                confidence: spk.confidence,
+                studioVoiceName: spk.studioVoiceName,
+                turnCount: spk.turnCount || 0,
+                boundAiTag: spk.boundAiTag || ''
+            };
+        }
+
+        /**
+         * Detects when text-based AI diarization reuses an already-bound same-gender tag (e.g. M1)
+         * on a turn whose WeSpeaker embedding clearly matches a DIFFERENT confirmed same-gender cluster
+         * (e.g. a 3rd speaker M2 such as a co-host/guest), returning the distinct cluster's canonical tag.
+         */
+        reconcileSameGenderAiTag(speakerUid, rawAiTag, obs) {
+            const cleanTag = String(rawAiTag || '').trim().toUpperCase();
+            if (!cleanTag || !/^[MF][1-8]$/.test(cleanTag)) return null;
+            const tagGender = cleanTag.startsWith('F') ? 'female' : 'male';
+            const assigned = this.speakers.find((s) => s.uid === speakerUid);
+            if (!assigned || assigned.gender !== tagGender) return null;
+            const owner = this.speakers.find((s) => s.boundAiTag === cleanTag && s.gender === tagGender);
+            if (!owner || owner.uid === assigned.uid) return null;
+            // Require confirmed owner AND confident assigned cluster so noisy 1-turn clusters (conf=0.25)
+            // never spawn M3/M4 ghost tags or split one real speaker across multiple voices.
+            if ((owner.turnCount || 0) < 2 || (owner.confidence || 0) < 0.65 || !owner.centroid) return null;
+            if ((assigned.confidence || 0) < 0.65) return null;
+            const hasEmb = Boolean(obs && Array.isArray(obs.emb) && obs.emb.length > 0);
+            if (!hasEmb || !assigned.centroid) return null;
+            const simAssigned = LookaheadSpeakerClusterer.speakerSim(assigned, obs.emb);
+            const simOwner = LookaheadSpeakerClusterer.speakerSim(owner, obs.emb);
+            if (simAssigned < 0.42 || simOwner >= 0.38 || (simAssigned - simOwner) < 0.14) {
+                return null;
+            }
+            const prefix = cleanTag[0];
+            if (assigned.boundAiTag && assigned.boundAiTag.startsWith(prefix)) {
+                return {
+                    tag: assigned.boundAiTag,
+                    studioVoiceName: assigned.studioVoiceName || '',
+                    speakerUid: assigned.uid,
+                    simAssigned: Number(simAssigned.toFixed(3)),
+                    simOwner: Number(simOwner.toFixed(3))
+                };
+            }
+            const tagNum = Number(cleanTag.slice(1)) || 1;
+            // If a secondary roster tag (e.g. M2 Vivek) was bound early onto a minor/noisy cluster while
+            // a clearly dominant multi-turn cluster speaks M2, migrate M2 onto the dominant cluster instead
+            // of spawning M3/M4 and oscillating one speaker between two voices.
+            if (tagNum >= 2 && (owner.turnCount || 0) <= 3 && (assigned.turnCount || 0) >= Math.max(3, (owner.turnCount || 0) + 2)) {
+                const prevVoice = owner.preferredVoice || owner.studioVoiceName || assigned.studioVoiceName || '';
+                owner.boundAiTag = '';
+                owner.preferredVoice = '';
+                assigned.boundAiTag = cleanTag;
+                if (prevVoice) {
+                    assigned.preferredVoice = prevVoice;
+                    assigned.studioVoiceName = prevVoice;
+                }
+                this.rebalanceStudioVoices();
+                return null;
+            }
+            const usedTags = new Set(this.speakers.map((s) => s.boundAiTag).filter(Boolean));
+            usedTags.add(cleanTag);
+            let nextTag = '';
+            for (let n = 2; n <= 8; n += 1) {
+                const cand = `${prefix}${n}`;
+                if (!usedTags.has(cand)) {
+                    nextTag = cand;
+                    break;
+                }
+            }
+            if (!nextTag) return null;
+            const nextNum = Number(nextTag.slice(1)) || 2;
+            // Creating a 3rd+ same-gender tag (M3/M4/F3) requires multi-turn confirmation and wide separation
+            if (nextNum >= 3 && ((assigned.turnCount || 0) < 2 || (assigned.confidence || 0) < 0.72 || simAssigned < 0.50 || simOwner > 0.30 || (simAssigned - simOwner) < 0.22)) {
+                return null;
+            }
+            assigned.boundAiTag = nextTag;
+            if (assigned.studioVoiceName) {
+                assigned.preferredVoice = assigned.studioVoiceName;
+            }
+            return {
+                tag: nextTag,
+                studioVoiceName: assigned.studioVoiceName || '',
+                speakerUid: assigned.uid,
+                simAssigned: Number(simAssigned.toFixed(3)),
+                simOwner: Number(simOwner.toFixed(3))
+            };
+        }
+
+        assignTurn(obs) {
+            if (!obs || typeof obs !== 'object') {
+                return this.getLastAssignment();
+            }
+
+            const hasEmb = Array.isArray(obs.emb) && obs.emb.length > 0;
+            const cleanSec = Number.isFinite(obs.cleanSec) ? obs.cleanSec : (Number.isFinite(obs.durSec) ? obs.durSec : 1.5);
+            const overlapRatio = Number.isFinite(obs.overlapRatio) ? obs.overlapRatio : 0;
+            const isCleanTurn = hasEmb && obs.isClean !== false && cleanSec >= 0.68 && overlapRatio <= 0.42;
+
+            // Acoustic physics helper if neural ECAPA is missing or near the neutral center
+            let acousticGenderHint = '';
+            if (obs.yin) {
+                const acScore = LookaheadSpeakerClusterer.scoreGenderFromAcoustics({
+                    f0Samples: Number.isFinite(obs.yin.f0Hz) ? [{ v: obs.yin.f0Hz, w: 1 }] : [],
+                    sub165Samples: Number.isFinite(obs.yin.sub165) ? [{ v: obs.yin.sub165, w: 1 }] : [],
+                    vtlSamples: Number.isFinite(obs.yin.vtlHz) ? [{ v: obs.yin.vtlHz, w: 1 }] : [],
+                    f4Samples: Number.isFinite(obs.yin.f4Hz) ? [{ v: obs.yin.f4Hz, w: 1 }] : [],
+                    voicedWeight: 1
+                });
+                if (acScore.hasEvidence) {
+                    if (acScore.score >= 0.35) acousticGenderHint = 'female';
+                    else if (acScore.score <= -0.35) acousticGenderHint = 'male';
+                }
+            }
+
+            // Only treat neural gender as strong hint when clearly separated from +1.15 music/tenor zone
+            let turnGenderHint = '';
+            let strongOppositeHint = '';
+            if (this.genderMode === 'male' || this.genderMode === 'female') {
+                turnGenderHint = this.genderMode;
+            } else if (Number.isFinite(obs.genderLogit)) {
+                if (obs.genderLogit >= 2.45) turnGenderHint = 'female';
+                else if (obs.genderLogit <= 0.70) turnGenderHint = 'male';
+                else if (acousticGenderHint && (acousticGenderHint !== 'female' || obs.genderLogit >= 2.05)) turnGenderHint = acousticGenderHint;
+                if (obs.genderLogit >= 2.85) strongOppositeHint = 'female';
+                else if (obs.genderLogit <= 0.20) strongOppositeHint = 'male';
+                // A >=225Hz voiced pitch on a short (<2.4s) clip with weak negative ECAPA (>-2.2) can be a
+                // female shout misfire; keep strong ECAPA male (<=-2.2) or sustained speech (>=2.4s, <=-0.35) intact.
+                const highF0 = obs.yin && Number.isFinite(obs.yin.f0Hz) && obs.yin.f0Hz >= 225 && (obs.yin.voicedFrames || 0) >= 6;
+                const sustainedTenorMale = Boolean(cleanSec >= 2.4 && obs.yin && obs.yin.f0Hz <= 248 && obs.genderLogit <= -0.35);
+                if (highF0 && !sustainedTenorMale && turnGenderHint === 'male') turnGenderHint = '';
+                if (highF0 && !sustainedTenorMale && strongOppositeHint === 'male') strongOppositeHint = '';
+            } else if (acousticGenderHint) {
+                turnGenderHint = acousticGenderHint;
+            }
+
+            // First speaker ever in video
+            if (this.speakers.length === 0) {
+                const initG = this.rosterAllowedGenders || turnGenderHint || (this.genderMode === 'female' ? 'female' : 'male');
+                const first = this._createCluster(initG);
+                this._addObservationToCluster(first, obs, hasEmb || Number.isFinite(obs.genderLogit));
+                this.rebalanceStudioVoices();
+                this.lastSpeakerUid = first.uid;
+                return this._formatAssignment(first);
+            }
+            if (this.speakerCountMode === 'single') {
+                const sole = this.speakers[0];
+                if (isCleanTurn && !sole.studioVoiceName) {
+                    this.rebalanceStudioVoices();
+                }
+                this.lastSpeakerUid = sole.uid;
+                return this._formatAssignment(sole);
+            }
+
+            const pickGenderAlignedCluster = (genderPref, allowSpawn = false) => {
+                if (genderPref) {
+                    const match = this.speakers.find((s) => s.gender === genderPref);
+                    if (match) return match;
+                    if (allowSpawn && this.speakers.length < this.maxClusters) {
+                        const created = this._createCluster(genderPref);
+                        this._addObservationToCluster(created, obs, hasEmb || Number.isFinite(obs.genderLogit));
+                        this.rebalanceStudioVoices();
+                        return created;
+                    }
+                }
+                return this.speakers.find((s) => s.uid === this.lastSpeakerUid) || this.speakers[0];
+            };
+
+            // Without an embedding, respect clear detected gender ONLY for real speech (>=0.65s); short noise stays on lastSpeaker
+            if (!hasEmb) {
+                const lastSpkNoEmb = this.speakers.find((s) => s.uid === this.lastSpeakerUid) || this.speakers[0];
+                const stay = (cleanSec >= 0.65 && strongOppositeHint && lastSpkNoEmb.gender !== strongOppositeHint)
+                    ? pickGenderAlignedCluster(strongOppositeHint, false)
+                    : lastSpkNoEmb;
+                this.lastSpeakerUid = stay.uid;
+                return this._formatAssignment(stay);
+            }
+
+            let bestSpk = null;
+            let bestSim = -1;
+            let secondBestSim = -1;
+            let bestAnySpk = null;
+            let bestAnySim = -1;
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const spk = this.speakers[i];
+                const sim = LookaheadSpeakerClusterer.speakerSim(spk, obs.emb);
+                if (sim > bestAnySim) {
+                    bestAnySim = sim;
+                    bestAnySpk = spk;
+                }
+                // Block cross-gender merge ONLY when BOTH sides have confident opposite gender AND sim < 0.50
+                if (strongOppositeHint && spk.confidence >= 0.72 && spk.gender !== strongOppositeHint && sim < 0.50) {
+                    continue;
+                }
+                if (sim > bestSim) {
+                    secondBestSim = bestSim;
+                    bestSim = sim;
+                    bestSpk = spk;
+                } else if (sim > secondBestSim) {
+                    secondBestSim = sim;
+                }
+            }
+
+            const thresh = (bestSpk && turnGenderHint && bestSpk.gender === turnGenderHint)
+                ? this.sameGenderThresh
+                : this.sameThresh;
+            const marginMatch = Boolean(
+                bestSpk
+                && this.speakers.length >= 2
+                && bestSim >= 0.39
+                && (bestSim - secondBestSim) >= 0.16
+                && (!turnGenderHint || bestSpk.gender === turnGenderHint)
+            );
+
+            // 1. Confident match to an existing speaker cluster (only clean high-sim >=0.50 turns shift centroids)
+            if (bestSpk && (bestSim >= thresh || marginMatch)) {
+                this._addObservationToCluster(bestSpk, obs, isCleanTurn && bestSim >= 0.50 && cleanSec >= 1.15);
+                this.rebalanceStudioVoices();
+                this.lastSpeakerUid = bestSpk.uid;
+                return this._formatAssignment(bestSpk);
+            }
+
+            // 2. Dirty/ultra-short turns or grey-zone turns (bestSim >= spawnThresh) NEVER spawn fake speakers,
+            //    except when an extreme opposite-gender clean turn (>=0.68s) appears and no cluster of that gender exists yet.
+            const lastSpk = this.speakers.find((s) => s.uid === this.lastSpeakerUid) || bestAnySpk || this.speakers[0];
+            const noClusterForOpposite = Boolean(strongOppositeHint && !this.speakers.some((s) => s.gender === strongOppositeHint));
+            const allowFirstOppositeSpawn = Boolean(
+                noClusterForOpposite
+                && isCleanTurn
+                && overlapRatio <= 0.25
+                && bestAnySim < 0.25
+                && Number.isFinite(obs.genderLogit)
+                && (strongOppositeHint === 'male' ? obs.genderLogit <= -1.20 : obs.genderLogit >= 3.20)
+            );
+            if (!isCleanTurn || (bestSpk && bestSim >= this.spawnThresh) || this.speakers.length >= this.maxClusters) {
+                let fallbackSpk = (bestSpk && bestSim >= 0.25) ? bestSpk : lastSpk;
+                if ((cleanSec >= 0.85 || allowFirstOppositeSpawn) && strongOppositeHint && fallbackSpk.gender !== strongOppositeHint && (!bestSpk || bestSpk.gender !== strongOppositeHint || bestSim < 0.22)) {
+                    fallbackSpk = pickGenderAlignedCluster(strongOppositeHint, allowFirstOppositeSpawn);
+                }
+                this.lastSpeakerUid = fallbackSpk.uid;
+                return this._formatAssignment(fallbackSpk);
+            }
+
+            if (allowFirstOppositeSpawn) {
+                const oppFirst = pickGenderAlignedCluster(strongOppositeHint, true);
+                this.lastSpeakerUid = oppFirst.uid;
+                return this._formatAssignment(oppFirst);
+            }
+
+            // 3. Genuine distinct clean speaker candidate:
+            //    Promote immediately if unmistakably opposite gender (>=1.08s clean, bestAnySim < 0.34, acoustic check not opposing)
+            //    OR long & unmistakably distinct (>=2.20s clean, bestAnySim < 0.28);
+            //    otherwise wait in pendingCandidates for a 2nd confirming clean turn (resolved across lookahead window).
+            const isClearOppositeGender = Boolean(
+                strongOppositeHint
+                && overlapRatio <= 0.25
+                && cleanSec >= 1.08
+                && bestAnySim < 0.34
+                && (!bestAnySpk || bestAnySpk.gender !== strongOppositeHint)
+                && (acousticGenderHint === strongOppositeHint || (acousticGenderHint === '' && cleanSec >= 1.55) || cleanSec >= 2.05)
+            );
+            const isLongDistinctVoice = overlapRatio <= 0.25 && cleanSec >= 1.75 && bestSim < 0.39;
+
+            let matchedCandIdx = -1;
+            for (let c = 0; c < this.pendingCandidates.length; c += 1) {
+                const cand = this.pendingCandidates[c];
+                const cSim = LookaheadSpeakerClusterer.dot(obs.emb, cand.emb);
+                if (cSim >= 0.44) {
+                    matchedCandIdx = c;
+                    break;
+                }
+            }
+
+            if (isClearOppositeGender || isLongDistinctVoice || matchedCandIdx !== -1) {
+                const resolvedInitialGender = this.rosterAllowedGenders || strongOppositeHint || turnGenderHint || (this.genderMode === 'female' ? 'female' : 'male');
+                // Before exceeding 6 clusters, check if an unconfirmed 1-turn cluster of the same gender matches weakly
+                if (this.speakers.length >= 6) {
+                    let weakReuse = null;
+                    let weakReuseSim = -1;
+                    for (let i = 0; i < this.speakers.length; i += 1) {
+                        const sp = this.speakers[i];
+                        if (sp.turnCount === 1 && sp.gender === resolvedInitialGender && sp.centroid) {
+                            const s = LookaheadSpeakerClusterer.dot(obs.emb, sp.centroid);
+                            if (s > weakReuseSim) {
+                                weakReuseSim = s;
+                                weakReuse = sp;
+                            }
+                        }
+                    }
+                    if (weakReuse && weakReuseSim >= 0.34) {
+                        this._addObservationToCluster(weakReuse, obs, true);
+                        this.rebalanceStudioVoices();
+                        this.lastSpeakerUid = weakReuse.uid;
+                        return this._formatAssignment(weakReuse);
+                    }
+                }
+                const newSpk = this._createCluster(resolvedInitialGender);
+                if (matchedCandIdx !== -1) {
+                    const prevCand = this.pendingCandidates.splice(matchedCandIdx, 1)[0];
+                    this._addObservationToCluster(newSpk, prevCand.obs, true);
+                }
+                this._addObservationToCluster(newSpk, obs, true);
+                this.rebalanceStudioVoices();
+                this.lastSpeakerUid = newSpk.uid;
+                return this._formatAssignment(newSpk);
+            }
+
+            // Hold short 1st turn in pendingCandidates until a 2nd turn confirms it (e.g. 2-pass window resolve)
+            this.pendingCandidates.push({ emb: obs.emb, obs });
+            if (this.pendingCandidates.length > 4) this.pendingCandidates.shift();
+            let staySpk = bestSpk || lastSpk;
+            if (cleanSec >= 0.90 && strongOppositeHint && staySpk.gender !== strongOppositeHint) {
+                staySpk = pickGenderAlignedCluster(strongOppositeHint, false);
+            } else if (this.speakers.length >= 2 && staySpk && staySpk.uid === this.lastSpeakerUid && hasEmb) {
+                // Contrast protection: if a different speaker speaks right after lastSpeakerUid,
+                // prefer another existing same-gender cluster rather than repeating the immediately prior voice.
+                let lastSim = staySpk.centroid ? LookaheadSpeakerClusterer.dot(obs.emb, staySpk.centroid) : -1;
+                for (let e = 0; e < staySpk.exemplars.length; e += 1) {
+                    const es = LookaheadSpeakerClusterer.dot(obs.emb, staySpk.exemplars[e]);
+                    if (es > lastSim) lastSim = es;
+                }
+                if (lastSim < 0.38) {
+                    const targetGen = turnGenderHint || staySpk.gender;
+                    let alt = null;
+                    let altSim = -1;
+                    for (let i = 0; i < this.speakers.length; i += 1) {
+                        const sp = this.speakers[i];
+                        if (sp.uid === this.lastSpeakerUid || (targetGen && sp.gender !== targetGen)) continue;
+                        if (this.speakers.length > 2 && sp.turnCount < 2) continue;
+                        const s = sp.centroid ? LookaheadSpeakerClusterer.dot(obs.emb, sp.centroid) : 0;
+                        if (s > altSim) {
+                            altSim = s;
+                            alt = sp;
+                        }
+                    }
+                    if (alt) staySpk = alt;
+                }
+            }
+            this.lastSpeakerUid = staySpk.uid;
+            return this._formatAssignment(staySpk);
+        }
+
+        /**
+         * Re-evaluates a segment/turn observation read-only against currently confirmed speaker clusters.
+         * Allows pass-2 lookahead assignment to promote an earlier pending 1st turn once turn #2 confirms it.
+         */
+        matchConfirmedSpeaker(obs) {
+            if (!obs || !Array.isArray(obs.emb) || obs.emb.length === 0 || this.speakers.length === 0) {
+                return null;
+            }
+            let best = null;
+            let bestSim = -1;
+            let secondSim = -1;
+            for (let i = 0; i < this.speakers.length; i += 1) {
+                const spk = this.speakers[i];
+                const sim = LookaheadSpeakerClusterer.speakerSim(spk, obs.emb);
+                if (sim > bestSim) {
+                    secondSim = bestSim;
+                    bestSim = sim;
+                    best = spk;
+                } else if (sim > secondSim) {
+                    secondSim = sim;
+                }
+            }
+            if (best && (bestSim >= 0.40 || (this.speakers.length >= 2 && bestSim >= 0.36 && (bestSim - secondSim) >= 0.16))) {
+                return this._formatAssignment(best);
+            }
+            return null;
+        }
+
+        getLastAssignment() {
+            const spk = this.speakers.find((s) => s.uid === this.lastSpeakerUid) || this.speakers[0] || null;
+            if (spk) return this._formatAssignment(spk);
+            const fallbackGender = this.genderMode === 'female' ? 'female' : 'male';
+            return {
+                speakerUid: 0,
+                gender: fallbackGender,
+                confidence: this.genderMode === 'auto' ? 0 : 1.0,
+                studioVoiceName: fallbackGender === 'female' ? LIVE_FEMALE_STUDIO_VOICES[0] : LIVE_MALE_STUDIO_VOICES[0]
+            };
+        }
+
+        getAssignmentForSpeaker(speakerUid) {
+            const spk = this.speakers.find((s) => s.uid === speakerUid);
+            if (!spk) return null;
+            return this._formatAssignment(spk);
+        }
+    }
+
+    /**
+     * Detects 10ms-resolution vocal speech activity spans in a 16kHz PCM window using
+     * noise-adaptive RMS hysteresis so drifted captions can snap to exact spoken boundaries.
+     */
+    function extractWindowSpeechSpans16k(pcm16, windowStartSec = 0) {
+        if (!pcm16 || pcm16.length < 320) return [];
+        const winLen = 320; // 20ms @ 16kHz
+        const hop = 160;    // 10ms step
+        const nFrames = Math.floor((pcm16.length - winLen) / hop) + 1;
+        if (nFrames <= 2) return [];
+
+        const rms = new Float32Array(nFrames);
+        const sorted = new Float32Array(nFrames);
+        let maxR = 0;
+        for (let i = 0; i < nFrames; i += 1) {
+            const base = i * hop;
+            let sq = 0;
+            for (let j = 0; j < winLen; j += 1) {
+                const v = pcm16[base + j] || 0;
+                sq += v * v;
+            }
+            const r = Math.sqrt(sq / winLen);
+            rms[i] = r;
+            sorted[i] = r;
+            if (r > maxR) maxR = r;
+        }
+        sorted.sort();
+        const p15 = sorted[Math.floor(nFrames * 0.15)] || 0;
+        const hiThr = Math.max(0.014, p15 * 3.0, maxR * 0.085);
+        const loThr = Math.max(0.009, p15 * 2.0, hiThr * 0.58);
+
+        const active = new Uint8Array(nFrames);
+        let inSpeech = false;
+        let hang = 0;
+        for (let i = 0; i < nFrames; i += 1) {
+            if (rms[i] >= hiThr) {
+                inSpeech = true;
+                hang = 4; // 40ms hangover
+                active[i] = 1;
+            } else if (inSpeech) {
+                if (rms[i] >= loThr) {
+                    hang = 3;
+                    active[i] = 1;
+                } else if (hang > 0) {
+                    hang -= 1;
+                    active[i] = 1;
+                } else {
+                    inSpeech = false;
+                }
+            }
+        }
+
+        const raw = [];
+        let startIdx = -1;
+        for (let i = 0; i < nFrames; i += 1) {
+            if (active[i] && startIdx === -1) {
+                startIdx = i;
+            } else if (!active[i] && startIdx !== -1) {
+                raw.push({
+                    startSec: Number((windowStartSec + startIdx * 0.01).toFixed(3)),
+                    endSec: Number((windowStartSec + i * 0.01 + 0.01).toFixed(3))
+                });
+                startIdx = -1;
+            }
+        }
+        if (startIdx !== -1) {
+            raw.push({
+                startSec: Number((windowStartSec + startIdx * 0.01).toFixed(3)),
+                endSec: Number((windowStartSec + nFrames * 0.01).toFixed(3))
+            });
+        }
+
+        const merged = [];
+        for (let i = 0; i < raw.length; i += 1) {
+            const sp = raw[i];
+            if ((sp.endSec - sp.startSec) < 0.05) continue;
+            if (merged.length > 0 && (sp.startSec - merged[merged.length - 1].endSec) <= 0.16) {
+                merged[merged.length - 1].endSec = sp.endSec;
+            } else {
+                merged.push({ ...sp });
+            }
+        }
+        return merged;
+    }
+
     const api = {
         MALE_SLOTS,
         FEMALE_SLOTS,
+        LIVE_MALE_STUDIO_VOICES,
+        LIVE_FEMALE_STUDIO_VOICES,
+        STUDIO_VOICE_TRAIT_POOLS,
+        isFemaleStudioVoice,
+        inferVoiceTraitProfile,
+        pickBestStudioVoiceForProfile,
+        describeVoiceStyleFromAcoustics,
         analyzeSpectrumBands,
         AcousticVoiceAnalyzer,
         SpeakerVoiceTracker,
@@ -2422,8 +3521,11 @@
         computeFbank80FromPcm16k,
         compactSpeechForGender,
         extractCleanCueFromPyannote,
+        extractWindowSpeechSpans16k,
+        detectPyannoteSpeakerTurns,
         MseAudioTimeline,
-        LookaheadSpeakerClusterer
+        LookaheadSpeakerClusterer,
+        LiveSpeakerVoiceDirector
     };
 
     root.FixYtSubSpeakerDetector = api;

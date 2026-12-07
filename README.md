@@ -1,8 +1,8 @@
 **🇬🇧 English** · [🇹🇷 Türkçe](docs/i18n/README.tr.md) · [🇪🇸 Español](docs/i18n/README.es.md) · [🇩🇪 Deutsch](docs/i18n/README.de.md) · [🇫🇷 Français](docs/i18n/README.fr.md) · [🇧🇷 Português](docs/i18n/README.pt.md) · [🇮🇹 Italiano](docs/i18n/README.it.md) · [🇳🇱 Nederlands](docs/i18n/README.nl.md) · [🇷🇺 Русский](docs/i18n/README.ru.md) · [🇸🇦 العربية](docs/i18n/README.ar.md) · [🇯🇵 日本語](docs/i18n/README.ja.md) · [🇰🇷 한국어](docs/i18n/README.ko.md) · [🇨🇳 简体中文](docs/i18n/README.zh.md) · [🇮🇳 हिन्दी](docs/i18n/README.hi.md) · [🇵🇱 Polski](docs/i18n/README.pl.md) · [🇺🇦 Українська](docs/i18n/README.uk.md) · [🇸🇪 Svenska](docs/i18n/README.sv.md) · [🇮🇩 Indonesia](docs/i18n/README.id.md)
 
-# Fix YouTube Subtitles
+# Fix YouTube Subtitles (AI Dubbing)
 
-Restructures YouTube's fragmented auto-translated captions into clean, readable sentences directly inside the browser — for **Chrome, Edge, Brave, and Firefox**.
+Fixes YouTube's broken auto-translated captions and adds **free multi-speaker AI dubbing** in 18 languages — for **Chrome, Edge, Brave, and Firefox**.
 
 <p align="left">
   <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich"><img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome&color=0ea5e9" alt="Chrome Web Store" /></a>
@@ -11,6 +11,9 @@ Restructures YouTube's fragmented auto-translated captions into clean, readable 
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases"><img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&logo=github&logoColor=white&label=Downloads&color=7c3aed" alt="Downloads" /></a>
   <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers"><img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=Stars&color=f59e0b" alt="Stars" /></a>
 </p>
+
+- **Free AI Dubbing:** Multi-speaker & gender-aware voices synced to the video using your own free Gemini API key (starts in ~20–30s).
+- **Clean Subtitles:** Turns fragmented YouTube captions into full sentences, with dual subtitles, click-to-translate, transcript, and `.srt` export.
 
 <table>
   <tr>
@@ -23,6 +26,10 @@ Restructures YouTube's fragmented auto-translated captions into clean, readable 
   </tr>
 </table>
 
+<p align="center">
+  <img src="docs/screenshots/en/03-ai-dubbing.png" alt="AI Dubbing with Karaoke Subtitles and Studio Voice Picker" />
+</p>
+
 ## Install
 
 | Browser | Official Store |
@@ -33,8 +40,12 @@ Restructures YouTube's fragmented auto-translated captions into clean, readable 
 <details>
 <summary><strong>Manual Installation (ZIP)</strong></summary>
 
-1. Download `Fix-YouTube-Subtitles-v1.0.9-chrome.zip` or `Fix-YouTube-Subtitles-v1.0.9-firefox.zip` from **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** and extract it.
-2. **Chrome / Edge / Brave:** Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
-3. **Firefox:** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `manifest.json` inside the extracted folder.
+- **Chrome (Subtitle Fix / AI Dubbing):** `Fix-YouTube-Subtitles-v1.1.0-Chrome (Subtitle Fix - AI Dubbing).zip`
+- **Chrome (Subtitle Fix + TTS Dubbing):** `Fix-YouTube-Subtitles-v1.1.0-Chrome (Subtitle Fix + TTS Dubbing).zip` *(includes offline local TTS)*
+- **Mozilla (Subtitle Fix / AI Dubbing):** `Fix-YouTube-Subtitles-v1.1.0-Mozilla (Subtitle Fix - AI Dubbing).zip`
+
+1. Download & extract from **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)**.
+2. **Chrome / Edge / Brave:** `chrome://extensions` → **Developer mode** → **Load unpacked**.
+3. **Firefox:** `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...** → select `manifest.json`.
 
 </details>

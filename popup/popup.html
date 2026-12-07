@@ -151,127 +151,6 @@
                         </span>
                     </button>
                 </section>
-
-                <div class="hairline-divider" id="popVoiceDubDivider"></div>
-
-                <section class="deck-section" id="popVoiceDubSection">
-                    <button type="button" class="filter-toggle-row dub-master-card" id="popVoiceDubToggle" role="switch" aria-checked="false">
-                        <span class="filter-toggle-copy dub-master-copy">
-                            <span class="filter-toggle-title" id="popVoiceDubLabel"></span>
-                            <span class="filter-toggle-example" id="popVoiceDubHint"></span>
-                        </span>
-                        <span class="switch-track dub-switch-track" aria-hidden="true">
-                            <span class="switch-thumb"></span>
-                        </span>
-                    </button>
-                    <div class="dub-volume-row" id="popDubVolumeRow" hidden>
-                        <div class="dub-speaker-card" id="popDubSpeakerCard">
-                            <button type="button" class="dub-auto-row" id="popDubAutoToggle" role="switch" aria-checked="false">
-                                <span class="dub-auto-title" id="popDubAutoLabel"></span>
-                                <span class="switch-track dub-switch-track" aria-hidden="true">
-                                    <span class="switch-thumb"></span>
-                                </span>
-                            </button>
-                            <div class="dub-mode-bar" id="popDubGenderBar" role="group">
-                                <button type="button" class="dub-mode-btn" id="popDubModeMale" data-dub-gender-mode="male"></button>
-                                <button type="button" class="dub-mode-btn" id="popDubModeFemale" data-dub-gender-mode="female"></button>
-                                <button type="button" class="dub-mode-btn" id="popDubModeAuto" data-dub-gender-mode="auto"></button>
-                            </div>
-                        </div>
-                        <div class="dub-voices-card" id="popDubVoicesCard">
-                            <button type="button" class="dub-voices-toggle" id="popDubVoicesToggle" aria-expanded="false" aria-controls="popDubVoicesDrawer">
-                                <span class="dub-voices-title" id="popDubVoicesTitle"></span>
-                                <span class="dub-voices-right">
-                                    <span class="dub-voices-active" id="popDubVoicesActive">Alex</span>
-                                    <span class="dub-voices-caret" aria-hidden="true">
-                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                                    </span>
-                                </span>
-                            </button>
-                            <div class="dub-voices-drawer" id="popDubVoicesDrawer" hidden>
-                                <button type="button" class="dub-fav-btn" id="popDubFavBtn" aria-pressed="false">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="9" y1="6" x2="20" y2="6"></line><line x1="9" y1="12" x2="20" y2="12"></line><line x1="9" y1="18" x2="20" y2="18"></line><circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none"></circle><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"></circle><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none"></circle></svg>
-                                    <span id="popDubFavBtnLabel"></span>
-                                </button>
-                                <div class="dub-fav-banner" id="popDubFavBanner" hidden></div>
-                                <div class="dub-voice-grid" id="popDubVoiceGrid">
-                                    <div class="dub-voice-row" id="popDubMaleRow">
-                                        <div class="dub-row-head">
-                                            <span class="dub-voice-gender-tag" id="popDubMaleLabel"></span>
-                                            <span class="dub-step-tag" id="popDubMaleStepTag" hidden></span>
-                                        </div>
-                                        <div class="dub-voice-tray" role="group" aria-labelledby="popDubMaleLabel">
-                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM1" data-dub-voice="m1">Alex</button>
-                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM2" data-dub-voice="m2">James</button>
-                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceM3" data-dub-voice="m3">Robert</button>
-                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceM4" data-dub-voice="m4">Sam</button>
-                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceM5" data-dub-voice="m5">Daniel</button>
-                                        </div>
-                                    </div>
-                                    <div class="dub-voice-row" id="popDubFemaleRow">
-                                        <div class="dub-row-head">
-                                            <span class="dub-voice-gender-tag" id="popDubFemaleLabel"></span>
-                                            <span class="dub-step-tag" id="popDubFemaleStepTag" hidden></span>
-                                        </div>
-                                        <div class="dub-voice-tray" role="group" aria-labelledby="popDubFemaleLabel">
-                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF1" data-dub-voice="f1">Sarah</button>
-                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF2" data-dub-voice="f2">Lily</button>
-                                            <button type="button" class="dub-voice-pill span-2" id="popDubVoiceF3" data-dub-voice="f3">Jessica</button>
-                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceF4" data-dub-voice="f4">Olivia</button>
-                                            <button type="button" class="dub-voice-pill span-3" id="popDubVoiceF5" data-dub-voice="f5">Emily</button>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="dub-fav-actions" id="popDubFavActions" hidden>
-                                    <button type="button" class="dub-fav-save" id="popDubFavSaveBtn"></button>
-                                    <button type="button" class="dub-fav-sec" id="popDubFavResetBtn">↺</button>
-                                    <button type="button" class="dub-fav-sec" id="popDubFavCancelBtn"></button>
-                                </div>
-                            </div>
-                        </div>
-                        <button type="button" class="dub-hide-subs" id="popDubHideSubsToggle" role="switch" aria-checked="false">
-                            <span class="dub-hide-subs-title" id="popDubHideSubsLabel"></span>
-                            <span class="switch-track dub-switch-track" aria-hidden="true">
-                                <span class="switch-thumb"></span>
-                            </span>
-                        </button>
-                        <button type="button" class="dub-hide-subs" id="popDubVocalRemovalToggle" role="switch" aria-checked="false">
-                            <span class="dub-vocal-left">
-                                <span class="dub-vocal-head">
-                                    <span class="dub-hide-subs-title" id="popDubVocalRemovalLabel"></span>
-                                    <span class="dub-exp-pill" id="popDubVocalRemovalTag"></span>
-                                </span>
-                                <span class="dub-vocal-hint" id="popDubVocalRemovalHint"></span>
-                            </span>
-                            <span class="switch-track dub-switch-track" aria-hidden="true">
-                                <span class="switch-thumb"></span>
-                            </span>
-                        </button>
-                        <div class="dub-sliders-grid">
-                            <div class="dub-slider-col">
-                                <div class="dub-volume-head">
-                                    <span class="dub-volume-label" id="popDubVolumeLabel"></span>
-                                    <span class="dub-volume-val" id="popDubVolumeVal">100%</span>
-                                </div>
-                                <input type="range" class="dub-volume-slider" id="popDubVolumeSlider" min="50" max="200" step="5" value="100">
-                            </div>
-                            <div class="dub-slider-col">
-                                <div class="dub-volume-head">
-                                    <span class="dub-volume-label" id="popDubDuckLabel"></span>
-                                    <span class="dub-volume-val" id="popDubDuckVal">15%</span>
-                                </div>
-                                <input type="range" class="dub-volume-slider" id="popDubDuckSlider" min="0" max="50" step="5" value="15">
-                            </div>
-                        </div>
-                        <button type="button" class="dub-hide-subs" id="popAutoSkipSameLangToggle" role="switch" aria-checked="true">
-                            <span class="dub-hide-subs-title" id="popAutoSkipSameLangLabel"></span>
-                            <span class="switch-track dub-switch-track" aria-hidden="true">
-                                <span class="switch-thumb"></span>
-                            </span>
-                        </button>
-                        <button type="button" class="dub-cache-clear-btn" id="popClearModelCacheBtn" hidden></button>
-                    </div>
-                </section>
             </div>
 
             <div class="tab-panel" id="tabPanelDual" role="tabpanel" aria-labelledby="popTabDual" hidden>
@@ -410,8 +289,45 @@
                         <button type="button" class="ai-toggle-hit" id="popAiToggle" role="switch" aria-checked="false">
                             <span class="ai-copy">
                                 <span class="ai-title-line">
-                                    <svg class="ai-spark-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                        <path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"/>
+                                    <svg class="ai-spark-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                        <defs>
+                                            <linearGradient id="popGemBody" x1="2" y1="4" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+                                                <stop offset="0%" stop-color="#38BDF8"/>
+                                                <stop offset="36%" stop-color="#4F8BFF"/>
+                                                <stop offset="72%" stop-color="#8B5CF6"/>
+                                                <stop offset="100%" stop-color="#EC4899"/>
+                                            </linearGradient>
+                                            <linearGradient id="popGemHi" x1="3" y1="4" x2="11" y2="13" gradientUnits="userSpaceOnUse">
+                                                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.84"/>
+                                                <stop offset="55%" stop-color="#BAE6FD" stop-opacity="0.32"/>
+                                                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+                                            </linearGradient>
+                                            <linearGradient id="popGemLo" x1="10.5" y1="13" x2="19.5" y2="22" gradientUnits="userSpaceOnUse">
+                                                <stop offset="0%" stop-color="#312E81" stop-opacity="0.42"/>
+                                                <stop offset="100%" stop-color="#831843" stop-opacity="0.18"/>
+                                            </linearGradient>
+                                            <radialGradient id="popGemCore" cx="10.5" cy="13" r="4.2" gradientUnits="userSpaceOnUse">
+                                                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+                                                <stop offset="48%" stop-color="#E0F2FE" stop-opacity="0.46"/>
+                                                <stop offset="100%" stop-color="#A5B4FC" stop-opacity="0"/>
+                                            </radialGradient>
+                                            <linearGradient id="popGemTwin" x1="14.5" y1="1.5" x2="22.5" y2="9.5" gradientUnits="userSpaceOnUse">
+                                                <stop offset="0%" stop-color="#F472B6"/>
+                                                <stop offset="52%" stop-color="#A855F7"/>
+                                                <stop offset="100%" stop-color="#38BDF8"/>
+                                            </linearGradient>
+                                            <linearGradient id="popGemGlint" x1="17.5" y1="17.5" x2="21.5" y2="21.5" gradientUnits="userSpaceOnUse">
+                                                <stop offset="0%" stop-color="#67E8F9"/>
+                                                <stop offset="100%" stop-color="#818CF8"/>
+                                            </linearGradient>
+                                        </defs>
+                                        <path d="M10.5 3.6C11.4 9.2 14.3 12.1 19.9 13C14.3 13.9 11.4 16.8 10.5 22.4C9.6 16.8 6.7 13.9 1.1 13C6.7 12.1 9.6 9.2 10.5 3.6Z" fill="url(#popGemBody)"/>
+                                        <path d="M10.5 3.6V13H1.1C6.7 12.1 9.6 9.2 10.5 3.6Z" fill="url(#popGemHi)"/>
+                                        <path d="M19.9 13C14.3 13.9 11.4 16.8 10.5 22.4V13H19.9Z" fill="url(#popGemLo)"/>
+                                        <path d="M10.5 8.8C11.0 11.2 12.3 12.5 14.7 13C12.3 13.5 11.0 14.8 10.5 17.2C10.0 14.8 8.7 13.5 6.3 13C8.7 12.5 10.0 11.2 10.5 8.8Z" fill="url(#popGemCore)"/>
+                                        <path d="M18.6 1.3C19.1 3.7 20.3 4.9 22.7 5.4C20.3 5.9 19.1 7.1 18.6 9.5C18.1 7.1 16.9 5.9 14.5 5.4C16.9 4.9 18.1 3.7 18.6 1.3Z" fill="url(#popGemTwin)"/>
+                                        <circle cx="18.6" cy="5.4" r="0.85" fill="#FFFFFF" fill-opacity="0.88"/>
+                                        <path d="M19.5 17.4C19.7 18.5 20.3 19.1 21.4 19.3C20.3 19.5 19.7 20.1 19.5 21.2C19.3 20.1 18.7 19.5 17.6 19.3C18.7 19.1 19.3 18.5 19.5 17.4Z" fill="url(#popGemGlint)"/>
                                     </svg>
                                     <span class="filter-toggle-title" id="popAiTitle"></span>
                                     <span class="ai-optional-tag" id="popAiOptional"></span>
@@ -432,6 +348,23 @@
                     </div>
 
                     <div class="ai-orig-lock-note" id="popAiOrigLockNote" hidden></div>
+
+                    <div class="ai-model-section" id="popAiModelSection" hidden>
+                        <div class="ai-model-head">
+                            <span class="ai-model-label" id="popAiModelLabel">Translation Model</span>
+                        </div>
+                        <div class="ai-model-bar" id="popAiModelBar" role="radiogroup">
+                            <button type="button" class="ai-model-btn active" id="popAiModelLite" data-ai-model="gemini-3.5-flash-lite" aria-pressed="true">
+                                <span class="ai-model-name" id="popAiModelLiteName">3.5 Flash-Lite</span>
+                                <span class="ai-model-meta" id="popAiModelLiteMeta">500 RPD/key</span>
+                            </button>
+                            <button type="button" class="ai-model-btn" id="popAiModelHydrogen" data-ai-model="gemini-4-hydrogen" aria-pressed="false">
+                                <span class="ai-model-name" id="popAiModelHydrogenName">Gemini 4 Hydrogen</span>
+                                <span class="ai-model-meta" id="popAiModelHydrogenMeta">5 RPM · 250K TPM · 20 RPD</span>
+                            </button>
+                        </div>
+                        <div class="ai-model-pool" id="popAiModelPoolNote"></div>
+                    </div>
 
                     <button type="button" class="ai-onboard-cta" id="popAiOnboardBtn" hidden>
                         <span class="ai-onboard-left">
@@ -461,25 +394,35 @@
                     </div>
 
                     <div class="ai-drawer" id="popAiDrawer" hidden>
-                        <div class="ai-guide" id="popAiGuide" hidden>
-                            <a class="ai-studio-btn" id="popAiStudioBtn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"></a>
-                            <div class="ai-steps-row">
-                                <a class="ai-step-tile ai-step-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
-                                    <span class="ai-step-num">1</span>
-                                    <span class="ai-step-title" id="popAiStep1Title"></span>
-                                    <span class="ai-step-sub" id="popAiStep1Sub"></span>
-                                </a>
-                                <span class="ai-step-arrow" aria-hidden="true">›</span>
-                                <div class="ai-step-tile">
-                                    <span class="ai-step-num">2</span>
-                                    <span class="ai-step-title" id="popAiStep2Title"></span>
-                                    <span class="ai-step-sub" id="popAiStep2Sub"></span>
+                        <div class="ai-guide ai-studio-guide" id="popAiGuide" hidden>
+                            <div class="ai-studio-timeline">
+                                <div class="ai-studio-step">
+                                    <span class="ai-studio-dot ai-studio-dot--blue" aria-hidden="true"></span>
+                                    <div class="ai-studio-step-body">
+                                        <span class="ai-studio-step-text">
+                                            <strong id="popAiStep1Title"></strong>
+                                            <span class="ai-studio-step-sub" id="popAiStep1Sub"></span>
+                                        </span>
+                                        <a class="ai-studio-btn" id="popAiStudioBtn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"></a>
+                                    </div>
                                 </div>
-                                <span class="ai-step-arrow" aria-hidden="true">›</span>
-                                <div class="ai-step-tile">
-                                    <span class="ai-step-num">3</span>
-                                    <span class="ai-step-title" id="popAiStep3Title"></span>
-                                    <span class="ai-step-sub" id="popAiStep3Sub"></span>
+                                <div class="ai-studio-step">
+                                    <span class="ai-studio-dot ai-studio-dot--purple" aria-hidden="true"></span>
+                                    <div class="ai-studio-step-body">
+                                        <span class="ai-studio-step-text">
+                                            <strong id="popAiStep2Title"></strong>
+                                            <span class="ai-studio-step-sub" id="popAiStep2Sub"></span>
+                                        </span>
+                                    </div>
+                                </div>
+                                <div class="ai-studio-step">
+                                    <span class="ai-studio-dot ai-studio-dot--green" aria-hidden="true"></span>
+                                    <div class="ai-studio-step-body">
+                                        <span class="ai-studio-step-text">
+                                            <strong id="popAiStep3Title"></strong>
+                                            <span class="ai-studio-step-sub" id="popAiStep3Sub"></span>
+                                        </span>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -563,10 +506,8 @@
             <footer class="bottom-bar" id="popBottomBar">
                 <button type="button" class="primary-cta" id="popApplyBtn" disabled></button>
                 <div class="util-footer-row">
-                    <span class="shortcuts-hint" id="popShortcutsHint"></span>
                     <div class="util-footer-btns">
                         <button type="button" class="diag-copy-btn" id="popExportLogBtn"></button>
-                        <button type="button" class="diag-copy-btn" id="popDiagCopyBtn"></button>
                     </div>
                 </div>
             </footer>

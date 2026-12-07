@@ -75,26 +75,28 @@
         });
     }
 
+    const NON_TR_ACCENT_MAP = {
+        á: 'a', à: 'a', â: 'a', ä: 'a', ã: 'a', å: 'a',
+        Á: 'A', À: 'A', Â: 'A', Ä: 'A', Ã: 'A', Å: 'A',
+        é: 'e', è: 'e', ê: 'e', ë: 'e',
+        É: 'E', È: 'E', Ê: 'E', Ë: 'E',
+        í: 'i', ì: 'i', î: 'i', ï: 'i',
+        Í: 'İ', Ì: 'İ', Î: 'İ', Ï: 'İ',
+        ó: 'o', ò: 'o', ô: 'o', õ: 'o',
+        Ó: 'O', Ò: 'O', Ô: 'O', Õ: 'O',
+        ú: 'u', ù: 'u', û: 'u',
+        Ú: 'U', Ù: 'U', Û: 'U',
+        ñ: 'n', Ñ: 'N', ý: 'y', Ý: 'Y'
+    };
+    const NON_TR_ACCENT_RE = /[áàâäãåÁÀÂÄÃÅéèêëÉÈÊËíìîïÍÌÎÏóòôõÓÒÔÕúùûÚÙÛñÑýÝ]/g;
+
     /**
      * Strips foreign Latin diacritics (e.g. é, á, í, ó, ú, â, î, û, ñ) that Supertonic's
      * Turkish frontend can mispronounce or skip, while preserving all native Turkish letters
      * (ç, ğ, ı, İ, ö, ş, ü).
      */
     function stripNonTurkishAccents(text) {
-        const map = {
-            á: 'a', à: 'a', â: 'a', ä: 'a', ã: 'a', å: 'a',
-            Á: 'A', À: 'A', Â: 'A', Ä: 'A', Ã: 'A', Å: 'A',
-            é: 'e', è: 'e', ê: 'e', ë: 'e',
-            É: 'E', È: 'E', Ê: 'E', Ë: 'E',
-            í: 'i', ì: 'i', î: 'i', ï: 'i',
-            Í: 'İ', Ì: 'İ', Î: 'İ', Ï: 'İ',
-            ó: 'o', ò: 'o', ô: 'o', õ: 'o',
-            Ó: 'O', Ò: 'O', Ô: 'O', Õ: 'O',
-            ú: 'u', ù: 'u', û: 'u',
-            Ú: 'U', Ù: 'U', Û: 'U',
-            ñ: 'n', Ñ: 'N', ý: 'y', Ý: 'Y'
-        };
-        return String(text || '').replace(/[áàâäãåÁÀÂÄÃÅéèêëÉÈÊËíìîïÍÌÎÏóòôõÓÒÔÕúùûÚÙÛñÑýÝ]/g, (ch) => map[ch] || ch);
+        return String(text || '').replace(NON_TR_ACCENT_RE, (ch) => NON_TR_ACCENT_MAP[ch] || ch);
     }
 
     /**
@@ -245,16 +247,22 @@
         return `${intWords} ${parsed.sepWord} ${fracWords}`;
     }
 
-    function expandTurkishNumbers(text) {
-        const numExpr = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,4})?|\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,4})?|\\d+(?:[.,]\\d{1,4})?';
-        const replaceCurrency = (str, symRe, unitWord) => {
-            const preRe = new RegExp(`(?:^|(?<=[\\s(["'„«-]))${symRe}\\s*(${numExpr})(?!\\d|[.,]\\d)`, 'g');
-            const postRe = new RegExp(`(${numExpr})\\s*${symRe}(?=$|[\\s.,!?;:)"'»’])`, 'g');
-            return str
-                .replace(preRe, (_, n) => `${turkishQuantityToWords(n)} ${unitWord}`)
-                .replace(postRe, (_, n) => `${turkishQuantityToWords(n)} ${unitWord}`);
-        };
+    const TR_NUM_EXPR = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,4})?|\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,4})?|\\d+(?:[.,]\\d{1,4})?';
+    const TR_CURRENCY_PATTERNS = [
+        { symRe: '(?:₺)', unitWord: 'türk lirası' },
+        { symRe: '(?:TL\\b)', unitWord: 'türk lirası' },
+        { symRe: '(?:\\$)', unitWord: 'dolar' },
+        { symRe: '(?:€)', unitWord: 'euro' },
+        { symRe: '(?:£)', unitWord: 'sterlin' }
+    ].map(({ symRe, unitWord }) => ({
+        preRe: new RegExp(`(?:^|(?<=[\\s(["'„«-]))${symRe}\\s*(${TR_NUM_EXPR})(?!\\d|[.,]\\d)`, 'g'),
+        postRe: new RegExp(`(${TR_NUM_EXPR})\\s*${symRe}(?=$|[\\s.,!?;:)"'»’])`, 'g'),
+        unitWord
+    }));
+    const TR_PCT_PRE_RE = new RegExp(`%\\s*(${TR_NUM_EXPR})`, 'g');
+    const TR_PCT_POST_RE = new RegExp(`(${TR_NUM_EXPR})\\s*%`, 'g');
 
+    function expandTurkishNumbers(text) {
         let out = String(text || '');
         // Separate letter+digit(+Turkish suffix) codes like "v2.5" -> "v 2.5", "U-87" -> "u 87", "U87ye" -> "u 87'ye"
         out = out
@@ -278,17 +286,18 @@
             });
 
         // Expand currencies (eliminates unsupported '₺' and naturalizes $, €, £, TL)
-        out = replaceCurrency(out, '(?:₺)', 'türk lirası');
-        out = replaceCurrency(out, '(?:TL\\b)', 'türk lirası');
-        out = replaceCurrency(out, '(?:\\$)', 'dolar');
-        out = replaceCurrency(out, '(?:€)', 'euro');
-        out = replaceCurrency(out, '(?:£)', 'sterlin');
+        for (let ci = 0; ci < TR_CURRENCY_PATTERNS.length; ci += 1) {
+            const pat = TR_CURRENCY_PATTERNS[ci];
+            out = out
+                .replace(pat.preRe, (_, n) => `${turkishQuantityToWords(n)} ${pat.unitWord}`)
+                .replace(pat.postRe, (_, n) => `${turkishQuantityToWords(n)} ${pat.unitWord}`);
+        }
         out = out.replace(/\b(bin|milyon|milyar)\s+TL\b/gi, '$1 türk lirası');
 
         // Expand percentages (%18, %4.5, 18%, 12,5%)
         out = out
-            .replace(new RegExp(`%\\s*(${numExpr})`, 'g'), (_, n) => `yüzde ${turkishQuantityToWords(n)}`)
-            .replace(new RegExp(`(${numExpr})\\s*%`, 'g'), (_, n) => `yüzde ${turkishQuantityToWords(n)}`);
+            .replace(TR_PCT_PRE_RE, (_, n) => `yüzde ${turkishQuantityToWords(n)}`)
+            .replace(TR_PCT_POST_RE, (_, n) => `yüzde ${turkishQuantityToWords(n)}`);
 
         // Expand valid clock times (15:30, 09:05, 12:00) while leaving hh:mm:ss or ratios intact
         out = out.replace(/(?<![:\d])(\d{1,2}):(\d{2})(?![:\d])/g, (full, h, m) => {
@@ -350,35 +359,7 @@
         text = text.normalize('NFKD');
         text = text.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F1E6}-\u{1F1FF}]+/gu, '');
 
-        const replacements = {
-            '–': '-',
-            '‑': '-',
-            '—': '-',
-            '_': ' ',
-            '\u201C': '"',
-            '\u201D': '"',
-            '\u2018': "'",
-            '\u2019': "'",
-            '«': '"',
-            '»': '"',
-            '„': '"',
-            '′': "'",
-            '″': '"',
-            '´': "'",
-            '`': "'",
-            '[': ' ',
-            ']': ' ',
-            '|': ' ',
-            '/': ' ',
-            '#': ' ',
-            '•': ', ',
-            '·': ' ',
-            '→': ' ',
-            '←': ' '
-        };
-        for (const [k, v] of Object.entries(replacements)) {
-            text = text.replaceAll(k, v);
-        }
+        text = text.replace(PREPROCESS_CHAR_RE, (ch) => PREPROCESS_CHAR_MAP[ch] || ch);
 
         text = text.replace(/[♥☆♡©®™\\₺]/g, '');
         text = text
@@ -553,24 +534,24 @@
 
     function trimAndFadePcm(pcm, sampleRate) {
         if (!pcm || pcm.length === 0) return pcm;
-        const threshold = 0.0042;
+        const threshold = 0.0026;
         let first = 0;
         while (first < pcm.length && Math.abs(pcm[first]) < threshold) first += 1;
         if (first >= pcm.length) return pcm;
         let last = pcm.length - 1;
         while (last > first && Math.abs(pcm[last]) < threshold) last -= 1;
 
-        const leadPad = Math.round(sampleRate * 0.005);
-        const trailPad = Math.round(sampleRate * 0.009);
+        const leadPad = Math.round(sampleRate * 0.008);
+        const trailPad = Math.round(sampleRate * 0.014);
         const start = Math.max(0, first - leadPad);
         const end = Math.min(pcm.length, last + 1 + trailPad);
         const out = pcm.slice(start, end);
 
-        const fadeIn = Math.min(Math.round(sampleRate * 0.005), Math.floor(out.length / 4));
+        const fadeIn = Math.min(Math.round(sampleRate * 0.007), Math.floor(out.length / 4));
         for (let i = 0; i < fadeIn; i += 1) {
             out[i] *= 0.5 * (1 - Math.cos((Math.PI * i) / fadeIn));
         }
-        const fadeOut = Math.min(Math.round(sampleRate * 0.010), Math.floor(out.length / 4));
+        const fadeOut = Math.min(Math.round(sampleRate * 0.012), Math.floor(out.length / 4));
         for (let i = 0; i < fadeOut; i += 1) {
             out[out.length - 1 - i] *= 0.5 * (1 - Math.cos((Math.PI * i) / fadeOut));
         }
@@ -578,9 +559,9 @@
     }
 
     /**
-     * Trims excessive mid-utterance pauses/silences from already-trimmed PCM down to ~42ms
-     * using raised-cosine crossfades inside low-energy gaps, shrinking fast dialogue naturally
-     * without speeding up articulation.
+     * Trims excessive mid-utterance pauses/silences from already-trimmed PCM down to ~55ms
+     * using 12ms raised-cosine crossfades inside true low-energy silence gaps (>=110ms)
+     * so natural Turkish unvoiced stop closures and soft consonants stay intact.
      */
     function compactInternalPauses(pcm, sampleRate, targetDurationSec) {
         if (!pcm || pcm.length === 0 || !Number.isFinite(sampleRate) || sampleRate <= 0) return pcm;
@@ -591,9 +572,9 @@
 
         const frameSamples = Math.max(1, Math.round(sampleRate * 0.005));
         const marginSamples = Math.round(sampleRate * 0.035);
-        const minRunFrames = 15; // >= 75ms pause to avoid cutting natural stop-consonant closures
-        const minKeepSamples = Math.round(sampleRate * 0.042);
-        const xfadeSamples = Math.round(sampleRate * 0.006);
+        const minRunFrames = 22; // >= 110ms true silence to avoid cutting stop-consonant closures
+        const minKeepSamples = Math.round(sampleRate * 0.055);
+        const xfadeSamples = Math.round(sampleRate * 0.012);
 
         if (pcm.length <= marginSamples * 2 + frameSamples * minRunFrames) return pcm;
 
@@ -601,16 +582,17 @@
         let runStartFrame = -1;
         let runFrames = 0;
 
+        const silenceSumSqThr = 0.0038 * 0.0038 * frameSamples;
         for (let pos = marginSamples; pos + frameSamples <= pcm.length - marginSamples; pos += frameSamples) {
             let sumSq = 0;
             let peak = 0;
             for (let k = 0; k < frameSamples; k += 1) {
-                const a = Math.abs(pcm[pos + k]);
+                const v = pcm[pos + k];
+                const a = v < 0 ? -v : v;
                 if (a > peak) peak = a;
-                sumSq += a * a;
+                sumSq += v * v;
             }
-            const rms = Math.sqrt(sumSq / frameSamples);
-            if (rms < 0.0072 && peak < 0.019) {
+            if (sumSq < silenceSumSqThr && peak < 0.011) {
                 if (runStartFrame < 0) runStartFrame = pos;
                 runFrames += 1;
             } else {
@@ -690,51 +672,120 @@
         return dstCursor === out.length ? out : out.slice(0, dstCursor);
     }
 
-    function runWsolaPass(pcm, sampleRate, passSpeed) {
-        if (!pcm || pcm.length === 0 || !Number.isFinite(passSpeed) || passSpeed <= 1.015) {
+    const PREPROCESS_CHAR_MAP = {
+        '–': '-',
+        '‑': '-',
+        '—': '-',
+        '_': ' ',
+        '\u201C': '"',
+        '\u201D': '"',
+        '\u2018': "'",
+        '\u2019': "'",
+        '«': '"',
+        '»': '"',
+        '„': '"',
+        '′': "'",
+        '″': '"',
+        '´': "'",
+        '`': "'",
+        '[': ' ',
+        ']': ' ',
+        '|': ' ',
+        '/': ' ',
+        '#': ' ',
+        '•': ', ',
+        '·': ' ',
+        '→': ' ',
+        '←': ' '
+    };
+    const PREPROCESS_CHAR_RE = /[–‑—_\u201C\u201D\u2018\u2019«»„′″´`[\]|/#•·→←]/g;
+    const WSOLA_FADE_CACHE = new Map();
+
+    function getWsolaFadeTables(ovLen) {
+        let tables = WSOLA_FADE_CACHE.get(ovLen);
+        if (!tables) {
+            const fadeIn = new Float32Array(ovLen);
+            const fadeOut = new Float32Array(ovLen);
+            const denom = Math.max(1, ovLen - 1);
+            for (let i = 0; i < ovLen; i += 1) {
+                const w = 0.5 * (1 - Math.cos((Math.PI * i) / denom));
+                fadeIn[i] = w;
+                fadeOut[i] = 1 - w;
+            }
+            tables = { fadeIn, fadeOut };
+            WSOLA_FADE_CACHE.set(ovLen, tables);
+        }
+        return tables;
+    }
+
+    function runWsolaPass(pcm, sampleRate, passSpeed, allowSubarray = false) {
+        if (!pcm || pcm.length === 0 || !Number.isFinite(passSpeed) || (passSpeed >= 0.985 && passSpeed <= 1.015)) {
             return pcm;
         }
-        const winLen = Math.round(sampleRate * 0.032);
-        const ovLen = Math.round(sampleRate * 0.010);
-        const synHop = winLen - ovLen;
-        const searchHalf = Math.round(sampleRate * 0.006);
+        const winLen = Math.round(sampleRate * 0.044);     // 44ms window spans multiple pitch periods cleanly
+        const ovLen = Math.round(sampleRate * 0.016);      // 16ms raised-cosine overlap prevents splice roughness
+        const synHop = winLen - ovLen;                     // 28ms synthesis hop
+        const searchHalf = Math.round(sampleRate * 0.014); // +/- 14ms search covers pitch down to ~71 Hz
 
         if (pcm.length <= winLen * 2) return pcm;
 
         const outLen = Math.max(winLen, Math.round(pcm.length / passSpeed));
         const out = new Float32Array(outLen + winLen);
-
-        const fadeIn = new Float32Array(ovLen);
-        const fadeOut = new Float32Array(ovLen);
-        for (let i = 0; i < ovLen; i += 1) {
-            const w = 0.5 * (1 - Math.cos((Math.PI * i) / ovLen));
-            fadeIn[i] = w;
-            fadeOut[i] = 1 - w;
-        }
+        const { fadeIn, fadeOut } = getWsolaFadeTables(ovLen);
 
         out.set(pcm.subarray(0, winLen), 0);
         let outPos = synHop;
         let inPosFloat = synHop * passSpeed;
+        const invSearchHalf = searchHalf > 0 ? (1 / searchHalf) : 0;
 
         while (outPos + winLen < out.length && Math.round(inPosFloat) + winLen < pcm.length) {
             const nominal = Math.round(inPosFloat);
             const lo = Math.max(0, nominal - searchHalf);
             const hi = Math.min(pcm.length - winLen, nominal + searchHalf);
 
-            let bestOffset = nominal;
-            let bestScore = -1e18;
+            // Precompute normA once per synthesis hop (constant across all ~41 candidates)
+            let normA = 1e-9;
+            for (let k = 0; k < ovLen; k += 2) {
+                const a = out[outPos + k];
+                normA += a * a;
+            }
+            const invSqrtNormA = 1 / Math.sqrt(normA);
+
+            let bestOffset = Math.max(lo, Math.min(hi, nominal));
+            let bestWeightedScore = -2;
+            // Soft quadratic preference toward `nominal` breaks trivial-identity stick-slip
+            // smoothly across pitch periods without ever banning phase-locked `naturalNext`.
             for (let cand = lo; cand <= hi; cand += 4) {
                 let dot = 0;
-                let norm = 1e-6;
-                for (let k = 0; k < ovLen; k += 4) {
-                    const a = out[outPos + k];
+                let normB = 1e-9;
+                for (let k = 0; k < ovLen; k += 2) {
                     const b = pcm[cand + k];
-                    dot += a * b;
-                    norm += b * b;
+                    dot += out[outPos + k] * b;
+                    normB += b * b;
                 }
-                const score = dot / Math.sqrt(norm);
-                if (score > bestScore) {
-                    bestScore = score;
+                const dNorm = (cand - nominal) * invSearchHalf;
+                const weighted = (dot * invSqrtNormA) / Math.sqrt(normB) - 0.06 * dNorm * dNorm;
+                if (weighted > bestWeightedScore) {
+                    bestWeightedScore = weighted;
+                    bestOffset = cand;
+                }
+            }
+            // 1-sample fine phase refinement around bestOffset avoids 4-sample harmonic smear
+            const fineLo = Math.max(lo, bestOffset - 3);
+            const fineHi = Math.min(hi, bestOffset + 3);
+            for (let cand = fineLo; cand <= fineHi; cand += 1) {
+                if (cand === bestOffset) continue;
+                let dot = 0;
+                let normB = 1e-9;
+                for (let k = 0; k < ovLen; k += 2) {
+                    const b = pcm[cand + k];
+                    dot += out[outPos + k] * b;
+                    normB += b * b;
+                }
+                const dNorm = (cand - nominal) * invSearchHalf;
+                const weighted = (dot * invSqrtNormA) / Math.sqrt(normB) - 0.06 * dNorm * dNorm;
+                if (weighted > bestWeightedScore) {
+                    bestWeightedScore = weighted;
                     bestOffset = cand;
                 }
             }
@@ -749,7 +800,7 @@
         }
 
         const actualLen = Math.min(out.length, outPos + ovLen);
-        const result = out.slice(0, actualLen);
+        const result = allowSubarray ? out.subarray(0, actualLen) : out.slice(0, actualLen);
         const tailFade = Math.min(ovLen, Math.floor(result.length / 4));
         for (let i = 0; i < tailFade; i += 1) {
             result[result.length - 1 - i] *= 0.5 * (1 - Math.cos((Math.PI * i) / tailFade));
@@ -758,21 +809,20 @@
     }
 
     /**
-     * Pure-JS Waveform Similarity Overlap-Add (WSOLA) time-scale compression.
-     * Uses single-pass WSOLA up to 1.38x and two-stage cascaded WSOLA up to 1.95x
-     * so pitch stays natural and no analysis frames are skipped.
+     * Pure-JS Waveform Similarity Overlap-Add (WSOLA) time-scale modifier (0.75x..1.95x).
+     * Gently stretches (<0.985x) or compresses (>1.015x) speech while keeping pitch natural.
      */
     function timeScalePcmWsola(pcm, sampleRate, speed) {
-        if (!pcm || pcm.length === 0 || !Number.isFinite(speed) || speed <= 1.015) {
+        if (!pcm || pcm.length === 0 || !Number.isFinite(speed) || (speed >= 0.985 && speed <= 1.015)) {
             return pcm;
         }
-        const safeSpeed = Math.min(MAX_WSOLA_SPEED, speed);
+        const safeSpeed = Math.max(0.75, Math.min(MAX_WSOLA_SPEED, speed));
         if (safeSpeed <= SINGLE_PASS_WSOLA_MAX) {
-            return runWsolaPass(pcm, sampleRate, safeSpeed);
+            return runWsolaPass(pcm, sampleRate, safeSpeed, false);
         }
         const passSpeed = Math.sqrt(safeSpeed);
-        const mid = runWsolaPass(pcm, sampleRate, passSpeed);
-        return runWsolaPass(mid, sampleRate, passSpeed);
+        const mid = runWsolaPass(pcm, sampleRate, passSpeed, true);
+        return runWsolaPass(mid, sampleRate, passSpeed, false);
     }
 
     const api = {

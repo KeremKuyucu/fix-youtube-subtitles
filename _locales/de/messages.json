@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "Fix YouTube Subtitles (Untertitel Korrektur)"
+    "message": "Fix YouTube Subtitles (Untertitel-Fix + KI-Dubbing)"
   },
   "extDesc": {
     "message": "Strukturiert automatisch übersetzte YouTube-Untertitel direkt im Browser in saubere, gut lesbare Sätze um."

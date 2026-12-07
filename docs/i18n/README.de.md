@@ -1,25 +1,15 @@
 [🇬🇧 English](../../README.md) · [🇹🇷 Türkçe](README.tr.md) · [🇪🇸 Español](README.es.md) · **🇩🇪 Deutsch** · [🇫🇷 Français](README.fr.md) · [🇧🇷 Português](README.pt.md) · [🇮🇹 Italiano](README.it.md) · [🇳🇱 Nederlands](README.nl.md) · [🇷🇺 Русский](README.ru.md) · [🇸🇦 العربية](README.ar.md) · [🇯🇵 日本語](README.ja.md) · [🇰🇷 한국어](README.ko.md) · [🇨🇳 简体中文](README.zh.md) · [🇮🇳 हिन्दी](README.hi.md) · [🇵🇱 Polski](README.pl.md) · [🇺🇦 Українська](README.uk.md) · [🇸🇪 Svenska](README.sv.md) · [🇮🇩 Indonesia](README.id.md)
 
-# Fix YouTube Subtitles
+# Fix YouTube Subtitles (Untertitel-Fix + KI-Dubbing)
 
 Wandelt YouTubes zerstückelte automatisch übersetzte Untertitel direkt im Browser in saubere, flüssig lesbare Sätze um.
 
 <p align="left">
-  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich">
-    <img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store&color=0ea5e9" alt="Chrome Web Store" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases">
-    <img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&label=Downloads&color=7c3aed" alt="Downloads" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest">
-    <img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Version&color=10b981" alt="Version" />
-  </a>
-  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers">
-    <img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Sterne&color=f59e0b" alt="Sterne" />
-  </a>
-  <a href="../../LICENSE">
-    <img src="https://img.shields.io/github/license/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&label=Lizenz&color=3b82f6" alt="Lizenz" />
-  </a>
+  <a href="https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich"><img src="https://img.shields.io/chrome-web-store/v/mofinhcilgbdlokjhjjkabineafjoich?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome&color=0ea5e9" alt="Chrome Web Store" /></a>
+  <a href="https://addons.mozilla.org/firefox/addon/fix-youtube-subtitles/"><img src="https://img.shields.io/amo/v/fix-youtube-subtitles?style=for-the-badge&logo=firefoxbrowser&logoColor=white&label=Firefox&color=ff7139" alt="Firefox Add-ons" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest"><img src="https://img.shields.io/github/v/release/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=Version&color=10b981" alt="Version" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/releases"><img src="https://img.shields.io/github/downloads/gitcodeci19/fix-youtube-subtitles/total?style=for-the-badge&logo=github&logoColor=white&label=Downloads&color=7c3aed" alt="Downloads" /></a>
+  <a href="https://github.com/gitcodeci19/fix-youtube-subtitles/stargazers"><img src="https://img.shields.io/github/stars/gitcodeci19/fix-youtube-subtitles?style=for-the-badge&logo=github&logoColor=white&label=Sterne&color=f59e0b" alt="Sterne" /></a>
 </p>
 
 <table>
@@ -33,10 +23,18 @@ Wandelt YouTubes zerstückelte automatisch übersetzte Untertitel direkt im Brow
   </tr>
 </table>
 
-## Installation (Chrome / Edge / Brave)
+## Installation
 
-**Empfohlen:** Direkt über den **[Chrome Web Store](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** installieren.
+| Browser | Offizieller Store |
+| :--- | :--- |
+| **Chrome / Edge / Brave** | **[Im Chrome Web Store installieren →](https://chromewebstore.google.com/detail/mofinhcilgbdlokjhjjkabineafjoich)** |
+| **Firefox** | **[Bei Firefox Add-ons installieren →](https://addons.mozilla.org/firefox/addon/fix-youtube-subtitles/)** |
 
-1. Lade `Fix-YouTube-Subtitles-v1.0.3.zip` unter **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** herunter und entpacke das Archiv.
-2. Öffne `chrome://extensions` und aktiviere den **Entwicklermodus**.
-3. Klicke auf **Entpackte Erweiterung laden** und wähle den Ordner aus.
+<details>
+<summary><strong>Manuelle Installation (ZIP)</strong></summary>
+
+1. Lade `Fix-YouTube-Subtitles-v1.1.0-Chrome (Subtitle Fix - AI Dubbing).zip` oder `Fix-YouTube-Subtitles-v1.1.0-Mozilla (Subtitle Fix - AI Dubbing).zip` unter **[Releases](https://github.com/gitcodeci19/fix-youtube-subtitles/releases/latest)** herunter und entpacke das Archiv.
+2. **Chrome / Edge / Brave:** Öffne `chrome://extensions`, aktiviere den **Entwicklermodus**, klicke auf **Entpackte Erweiterung laden** und wähle den Ordner.
+3. **Firefox:** Öffne `about:debugging#/runtime/this-firefox`, klicke auf **Temporäres Add-on laden…** und wähle `manifest.json`.
+
+</details>

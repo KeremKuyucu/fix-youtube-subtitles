@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "Fix YouTube Subtitles (YouTube 字幕修正)"
+    "message": "Fix YouTube Subtitles (字幕修正 + AI吹き替え)"
   },
   "extDesc": {
     "message": "YouTubeの自動翻訳字幕をブラウザ内で直接、言語構造に合った読みやすい自然な文章に整えます。"

@@ -118,12 +118,37 @@
     const fullSpecIm = new Float32Array(MDX_N_FFT);
     const outFrameRe = new Float32Array(MDX_N_FFT);
     const outFrameIm = new Float32Array(MDX_N_FFT);
+    const TOTAL_PADDED_LEN = MDX_CHUNK_SAMPLES + 2 * MDX_PAD;
+    const stftFrameScratch = new Float32Array(MDX_N_FFT);
+    const padScratch = new Float32Array(TOTAL_PADDED_LEN);
+    const istftAccScratch = new Float32Array(TOTAL_PADDED_LEN);
+    let cachedInvWsum = null;
+
+    function getInvWsumTable() {
+        if (cachedInvWsum) return cachedInvWsum;
+        const wsum = new Float32Array(TOTAL_PADDED_LEN);
+        for (let t = 0; t < MDX_DIM_T; t += 1) {
+            const start = t * MDX_HOP;
+            for (let i = 0; i < MDX_N_FFT; i += 1) {
+                wsum[start + i] += HANN_WIN2[i];
+            }
+        }
+        const inv = new Float32Array(MDX_CHUNK_SAMPLES);
+        for (let i = 0; i < MDX_CHUNK_SAMPLES; i += 1) {
+            const d = wsum[MDX_PAD + i];
+            inv[i] = d > 1e-8 ? (1 / d) : 0;
+        }
+        cachedInvWsum = inv;
+        return inv;
+    }
 
     /**
      * Mixed-radix 5 x 1024 complex FFT/iFFT of length 5120.
      * X[k + r*1024] = sum_{m=0..4} W_5^{r*m} * (W_5120^{m*k} * FFT_1024(x[5*n + m])[k]).
+     * Pass `maxBands = 2` for forward STFT (only bins 0..2047 needed) and `outIm = null`
+     * for Hermitian real-valued iSTFT to skip redundant imaginary sums.
      */
-    function fft5120(inRe, inIm, outRe, outIm, inverse) {
+    function fft5120(inRe, inIm, outRe, outIm, inverse, maxBands = RADIX5) {
         const sign = inverse ? -1 : 1;
         for (let m = 0; m < RADIX5; m += 1) {
             const sr = subRe[m];
@@ -154,26 +179,37 @@
         const r3 = subRe[3], i3 = subIm[3];
         const r4 = subRe[4], i4 = subIm[4];
 
-        for (let r = 0; r < RADIX5; r += 1) {
+        for (let r = 0; r < maxBands; r += 1) {
             const wBase = r * RADIX5;
             const c1 = W5_COS[wBase + 1], s1 = sign * W5_SIN[wBase + 1];
             const c2 = W5_COS[wBase + 2], s2 = sign * W5_SIN[wBase + 2];
             const c3 = W5_COS[wBase + 3], s3 = sign * W5_SIN[wBase + 3];
             const c4 = W5_COS[wBase + 4], s4 = sign * W5_SIN[wBase + 4];
             const dstBase = r * N2;
-            for (let k = 0; k < N2; k += 1) {
-                const reSum = r0[k]
-                    + (r1[k] * c1 - i1[k] * s1)
-                    + (r2[k] * c2 - i2[k] * s2)
-                    + (r3[k] * c3 - i3[k] * s3)
-                    + (r4[k] * c4 - i4[k] * s4);
-                const imSum = i0[k]
-                    + (r1[k] * s1 + i1[k] * c1)
-                    + (r2[k] * s2 + i2[k] * c2)
-                    + (r3[k] * s3 + i3[k] * c3)
-                    + (r4[k] * s4 + i4[k] * c4);
-                outRe[dstBase + k] = reSum * scale;
-                outIm[dstBase + k] = imSum * scale;
+            if (outIm) {
+                for (let k = 0; k < N2; k += 1) {
+                    const reSum = r0[k]
+                        + (r1[k] * c1 - i1[k] * s1)
+                        + (r2[k] * c2 - i2[k] * s2)
+                        + (r3[k] * c3 - i3[k] * s3)
+                        + (r4[k] * c4 - i4[k] * s4);
+                    const imSum = i0[k]
+                        + (r1[k] * s1 + i1[k] * c1)
+                        + (r2[k] * s2 + i2[k] * c2)
+                        + (r3[k] * s3 + i3[k] * c3)
+                        + (r4[k] * s4 + i4[k] * c4);
+                    outRe[dstBase + k] = reSum * scale;
+                    outIm[dstBase + k] = imSum * scale;
+                }
+            } else {
+                for (let k = 0; k < N2; k += 1) {
+                    const reSum = r0[k]
+                        + (r1[k] * c1 - i1[k] * s1)
+                        + (r2[k] * c2 - i2[k] * s2)
+                        + (r3[k] * c3 - i3[k] * s3)
+                        + (r4[k] * c4 - i4[k] * s4);
+                    outRe[dstBase + k] = reSum * scale;
+                }
             }
         }
     }
@@ -181,12 +217,13 @@
     /**
      * Reflect-pads a 1D waveform by `MDX_PAD` on both sides, matching torch.stft(center=True).
      */
-    function reflectPadChunk(src) {
+    function reflectPadChunk(src, dst = null) {
         const n = MDX_CHUNK_SAMPLES;
-        const padded = new Float32Array(n + 2 * MDX_PAD);
+        const padded = dst || new Float32Array(TOTAL_PADDED_LEN);
         const copyLen = Math.min(n, src.length);
-        for (let i = 0; i < copyLen; i += 1) {
-            padded[MDX_PAD + i] = src[i];
+        padded.set(copyLen === src.length ? src : src.subarray(0, copyLen), MDX_PAD);
+        if (copyLen < n) {
+            padded.fill(0, MDX_PAD + copyLen, MDX_PAD + n);
         }
         for (let i = 0; i < MDX_PAD; i += 1) {
             const leftIdx = MDX_PAD - i;
@@ -204,11 +241,11 @@
     function stftStereoToMdxTensor(left44k, right44k) {
         const planeStride = MDX_DIM_F * MDX_DIM_T;
         const tensorData = new Float32Array(4 * planeStride);
-        const frameBuf = new Float32Array(MDX_N_FFT);
+        const frameBuf = stftFrameScratch;
 
         const channels = [left44k, right44k];
         for (let ch = 0; ch < 2; ch += 1) {
-            const padded = reflectPadChunk(channels[ch]);
+            const padded = reflectPadChunk(channels[ch], padScratch);
             const rePlaneOffset = (ch * 2) * planeStride;
             const imPlaneOffset = (ch * 2 + 1) * planeStride;
 
@@ -217,7 +254,7 @@
                 for (let i = 0; i < MDX_N_FFT; i += 1) {
                     frameBuf[i] = padded[start + i] * HANN_WIN[i];
                 }
-                fft5120(frameBuf, null, outFrameRe, outFrameIm, false);
+                fft5120(frameBuf, null, outFrameRe, outFrameIm, false, 2);
                 for (let f = 0; f < MDX_DIM_F; f += 1) {
                     const idx = f * MDX_DIM_T + t;
                     tensorData[rePlaneOffset + idx] = outFrameRe[f];
@@ -234,18 +271,10 @@
      */
     function istftMdxTensorToStereo(outData, outLen = MDX_CHUNK_SAMPLES, compensate = MDX_COMPENSATE) {
         const planeStride = MDX_DIM_F * MDX_DIM_T;
-        const totalPaddedLen = MDX_CHUNK_SAMPLES + 2 * MDX_PAD;
-        const wsum = new Float32Array(totalPaddedLen);
-        for (let t = 0; t < MDX_DIM_T; t += 1) {
-            const start = t * MDX_HOP;
-            for (let i = 0; i < MDX_N_FFT; i += 1) {
-                wsum[start + i] += HANN_WIN2[i];
-            }
-        }
-
+        const invWsum = getInvWsumTable();
         const safeOutLen = Math.max(1, Math.min(MDX_CHUNK_SAMPLES, outLen | 0));
         const results = [new Float32Array(safeOutLen), new Float32Array(safeOutLen)];
-        const acc = new Float32Array(totalPaddedLen);
+        const acc = istftAccScratch;
 
         for (let ch = 0; ch < 2; ch += 1) {
             acc.fill(0);
@@ -269,7 +298,7 @@
                     fullSpecRe[MDX_N_FFT - f] = re;
                     fullSpecIm[MDX_N_FFT - f] = -im;
                 }
-                fft5120(fullSpecRe, fullSpecIm, outFrameRe, outFrameIm, true);
+                fft5120(fullSpecRe, fullSpecIm, outFrameRe, null, true, RADIX5);
                 const start = t * MDX_HOP;
                 for (let i = 0; i < MDX_N_FFT; i += 1) {
                     acc[start + i] += outFrameRe[i] * HANN_WIN[i];
@@ -278,8 +307,8 @@
 
             const dst = results[ch];
             for (let i = 0; i < safeOutLen; i += 1) {
-                const denom = wsum[MDX_PAD + i];
-                const val = denom > 1e-8 ? (acc[MDX_PAD + i] / denom) * compensate : 0;
+                const invD = invWsum[i];
+                const val = invD > 0 ? acc[MDX_PAD + i] * invD * compensate : 0;
                 dst[i] = val > 1 ? 1 : (val < -1 ? -1 : val);
             }
         }
