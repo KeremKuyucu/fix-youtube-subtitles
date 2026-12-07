@@ -30,10 +30,6 @@ YouTube'un bozuk otomatik altyazılarını düzeltir ve 18 dilde **ücretsiz ço
   <img src="../screenshots/tr/03-ai-dubbing.png" alt="Karaoke Altyazılı AI Dublaj ve Stüdyo Ses Seçimi" />
 </p>
 
-## Türkçe Dublaj Demo
-
-https://github.com/user-attachments/assets/646641cc-7738-4e52-9beb-c48b45180acc
-
 ## Kurulum
 
 | Tarayıcı | Resmî Mağaza |
