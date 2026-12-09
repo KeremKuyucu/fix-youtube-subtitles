@@ -2724,23 +2724,23 @@
                 };
             }
             const hasMoreFallbacks = fi + 1 < failoverChain.length;
-            // Fast-fail overloaded preview gemini-3.8-flash (9.5-11s) and demote for 120s/90s so
-            // subsequent windows jump straight to fast, accurate gemini-3.5-flash (5-11s) instead
-            // of hanging 20s per window. Never put a timeout cooldown on gemini-3.5-flash so it is
-            // never skipped into weak flash-lite on the next window!
+            // Fast-fail overloaded align models and demote for 10 min on timeout (5 min on 5xx)
+            // so subsequent windows jump immediately to healthy gemini-3.5-flash-lite (~1.5-3.5s)
+            // instead of stalling playback mid-video with repeated 10-15s dead timeouts.
             if (mdl === AUDIO_ALIGN_GEMINI_MODEL && hasMoreFallbacks) {
-                const fastPrimaryMs = isBackgroundLookaheadWin ? 11000 : 9500;
+                const fastPrimaryMs = isBackgroundLookaheadWin ? 7000 : 6000;
                 return {
-                    timeoutMs: forceFullCoverage ? Math.min(fastPrimaryMs, 10000) : fastPrimaryMs,
-                    cooldownOnTimeoutMs: 120000,
-                    cooldownOnServerErrorMs: 90000
+                    timeoutMs: forceFullCoverage ? Math.min(fastPrimaryMs, 6500) : fastPrimaryMs,
+                    cooldownOnTimeoutMs: 600000,
+                    cooldownOnServerErrorMs: 300000
                 };
             }
             if (mdl === SECONDARY_AUDIO_ALIGN_GEMINI_MODEL && hasMoreFallbacks) {
-                const secMs = isBackgroundLookaheadWin ? 15000 : 13500;
+                const secMs = isBackgroundLookaheadWin ? 8500 : 7500;
                 return {
-                    timeoutMs: forceFullCoverage ? Math.min(secMs, 13000) : secMs,
-                    cooldownOnTimeoutMs: secondaryAlignConsecTimeouts >= 1 ? 60000 : 0
+                    timeoutMs: forceFullCoverage ? Math.min(secMs, 7500) : secMs,
+                    cooldownOnTimeoutMs: secondaryAlignConsecTimeouts >= 1 ? 600000 : 0,
+                    cooldownOnServerErrorMs: 300000
                 };
             }
             let timeoutMs = isBackgroundLookaheadWin
