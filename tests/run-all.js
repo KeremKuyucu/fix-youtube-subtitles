@@ -9814,6 +9814,263 @@ test('84. Instant 0ms Mid-Side vocal bridge, MSE ring mid-video hydration, parti
     );
 });
 
+test('85. Live premature turnComplete guard (audio vs guided) & key-scoped transient cooldown backoff', async () => {
+    const ltModPath = require.resolve(path.join(ROOT, 'src', 'live-translate.js'));
+    delete require.cache[ltModPath];
+    const lt = require(ltModPath);
+    const in16k = new Float32Array(16000 * 1.2);
+    for (let i = 0; i < in16k.length; i += 1) in16k[i] = 0.25 * Math.sin(i * 0.05);
+    const clause1Pcm = new Float32Array(2400).fill(0.2);
+    const clause2Pcm = new Float32Array(2400).fill(-0.2);
+    const clause1B64 = lt.bytesToBase64(lt.float32ToInt16PcmBytes(clause1Pcm));
+    const clause2B64 = lt.bytesToBase64(lt.float32ToInt16PcmBytes(clause2Pcm));
+
+    // 85a. mode=audio ignores early turnComplete before audioStreamEnd and collects clause #2 without truncation
+    let audioSawStreamEnd = false;
+    class MockEarlyTurnAudioWs {
+        constructor() {
+            this.readyState = 0;
+            this._pcmFrames = 0;
+            setTimeout(() => {
+                this.readyState = 1;
+                if (this.onopen) this.onopen();
+            }, 2);
+        }
+        send(raw) {
+            const msg = JSON.parse(raw);
+            if (msg.setup) {
+                setTimeout(() => this.onmessage && this.onmessage({ data: JSON.stringify({ setupComplete: {} }) }), 2);
+                return;
+            }
+            if (msg.realtimeInput && msg.realtimeInput.audio) {
+                this._pcmFrames += 1;
+                if (this._pcmFrames === 2) {
+                    // Premature clause #1 audio + turnComplete BEFORE audioStreamEnd
+                    setTimeout(() => {
+                        if (this.readyState !== 1 || !this.onmessage) return;
+                        this.onmessage({
+                            data: JSON.stringify({
+                                serverContent: {
+                                    outputTranscription: { text: 'Birinci cümle.' },
+                                    modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: clause1B64 } }] },
+                                    turnComplete: true
+                                }
+                            })
+                        });
+                    }, 2);
+                }
+                return;
+            }
+            if (msg.realtimeInput && msg.realtimeInput.audioStreamEnd) {
+                audioSawStreamEnd = true;
+                // Clause #2 arrives only after full PCM + audioStreamEnd
+                setTimeout(() => {
+                    if (this.readyState !== 1 || !this.onmessage) return;
+                    this.onmessage({
+                        data: JSON.stringify({
+                            serverContent: {
+                                outputTranscription: { text: ' İkinci cümle.' },
+                                modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: clause2B64 } }] },
+                                turnComplete: true
+                            }
+                        })
+                    });
+                }, 5);
+            }
+        }
+        close() { this.readyState = 3; }
+    }
+    const audioPool = new lt.LiveKeyPool(['keyAudioTest01']);
+    const audioRes = await lt.translateSegmentWithKeyPool(audioPool, {
+        pcm16Float32: in16k,
+        targetLang: 'tr',
+        scriptMode: 'audio',
+        pacedIntervalMs: 10,
+        silenceHeartbeatMs: 10,
+        maxTrailingSilenceFrames: 2,
+        WebSocketCtor: MockEarlyTurnAudioWs
+    });
+    assert.strictEqual(
+        audioSawStreamEnd,
+        true,
+        `mode=audio must finish uploading PCM + audioStreamEnd despite early turnComplete (${JSON.stringify({ audioSawStreamEnd, silent: audioRes.silentInput, out: audioRes.outputText, pcmLen: audioRes.pcm && audioRes.pcm.length })})`
+    );
+    assert.ok(audioRes.outputText.includes('Birinci cümle.') && audioRes.outputText.includes('İkinci cümle.'), 'mode=audio must preserve both clauses');
+    assert.ok(audioRes.pcm.length >= clause1Pcm.length + clause2Pcm.length, 'mode=audio must keep audio from both clauses');
+
+    // 85b. mode=guided honors turnComplete immediately without uploading remaining PCM frames (prevents duplicate read)
+    const guidedIn16k = new Float32Array(16000 * 2.5);
+    for (let i = 0; i < guidedIn16k.length; i += 1) guidedIn16k[i] = 0.25 * Math.sin(i * 0.05);
+    let guidedFramesSent = 0;
+    class MockGuidedEarlyTurnWs {
+        constructor() {
+            this.readyState = 0;
+            this._pcmFrames = 0;
+            setTimeout(() => {
+                this.readyState = 1;
+                if (this.onopen) this.onopen();
+            }, 2);
+        }
+        send(raw) {
+            const msg = JSON.parse(raw);
+            if (msg.setup) {
+                setTimeout(() => this.onmessage && this.onmessage({ data: JSON.stringify({ setupComplete: {} }) }), 2);
+                return;
+            }
+            if (msg.realtimeInput && msg.realtimeInput.audio) {
+                this._pcmFrames += 1;
+                guidedFramesSent += 1;
+                if (this._pcmFrames === 2) {
+                    setTimeout(() => {
+                        if (this.readyState !== 1 || !this.onmessage) return;
+                        this.onmessage({
+                            data: JSON.stringify({
+                                serverContent: {
+                                    outputTranscription: { text: 'Tamamlandı.' },
+                                    modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: clause1B64 } }] },
+                                    turnComplete: true
+                                }
+                            })
+                        });
+                    }, 2);
+                }
+                return;
+            }
+        }
+        close() { this.readyState = 3; }
+    }
+    const guidedPool = new lt.LiveKeyPool(['keyGuidedTest01']);
+    const guidedRes = await lt.translateSegmentWithKeyPool(guidedPool, {
+        pcm16Float32: guidedIn16k,
+        targetLang: 'tr',
+        scriptMode: 'guided',
+        guidedScript: 'Tamamlandı.',
+        pacedIntervalMs: 40,
+        silenceHeartbeatMs: 40,
+        maxTrailingSilenceFrames: 4,
+        WebSocketCtor: MockGuidedEarlyTurnWs
+    });
+    assert.ok(guidedFramesSent <= 4, `mode=guided must stop uploading on turnComplete instead of streaming all 14 frames (sent ${guidedFramesSent})`);
+    assert.strictEqual(guidedRes.outputText, 'Tamamlandı.', 'mode=guided must not duplicate spoken output');
+
+    // 85c. mode=audio with silent remainder after early turnComplete settles via post-stream tail (~3s), never hanging 20s
+    let silentTailSawStreamEnd = false;
+    class MockSilentRemainderWs {
+        constructor() {
+            this.readyState = 0;
+            this._pcmFrames = 0;
+            setTimeout(() => {
+                this.readyState = 1;
+                if (this.onopen) this.onopen();
+            }, 2);
+        }
+        send(raw) {
+            const msg = JSON.parse(raw);
+            if (msg.setup) {
+                setTimeout(() => this.onmessage && this.onmessage({ data: JSON.stringify({ setupComplete: {} }) }), 2);
+                return;
+            }
+            if (msg.realtimeInput && msg.realtimeInput.audio) {
+                this._pcmFrames += 1;
+                if (this._pcmFrames === 2) {
+                    setTimeout(() => {
+                        if (this.readyState !== 1 || !this.onmessage) return;
+                        this.onmessage({
+                            data: JSON.stringify({
+                                serverContent: {
+                                    outputTranscription: { text: 'Tek cümle.' },
+                                    modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: clause1B64 } }] },
+                                    turnComplete: true
+                                }
+                            })
+                        });
+                    }, 2);
+                }
+                return;
+            }
+            if (msg.realtimeInput && msg.realtimeInput.audioStreamEnd) {
+                silentTailSawStreamEnd = true;
+                // Intentionally emit nothing further (remaining PCM was silence/music)
+            }
+        }
+        close() { this.readyState = 3; }
+    }
+    const silentTailT0 = Date.now();
+    const silentTailPool = new lt.LiveKeyPool(['keySilentTail01']);
+    const silentTailRes = await lt.translateSegmentWithKeyPool(silentTailPool, {
+        pcm16Float32: in16k,
+        targetLang: 'tr',
+        scriptMode: 'audio',
+        pacedIntervalMs: 10,
+        silenceHeartbeatMs: 10,
+        maxTrailingSilenceFrames: 2,
+        timeoutMs: 12000,
+        WebSocketCtor: MockSilentRemainderWs
+    });
+    const silentTailElapsed = Date.now() - silentTailT0;
+    assert.strictEqual(silentTailSawStreamEnd, true, 'Silent-remainder audio mode must still send audioStreamEnd');
+    assert.strictEqual(silentTailRes.outputText, 'Tek cümle.', 'Silent-remainder audio mode must deliver clause #1 text intact');
+    assert.ok(silentTailRes.pcm.length >= clause1Pcm.length, 'Silent-remainder audio mode must deliver clause #1 audio intact');
+    assert.ok(silentTailElapsed < 6500, `Silent-remainder audio mode must settle via post-stream tail without hanging idle watchdog (${silentTailElapsed}ms)`);
+
+    // 85d. Key-scoped transient cooldown backoff: 1st hit -> 5s, 2nd consecutive -> 65s, other key unaffected, success resets
+    class MockTransient1013Ws {
+        constructor() {
+            this.readyState = 0;
+            setTimeout(() => {
+                this.readyState = 1;
+                if (this.onopen) this.onopen();
+            }, 2);
+        }
+        send(raw) {
+            const msg = JSON.parse(raw);
+            if (msg.setup) {
+                setTimeout(() => {
+                    this.readyState = 3;
+                    if (this.onclose) this.onclose({ code: 1013, reason: 'Service overloaded, try again later' });
+                }, 2);
+            }
+        }
+        close() { this.readyState = 3; }
+    }
+    const backoffPool = new lt.LiveKeyPool(['keyAlpha00001']);
+    let err1 = null;
+    try {
+        await lt.translateSegmentWithKeyPool(backoffPool, {
+            pcm16Float32: in16k,
+            targetLang: 'tr',
+            scriptMode: 'text_only',
+            guidedScript: 'Test.',
+            WebSocketCtor: MockTransient1013Ws
+        });
+    } catch (e) { err1 = e; }
+    assert.ok(err1 && err1.waitMs === 5000, `1st transient 1013 must use 5000ms cooldown, got ${err1 && err1.waitMs}`);
+
+    // Clear cooldown window to simulate retry after 5s; 2nd consecutive hit must escalate to full 65000ms
+    const alphaState = backoffPool.states.get('keyAlpha00001');
+    alphaState.cooldownUntil = 0;
+    backoffPool._getModelBucket(alphaState, 'gemini-4-live').cooldownUntil = 0;
+    let err2 = null;
+    try {
+        await lt.translateSegmentWithKeyPool(backoffPool, {
+            pcm16Float32: in16k,
+            targetLang: 'tr',
+            scriptMode: 'text_only',
+            guidedScript: 'Test.',
+            WebSocketCtor: MockTransient1013Ws
+        });
+    } catch (e) { err2 = e; }
+    assert.ok(err2 && err2.waitMs === 65000, `2nd consecutive transient 1013 must escalate to 65000ms cooldown, got ${err2 && err2.waitMs}`);
+
+    // Key-scoped isolation & reset on success via LiveKeyPool methods
+    const multiPool = new lt.LiveKeyPool(['keyOne00001', 'keyTwo00002']);
+    assert.strictEqual(multiPool.recordTransientQuotaHit('keyOne00001', 'gemini-4-live'), 1);
+    assert.strictEqual(multiPool.recordTransientQuotaHit('keyOne00001', 'gemini-4-live'), 2);
+    assert.strictEqual(multiPool.recordTransientQuotaHit('keyTwo00002', 'gemini-4-live'), 1, 'Other key counter must stay isolated');
+    multiPool.resetTransientQuotaHits('keyOne00001', 'gemini-4-live');
+    assert.strictEqual(multiPool.recordTransientQuotaHit('keyOne00001', 'gemini-4-live'), 1, 'Successful turn must reset key transient counter');
+});
+
 Promise.all(asyncJobs).then(() => {
     console.log(`\nSummary: ${passed} test groups passed${process.exitCode ? ' (with failures)' : ''}.`);
 });

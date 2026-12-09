@@ -686,6 +686,21 @@
             }
         }
 
+        recordTransientQuotaHit(apiKey, model = LIVE_MODEL_NAME) {
+            const st = this.states.get(apiKey);
+            if (!st) return 1;
+            const bucket = this._getModelBucket(st, model);
+            bucket.consecutiveTransientQuota = (bucket.consecutiveTransientQuota || 0) + 1;
+            return bucket.consecutiveTransientQuota;
+        }
+
+        resetTransientQuotaHits(apiKey, model = LIVE_MODEL_NAME) {
+            const st = this.states.get(apiKey);
+            if (!st) return;
+            const bucket = this._getModelBucket(st, model);
+            bucket.consecutiveTransientQuota = 0;
+        }
+
         markInvalidKey(apiKey) {
             const st = this.states.get(apiKey);
             if (st) st.invalid = true;
@@ -1300,20 +1315,28 @@
 
                     const interactionDone = !sc.interactionStatus || sc.interactionStatus === 'IDLE';
                     if ((sc.turnComplete || sc.generationComplete) && interactionDone) {
-                        turnDoneSeen = true;
-                        if (sendPaceTimer) {
-                            clearInterval(sendPaceTimer);
-                            sendPaceTimer = null;
-                        }
-                        pumpDueFrame = null;
-                        if (tailTimer) clearTimeout(tailTimer);
-                        tailTimer = setTimeout(() => {
-                            if (!isTextOnlyTurn && isGeneralLive && audioChunks.length === 0 && !inputText.trim() && !outputText.trim()) {
-                                finishAsNoSpeech();
-                            } else {
-                                finishSuccess();
+                        // Never truncate mid-segment in audio mode when Gemini's VAD emits an early
+                        // turnComplete for clause #1 before the full PCM slice + audioStreamEnd finish uploading.
+                        // Guided mode already has the full script in its prompt, so allow it to finish immediately
+                        // without risking a duplicate read.
+                        if (!isTextOnlyTurn && effScriptMode !== 'guided' && !audioStreamEndSent) {
+                            resetIdleWatchdog();
+                        } else {
+                            turnDoneSeen = true;
+                            if (sendPaceTimer) {
+                                clearInterval(sendPaceTimer);
+                                sendPaceTimer = null;
                             }
-                        }, sc.generationComplete ? 40 : 65);
+                            pumpDueFrame = null;
+                            if (tailTimer) clearTimeout(tailTimer);
+                            tailTimer = setTimeout(() => {
+                                if (!isTextOnlyTurn && isGeneralLive && audioChunks.length === 0 && !inputText.trim() && !outputText.trim()) {
+                                    finishAsNoSpeech();
+                                } else {
+                                    finishSuccess();
+                                }
+                            }, sc.generationComplete ? 40 : 65);
+                        }
                     }
                 } catch (_parseErr) { }
             };
@@ -1398,6 +1421,7 @@
         const attemptedKeys = [];
         const maxAttempts = Math.max(1, pool.keys.length);
         let lastErr = null;
+        let lastCooldownMs = COOLDOWN_MS;
         let emptySpeechRetries = 0;
 
         const recordLiveAttempt = (keyTail, slot, ok, code, elapsedMs, extra = {}) => {
@@ -1465,6 +1489,9 @@
                     emptySpeechRetries += 1;
                     continue;
                 }
+                if (typeof pool.resetTransientQuotaHits === 'function') {
+                    pool.resetTransientQuotaHits(slot.apiKey, reqModel);
+                }
                 return {
                     ...res,
                     keyIndex: slot.keyIndex,
@@ -1480,7 +1507,22 @@
                     error: err && err.message ? err.message.slice(0, 80) : 'error'
                 });
                 if (err && err.isQuota) {
-                    pool.markQuotaCooldown(slot.apiKey, COOLDOWN_MS, Date.now(), reqModel);
+                    const errText = String(err.message || '').toLowerCase();
+                    const isExplicitTpmOrDaily = /tokens per min|tpm|daily|rpd|per day/.test(errText);
+                    const isTransientSessionLimit = !isExplicitTpmOrDaily && (
+                        err.closeCode === 1013
+                        || /concurrent|session|try again|overloaded/.test(errText)
+                        || (slot.usedTpmBefore < getLiveModelTpmSoftCap(reqModel) * 0.65)
+                    );
+                    if (isTransientSessionLimit) {
+                        const hitCount = typeof pool.recordTransientQuotaHit === 'function'
+                            ? pool.recordTransientQuotaHit(slot.apiKey, reqModel)
+                            : 1;
+                        lastCooldownMs = hitCount <= 1 ? 5000 : COOLDOWN_MS;
+                    } else {
+                        lastCooldownMs = COOLDOWN_MS;
+                    }
+                    pool.markQuotaCooldown(slot.apiKey, lastCooldownMs, Date.now(), reqModel);
                     continue;
                 }
                 if (err && err.isAuth) {
@@ -1504,7 +1546,7 @@
                 finalErr.code = (lastErr && lastErr.isQuota) ? 'rate_wait' : ((lastErr && lastErr.isAuth) ? 'invalid_keys' : '');
             }
             if (!Number.isFinite(finalErr.waitMs) && lastErr && lastErr.isQuota) {
-                finalErr.waitMs = COOLDOWN_MS;
+                finalErr.waitMs = lastCooldownMs;
             }
             if (attemptedKeys.length > 0) {
                 finalErr.keyTail = attemptedKeys[attemptedKeys.length - 1].keyTail;
