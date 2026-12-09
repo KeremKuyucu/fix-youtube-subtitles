@@ -14035,8 +14035,7 @@
         if (!needsLiveAudioSubtitleAlign() || !mseTimeline || !Array.isArray(activeCues) || activeCues.length === 0) {
             return false;
         }
-        const userGeminiModel = normalizeGeminiModelId(settings.geminiModel);
-        const requestedModel = userGeminiModel === 'gemini-4-hydrogen' ? 'gemini-4-hydrogen' : 'gemini-3.8-flash';
+        const requestedModel = DEFAULT_GEMINI_MODEL;
         const alignTimeoutMs = requestedModel === 'gemini-4-hydrogen' ? 58000 : 52000;
         if (liveAudioAlignInFlight) {
             if (liveAudioAlignStartedMs > 0 && (Date.now() - liveAudioAlignStartedMs) > alignTimeoutMs) {
