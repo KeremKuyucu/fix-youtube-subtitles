@@ -5462,15 +5462,26 @@
             if (origAudioTrack && origAudioTrack.id) {
                 const audioLang = String(origAudioTrack.id).split('.')[0];
                 const matchingAudioCap = audioCapTracks.find(a => a && a.audioTrackId === origAudioTrack.id);
+                let defaultCandidate = null;
                 if (matchingAudioCap && Number.isInteger(matchingAudioCap.defaultCaptionTrackIndex)) {
                     const candidate = tracks[matchingAudioCap.defaultCaptionTrackIndex];
                     if (candidate && (!audioLang || isSameLangCode(candidate.languageCode, audioLang))) {
-                        chosen = candidate;
+                        defaultCandidate = candidate;
                     }
                 }
+                // Respect YouTube's primary default track when it is already a manual track
+                // (avoids picking secondary commentary/SDH manual tracks over the primary one).
+                if (defaultCandidate && !defaultCandidate.kind) {
+                    chosen = defaultCandidate;
+                }
                 if (!chosen && audioLang) {
-                    chosen = tracks.find(t => !t.kind && t.languageCode && isSameLangCode(t.languageCode, audioLang))
-                        || tracks.find(t => t.languageCode && isSameLangCode(t.languageCode, audioLang));
+                    chosen = tracks.find(t => !t.kind && t.languageCode && isSameLangCode(t.languageCode, audioLang)) || null;
+                }
+                if (!chosen && defaultCandidate) {
+                    chosen = defaultCandidate;
+                }
+                if (!chosen && audioLang) {
+                    chosen = tracks.find(t => t.languageCode && isSameLangCode(t.languageCode, audioLang)) || null;
                 }
             }
 
@@ -6002,6 +6013,28 @@
         url.searchParams.delete('tlang');
         url.searchParams.set('fmt', 'json3');
         return url.toString();
+    }
+
+    function upgradeAsrUrlToManualTrack(rawUrl, playerMeta) {
+        try {
+            const url = new URL(rawUrl);
+            if ((url.searchParams.get('kind') || '').toLowerCase() !== 'asr') return rawUrl;
+            const origTrack = playerMeta && playerMeta.origTrack;
+            if (!origTrack || origTrack.kind || !origTrack.baseUrl || !origTrack.languageCode) return rawUrl;
+            const curLang = (url.searchParams.get('lang') || '').toLowerCase();
+            if (curLang && !isSameLangCode(origTrack.languageCode, curLang)) return rawUrl;
+            const manualUrl = new URL(origTrack.baseUrl);
+            for (const authKey of ['pot', 'potc']) {
+                if (url.searchParams.has(authKey) && !manualUrl.searchParams.has(authKey)) {
+                    manualUrl.searchParams.set(authKey, url.searchParams.get(authKey));
+                }
+            }
+            manualUrl.searchParams.delete('tlang');
+            manualUrl.searchParams.set('fmt', 'json3');
+            return manualUrl.toString();
+        } catch (_e) {
+            return rawUrl;
+        }
     }
 
     async function fetchCaptionPair(timedTextUrl, targetLang, playerMeta) {
@@ -7395,12 +7428,14 @@
                 resolvedTargetCheck &&
                 isSameLangCode(capturedUrlInfo.lang, resolvedTargetCheck)
             );
-            const playerMeta = (isAutoLanguageCode(settings.targetLang) || mayBeLocaleSubtitleOverride)
+            const playerMeta = (isAutoLanguageCode(settings.targetLang) || mayBeLocaleSubtitleOverride || capturedUrlInfo.kind === 'asr')
                 ? await resolvePlayerResponseMetaAsync(startVideoId)
                 : getPagePlayerMeta(startVideoId);
             if (isStaleRun()) return;
 
-            const targetInfo = buildTargetTimedTextUrl(timedTextResult, settings.targetLang, playerMeta);
+            const preferredTimedTextUrl = upgradeAsrUrlToManualTrack(timedTextResult, playerMeta);
+            const usingUpgradedManual = preferredTimedTextUrl !== timedTextResult;
+            const targetInfo = buildTargetTimedTextUrl(preferredTimedTextUrl, settings.targetLang, playerMeta);
             lastIsTranslated = targetInfo.isTranslated;
             lastSourceLang = targetInfo.origLang || '';
             lastVideoAudioLang = (playerMeta && playerMeta.audioLang)
@@ -7413,9 +7448,18 @@
 
             // Optional Gemini AI path: translate clean original-language cues while keeping 100% original ms timing
             if (isAiModeReady() && targetInfo.isTranslated) {
-                const sourceUrl = buildSourceTimedTextUrl(timedTextResult);
-                let srcRes = await fetchYouTubeResource(sourceUrl);
+                let activeSourceUrl = buildSourceTimedTextUrl(preferredTimedTextUrl);
+                let srcRes = await fetchYouTubeResource(activeSourceUrl);
                 if (isStaleRun()) return;
+                let srcBody = srcRes.ok ? await srcRes.text() : '';
+                if (isStaleRun()) return;
+                if ((!srcRes.ok || !srcBody) && usingUpgradedManual) {
+                    activeSourceUrl = buildSourceTimedTextUrl(timedTextResult);
+                    srcRes = await fetchYouTubeResource(activeSourceUrl);
+                    if (isStaleRun()) return;
+                    srcBody = srcRes.ok ? await srcRes.text() : '';
+                    if (isStaleRun()) return;
+                }
                 if (!srcRes.ok) {
                     timedTextResult = await captureTimedTextUrl(startVideoId, true);
                     if (isStaleRun()) return;
@@ -7423,13 +7467,20 @@
                         showStatusBanner(`❌ ${ui.statusNoNetwork}`, 4500);
                         return;
                     }
-                    srcRes = await fetchYouTubeResource(buildSourceTimedTextUrl(timedTextResult));
+                    const retryPreferredUrl = upgradeAsrUrlToManualTrack(timedTextResult, playerMeta);
+                    srcRes = await fetchYouTubeResource(buildSourceTimedTextUrl(retryPreferredUrl));
                     if (isStaleRun()) return;
+                    srcBody = srcRes.ok ? await srcRes.text() : '';
+                    if (isStaleRun()) return;
+                    if ((!srcRes.ok || !srcBody) && retryPreferredUrl !== timedTextResult) {
+                        srcRes = await fetchYouTubeResource(buildSourceTimedTextUrl(timedTextResult));
+                        if (isStaleRun()) return;
+                        srcBody = srcRes.ok ? await srcRes.text() : '';
+                        if (isStaleRun()) return;
+                    }
                     if (!srcRes.ok) throw new Error(`HTTP ${srcRes.status}`);
                 }
 
-                const srcBody = await srcRes.text();
-                if (isStaleRun()) return;
                 if (!srcBody) {
                     showStatusBanner(`❌ ${ui.statusEmpty}`, 4500);
                     return;
@@ -7473,8 +7524,16 @@
             }
 
             // Standard built-in YouTube translation + source-aligned path (zero API key needed)
-            let fetched = await fetchCaptionPair(timedTextResult, settings.targetLang, playerMeta);
+            let fetched = await fetchCaptionPair(preferredTimedTextUrl, settings.targetLang, playerMeta);
             if (isStaleRun()) return;
+            let textBody = fetched.targetRes.ok ? await fetched.targetRes.text() : '';
+            if (isStaleRun()) return;
+            if ((!fetched.targetRes.ok || !textBody) && usingUpgradedManual) {
+                fetched = await fetchCaptionPair(timedTextResult, settings.targetLang, playerMeta);
+                if (isStaleRun()) return;
+                textBody = fetched.targetRes.ok ? await fetched.targetRes.text() : '';
+                if (isStaleRun()) return;
+            }
             if (!fetched.targetRes.ok) {
                 // Retry fresh capture once in case cached PO token expired
                 timedTextResult = await captureTimedTextUrl(startVideoId, true);
@@ -7483,13 +7542,20 @@
                     showStatusBanner(`❌ ${ui.statusNoNetwork}`, 4500);
                     return;
                 }
-                fetched = await fetchCaptionPair(timedTextResult, settings.targetLang, playerMeta);
+                const retryPreferredYtUrl = upgradeAsrUrlToManualTrack(timedTextResult, playerMeta);
+                fetched = await fetchCaptionPair(retryPreferredYtUrl, settings.targetLang, playerMeta);
                 if (isStaleRun()) return;
+                textBody = fetched.targetRes.ok ? await fetched.targetRes.text() : '';
+                if (isStaleRun()) return;
+                if ((!fetched.targetRes.ok || !textBody) && retryPreferredYtUrl !== timedTextResult) {
+                    fetched = await fetchCaptionPair(timedTextResult, settings.targetLang, playerMeta);
+                    if (isStaleRun()) return;
+                    textBody = fetched.targetRes.ok ? await fetched.targetRes.text() : '';
+                    if (isStaleRun()) return;
+                }
                 if (!fetched.targetRes.ok) throw new Error(`HTTP ${fetched.targetRes.status}`);
             }
 
-            const textBody = await fetched.targetRes.text();
-            if (isStaleRun()) return;
             if (!textBody) {
                 showStatusBanner(`❌ ${ui.statusEmpty}`, 4500);
                 return;

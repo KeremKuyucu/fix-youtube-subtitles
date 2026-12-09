@@ -9814,6 +9814,105 @@ test('84. Instant 0ms Mid-Side vocal bridge, MSE ring mid-video hydration, parti
     );
 });
 
+test('85. Manual caption preference over ASR track, multi-manual primary preservation & fallback', () => {
+    const cSrc85 = fs.readFileSync(path.join(ROOT, 'src', 'content.js'), 'utf8');
+    const extractFnBlock = (src, fnName) => {
+        const sig = `function ${fnName}(`;
+        const start = src.indexOf(sig);
+        assert.ok(start >= 0, `Missing ${sig} in src/content.js`);
+        const openBrace = src.indexOf('{', start);
+        let depth = 0;
+        for (let i = openBrace; i < src.length; i += 1) {
+            if (src[i] === '{') depth += 1;
+            else if (src[i] === '}') {
+                depth -= 1;
+                if (depth === 0) return src.slice(start, i + 1);
+            }
+        }
+        throw new Error(`Unclosed function ${fnName}`);
+    };
+
+    const helperCtx = vm.createContext({ URL });
+    vm.runInContext(
+        `${extractFnBlock(cSrc85, 'isSameLangCode')}\n`
+        + `${extractFnBlock(cSrc85, 'extractOriginalTrackFromPlayerResponse')}\n`
+        + `${extractFnBlock(cSrc85, 'upgradeAsrUrlToManualTrack')}\n`,
+        helperCtx
+    );
+
+    // 85a. Upgrades ASR defaultCaptionTrackIndex to manual track in same audio language
+    const prAsrDefault = {
+        streamingData: {
+            adaptiveFormats: [{ audioTrack: { id: 'en.4', audioIsDefault: true, isAutoDubbed: false } }]
+        },
+        captions: {
+            playerCaptionsTracklistRenderer: {
+                audioTracks: [{ audioTrackId: 'en.4', defaultCaptionTrackIndex: 0 }],
+                captionTracks: [
+                    { languageCode: 'en', kind: 'asr', baseUrl: 'https://www.youtube.com/api/timedtext?v=vid1&lang=en&kind=asr' },
+                    { languageCode: 'en-US', baseUrl: 'https://www.youtube.com/api/timedtext?v=vid1&lang=en-US&name=English' }
+                ]
+            }
+        }
+    };
+    const origTrack1 = helperCtx.extractOriginalTrackFromPlayerResponse(prAsrDefault);
+    assert.ok(origTrack1, 'Expected resolved origTrack');
+    assert.strictEqual(origTrack1.languageCode, 'en-US', 'Manual track must be preferred over ASR defaultCaptionTrackIndex');
+    assert.ok(!origTrack1.kind, 'Selected track must be manual (no kind=asr)');
+
+    // 85b. Preserves YouTube primary manual track at defaultCaptionTrackIndex when multiple manual tracks exist
+    const prMultiManual = {
+        streamingData: {
+            adaptiveFormats: [{ audioTrack: { id: 'en.4', audioIsDefault: true, isAutoDubbed: false } }]
+        },
+        captions: {
+            playerCaptionsTracklistRenderer: {
+                audioTracks: [{ audioTrackId: 'en.4', defaultCaptionTrackIndex: 1 }],
+                captionTracks: [
+                    { languageCode: 'en', baseUrl: 'https://www.youtube.com/api/timedtext?v=vid2&lang=en&name=Commentary' },
+                    { languageCode: 'en', baseUrl: 'https://www.youtube.com/api/timedtext?v=vid2&lang=en&name=Standard' }
+                ]
+            }
+        }
+    };
+    const origTrack2 = helperCtx.extractOriginalTrackFromPlayerResponse(prMultiManual);
+    assert.ok(origTrack2 && origTrack2.baseUrl.includes('name=Standard'), 'Primary manual track at defaultCaptionTrackIndex must be preserved');
+
+    // 85c. Falls back to ASR cleanly when no manual track exists
+    const prOnlyAsr = {
+        streamingData: {
+            adaptiveFormats: [{ audioTrack: { id: 'en.4', audioIsDefault: true, isAutoDubbed: false } }]
+        },
+        captions: {
+            playerCaptionsTracklistRenderer: {
+                audioTracks: [{ audioTrackId: 'en.4', defaultCaptionTrackIndex: 0 }],
+                captionTracks: [
+                    { languageCode: 'en', kind: 'asr', baseUrl: 'https://www.youtube.com/api/timedtext?v=vid3&lang=en&kind=asr' }
+                ]
+            }
+        }
+    };
+    const origTrack3 = helperCtx.extractOriginalTrackFromPlayerResponse(prOnlyAsr);
+    assert.strictEqual(origTrack3 && origTrack3.kind, 'asr', 'Must fall back to ASR when no manual track exists');
+
+    // 85d. upgradeAsrUrlToManualTrack copies pot/potc, drops tlang, sets fmt=json3, and skips non-ASR or lang mismatch
+    const asrUrl = 'https://www.youtube.com/api/timedtext?v=vid1&lang=en&kind=asr&tlang=tr&pot=TOKEN123&potc=1';
+    const upgraded = helperCtx.upgradeAsrUrlToManualTrack(asrUrl, { origTrack: origTrack1 });
+    const parsedUp = new URL(upgraded);
+    assert.strictEqual(parsedUp.searchParams.get('lang'), 'en-US', 'Upgraded URL must use manual track baseUrl');
+    assert.strictEqual(parsedUp.searchParams.get('kind'), null, 'Upgraded URL must not have kind=asr');
+    assert.strictEqual(parsedUp.searchParams.get('tlang'), null, 'Upgraded URL must strip tlang');
+    assert.strictEqual(parsedUp.searchParams.get('fmt'), 'json3', 'Upgraded URL must enforce fmt=json3');
+    assert.strictEqual(parsedUp.searchParams.get('pot'), 'TOKEN123', 'Upgraded URL must preserve pot token');
+    assert.strictEqual(parsedUp.searchParams.get('potc'), '1', 'Upgraded URL must preserve potc flag');
+
+    const alreadyManual = 'https://www.youtube.com/api/timedtext?v=vid1&lang=en&pot=TOKEN123';
+    assert.strictEqual(helperCtx.upgradeAsrUrlToManualTrack(alreadyManual, { origTrack: origTrack1 }), alreadyManual, 'Already-manual URL must be untouched');
+    assert.strictEqual(helperCtx.upgradeAsrUrlToManualTrack(asrUrl, { origTrack: origTrack3 }), asrUrl, 'ASR-only meta must leave URL untouched');
+    const diffLangAsr = 'https://www.youtube.com/api/timedtext?v=vid1&lang=de&kind=asr&pot=TOKEN123';
+    assert.strictEqual(helperCtx.upgradeAsrUrlToManualTrack(diffLangAsr, { origTrack: origTrack1 }), diffLangAsr, 'Language mismatch must not upgrade');
+});
+
 Promise.all(asyncJobs).then(() => {
     console.log(`\nSummary: ${passed} test groups passed${process.exitCode ? ' (with failures)' : ''}.`);
 });
