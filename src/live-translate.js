@@ -16,8 +16,8 @@
     const SILENT_OUTPUT_MS_DONE = 2600; // Consecutive output silence required after complete sentence
     const SILENT_OUTPUT_MS_EARLY_GUARD = 4200; // Longer silence guard if output looks incomplete or shorter than input
     const SILENT_OUTPUT_MS_GENERAL_FALLBACK = 6500; // Conversational Live models emit turnComplete/generationComplete; only fallback on extended silence
-    const GENERAL_POST_SPEECH_DONE_MS = 3000; // Wall-clock grace after last active speech when no packets arrive post-audioStreamEnd
-    const GENERAL_POST_SPEECH_INCOMPLETE_MS = 4200; // Longer wall-clock grace if general Live output looks incomplete or shorter than input
+    const GENERAL_POST_SPEECH_DONE_MS = 1800; // Wall-clock grace after last active speech when no packets arrive post-audioStreamEnd
+    const GENERAL_POST_SPEECH_INCOMPLETE_MS = 3200; // Longer wall-clock grace if general Live output looks incomplete or shorter than input
     const ACTIVE_SPEECH_PEAK_MIN = 0.0055; // Preserve soft Turkish consonants (s/ş/f/h) without treating as silence
     const COOLDOWN_MS = 65000;
     const TPM_WINDOW_MS = 61000;
@@ -783,11 +783,14 @@
                 }
             }
 
-            const effSilenceIntervalMs = isGeneralLive ? Math.min(silenceHeartbeatMs, 75) : silenceHeartbeatMs;
+            const effPacedIntervalMs = Math.min(pacedIntervalMs, 20);
+            const effSilenceIntervalMs = effScriptMode === 'guided'
+                ? Math.min(silenceHeartbeatMs, 45)
+                : (isGeneralLive ? Math.min(silenceHeartbeatMs, 55) : silenceHeartbeatMs);
             const effMaxTrailingSilenceFrames = isGeneralLive ? Math.min(maxTrailingSilenceFrames, 26) : maxTrailingSilenceFrames;
             const activeTrailingSilenceLimit = effScriptMode === 'guided'
-                ? Math.min(effMaxTrailingSilenceFrames, 4)
-                : (isGeneralLive ? Math.min(effMaxTrailingSilenceFrames, 10) : effMaxTrailingSilenceFrames);
+                ? Math.min(effMaxTrailingSilenceFrames, 2)
+                : (isGeneralLive ? Math.min(effMaxTrailingSilenceFrames, 5) : effMaxTrailingSilenceFrames);
             const inputSpeechSec = isTextOnlyTurn ? 0 : (pcm16Float32.length / LIVE_INPUT_SAMPLE_RATE);
             const activeSpeechSec = isTextOnlyTurn ? 0 : measureActiveSpeechSpanSec16k(pcm16Float32, LIVE_INPUT_SAMPLE_RATE);
             const rawTargetDur = Number(targetDurationSec) || inputSpeechSec || 4.0;
@@ -989,7 +992,7 @@
                         return;
                     }
                     const pcmBytes = float32ToInt16PcmBytes(prepared.pcm);
-                    const frameByteLen = effScriptMode === 'guided' ? (CHUNK_SAMPLES_16K * 4) : (CHUNK_SAMPLES_16K * 2);
+                    const frameByteLen = effScriptMode === 'guided' ? (CHUNK_SAMPLES_16K * 8) : (CHUNK_SAMPLES_16K * 2);
                     const silenceB64 = bytesToBase64(new Uint8Array(CHUNK_SAMPLES_16K * 2));
                     const silenceFrameJson = JSON.stringify({
                         realtimeInput: {
@@ -1040,13 +1043,14 @@
                             return;
                         }
                         const nowMs = Date.now();
-                        const requiredGap = off < pcmBytes.length ? pacedIntervalMs : effSilenceIntervalMs;
-                        if (lastFrameSentMs > 0 && (nowMs - lastFrameSentMs) < Math.max(16, requiredGap - 12)) {
+                        const requiredGap = off < pcmBytes.length ? effPacedIntervalMs : effSilenceIntervalMs;
+                        if (lastFrameSentMs > 0 && (nowMs - lastFrameSentMs) < Math.max(10, requiredGap - 8)) {
                             return;
                         }
-                        // Catch up gracefully if Chrome background timer clamping delays a tick (cap 3 frames per wakeup)
+                        // Catch up gracefully if Chrome background timer clamping delays a tick
+                        const maxDuePerTick = effScriptMode === 'guided' ? 6 : 3;
                         const dueFrames = lastFrameSentMs > 0
-                            ? Math.max(1, Math.min(3, Math.floor((nowMs - lastFrameSentMs) / Math.max(20, requiredGap))))
+                            ? Math.max(1, Math.min(maxDuePerTick, Math.floor((nowMs - lastFrameSentMs) / Math.max(12, requiredGap))))
                             : 1;
                         for (let step = 0; step < dueFrames; step += 1) {
                             if (settled || turnDoneSeen || audioStreamEndSent || !ws || ws.readyState !== 1) return;
@@ -1111,13 +1115,13 @@
                         }
                     };
 
-                    if (pacedIntervalMs > 0 && pcmBytes.length > frameByteLen * 2) {
+                    if (effPacedIntervalMs > 0 && pcmBytes.length > frameByteLen * 2) {
                         // Send initial chunk burst immediately for fast onset, then stream smooth chunks
                         for (let boot = 0; boot < 2 && pushSpeechFrame(); boot += 1) { }
                         lastFrameSentMs = Date.now();
                         if (!settled) {
                             pumpDueFrame = pumpIfDue;
-                            sendPaceTimer = setInterval(pumpIfDue, Math.max(20, Math.min(45, Math.floor(pacedIntervalMs / 2))));
+                            sendPaceTimer = setInterval(pumpIfDue, Math.max(15, Math.min(45, Math.floor(effPacedIntervalMs / 2))));
                         }
                     } else {
                         while (pushSpeechFrame()) { }

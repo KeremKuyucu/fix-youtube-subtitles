@@ -14941,12 +14941,12 @@
         const sourceLangName = getDubbingSourceLangEnglishName();
         const fastBootBurst = !dubLiveHasStartedOnce;
         const maxConcurrent = settings.dubPerformanceMode
-            ? Math.min(3, Math.max(fastBootBurst ? 2 : 1, apiKeys.length))
+            ? Math.min(4, Math.max(fastBootBurst ? 3 : 2, apiKeys.length + 1))
             : (fastBootBurst
-                ? Math.min(6, Math.max(4, apiKeys.length + 2))
-                : Math.min(textOnlyReady ? 8 : 5, Math.max(2, apiKeys.length + (textOnlyReady ? 3 : 0))));
-        const horizonSec = settings.dubPerformanceMode ? 50 : 80;
-        const maxIdx = Math.min(segs.length - 1, idx + (settings.dubPerformanceMode ? 10 : 16));
+                ? Math.min(6, Math.max(4, apiKeys.length + 3))
+                : Math.min(textOnlyReady ? 10 : 6, Math.max(textOnlyReady ? 6 : 4, apiKeys.length + (textOnlyReady ? 5 : 3))));
+        const horizonSec = settings.dubPerformanceMode ? 25 : 45;
+        const maxIdx = Math.min(segs.length - 1, idx + (settings.dubPerformanceMode ? 6 : 10));
         const needAudioAlignSched = needsLiveAudioSubtitleAlign();
         const needAudioAlignGuard = isUsingPureAiSpeakerAlign();
         const needSpeakerGuard = needsLiveSpeakerAnalysis();
